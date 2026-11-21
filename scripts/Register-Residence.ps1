@@ -98,12 +98,15 @@ if (-not (Test-InsideDirectory -Parent (Join-Path $repoRoot 'fixtures') -Child $
     throw '-Folder must be inside the repository fixtures directory (fixture-only mode).'
 }
 
-if (Test-Path -LiteralPath (Join-Path $stateFull 'departure.json')) {
-    throw 'Refusing to register: this Station has handed off execution authority.'
-}
 foreach ($required in @('passport.json', 'residence-grant.json', 'governor-grant.json', 'checkpoint.json')) {
     if (-not (Test-Path -LiteralPath (Join-Path $stateFull $required) -PathType Leaf)) {
         throw "Refusing to register: $required not found in the state directory. Start a mission first."
+    }
+}
+if (Test-Path -LiteralPath (Join-Path $stateFull 'departure.json')) {
+    $status = & $nodePath $cliPath inspect --state-dir $stateFull --folder $folderFull
+    if ($LASTEXITCODE -ne 0 -or $status -contains 'status: departed') {
+        throw 'Refusing to register: the Station does not have verified current authority.'
     }
 }
 

@@ -31,3 +31,17 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [ ] 17. Verify with an approved, live cloud model
 - [x] 18. Add the opt-in sign-in helper and verify its `-WhatIf` preview and departure check
 - [ ] 19. Verify actual sign-in activation on the demo laptop
+
+## Extended travel and settlement
+
+- [x] 20. Kiro IDE implemented the ordered, signed custody chain and its focused tests.
+- [x] 21. Add the Airport's approved-release screening, destination Shield, one-file delivery, and scoped Guard, appearance, and coding missions.
+- [x] 22. Verify the live Ubuntu-to-Windows Desktop delivery and return on Visa expiry.
+- [x] 23. Verify the live Windows-to-Ubuntu Qwen handoff with the guest network detached, then return to the original Windows Station after an unsafe admission decision.
+- [x] 24. Verify the separate Guard baseline and drift cases, the app theme edit, and execution of the edited sample code in the guest.
+- [x] 25. Kiro IDE implemented capacity checks and the size, format, and SHA-256 checks for an atomic GGUF import, with tests.
+- [x] 26. Verify a signed model request and the Residence and Citizenship transition in Windows and Linux tests.
+- [x] 27. Verify the actual Qwen transfer after arrival, standing Residence after Visa expiry, and mission execution after a guest reboot.
+- [x] 28. Kiro IDE implemented one-child owner permits bound to a specific parent, mission, destination, job, and expiry. Station tests verified destination approval, a single inactive child identity, and ordinary Visa denial.
+- [x] 29. Verify completed mission history survives a later trip.
+- [ ] 30. Verify an independent cloud Station and off-device recovery after hardware loss.

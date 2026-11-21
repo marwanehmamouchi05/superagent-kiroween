@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createModel } from '../src/model.js';
-import { DEFAULT_CONTROLLER, DEFAULT_FOLDER, openStation } from '../src/station.js';
+import { approveBirth, registerBirth } from '../src/birth.js';
+import { openCapsule, sealCapsule } from '../src/bridge-crypto.js';
+import { DEFAULT_CONTROLLER, DEFAULT_FOLDER, openStation, publicKeyFromWire } from '../src/station.js';
+import { authorizeModelDispatch, importRequestedModel, naturalize, offerModel, requestModel } from '../src/settlement.js';
 import { withStationLock } from '../src/station-lock.js';
-import { exportPassport, issueVisa } from '../src/travel.js';
+import { arrive, depart, exportPassport, issueVisa, reenter, returnHome } from '../src/travel.js';
 
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
@@ -81,6 +85,23 @@ test('planned travel preserves identity and work after the source becomes unavai
   fs.writeFileSync(changedCapsule, JSON.stringify(modified));
   denied(run('arrive', destination, destinationNotes, '--capsule', changedCapsule), 'BAD_SIGNATURE');
   assert.ok(!fs.existsSync(path.join(destination, 'arrival.json')));
+
+  // An approved sender cannot substitute executable bytes even if it signs the capsule.
+  const sourceStation = openStation({ stateDir: source, folder: sourceNotes, create: false });
+  const visitorStation = openStation({ stateDir: destination, folder: destinationNotes, create: false });
+  const visitorKey = crypto.createPrivateKey(fs.readFileSync(visitorStation.file('visit-key.pem')));
+  const transferred = openCapsule(JSON.parse(retryBytes), visitorKey, sourceStation.publicKey);
+  transferred.controller = Buffer.from('export const modifiedRelease = true;').toString('base64');
+  const substituted = sealCapsule(
+    transferred,
+    publicKeyFromWire(JSON.parse(fs.readFileSync(visaFile)).payload.receiverEncryptionKey, 'x25519'),
+    sourceStation.privateKey,
+  );
+  fs.writeFileSync(changedCapsule, JSON.stringify(substituted));
+  denied(run('arrive', destination, destinationNotes, '--capsule', changedCapsule), 'IDENTITY');
+  assert.ok(!visitorStation.has('arrival.json'));
+  assert.ok(!visitorStation.has('visiting-controller.mjs'));
+  assert.match(fs.readFileSync(visitorStation.file('denials.log'), 'utf8'), /Airport denied modified controller bytes/);
 
   // These are test-owned directories. Make the original state and notes
   // inaccessible at their original paths before the destination accepts.
@@ -173,4 +194,259 @@ test('a configured model sees only approved note content and mismatched hosts de
   assert.ok(!destination.has('offer.json'));
   await assert.rejects(openStation({ stateDir: source, folder: notes }).resume(), (error) => error.code === 'MODEL');
   assert.equal(requests, 1);
+});
+
+test('one-file Visa delivers once, denies birth, and returns to the original Station after expiry', async (t) => {
+  const root = sandbox(t);
+  const homeFolder = path.join(root, 'home-folder');
+  const desktop = path.join(root, 'desktop');
+  fs.mkdirSync(homeFolder);
+  fs.mkdirSync(desktop);
+  const home = openStation({ stateDir: path.join(root, 'home'), folder: homeFolder });
+  const destination = openStation({ stateDir: path.join(root, 'visitor'), folder: desktop });
+  const passportFile = path.join(root, 'passport.json');
+  const visaFile = path.join(root, 'visa.json');
+  const capsuleFile = path.join(root, 'outbound.json');
+  const returnFile = path.join(root, 'return.json');
+  const initial = await home.start({ job: 'delivery', maxSteps: 0 });
+  const passport = exportPassport(home, { out: passportFile });
+  const visa = issueVisa(destination, { passportFile, pin: passport.stationFingerprint, out: visaFile, returnOnExpiry: true });
+  depart(home, { visaFile, pin: visa.stationFingerprint, out: capsuleFile });
+  await assert.rejects(home.resume(), { code: 'DEPARTED' });
+  const arrival = arrive(destination, { capsuleFile });
+  assert.equal(arrival.agentId, initial.agentId);
+  assert.equal(arrival.missionId, initial.missionId);
+  assert.notEqual(arrival.stationId, initial.stationId);
+  const gate = destination.openGate();
+  assert.throws(() => gate.run({ op: 'birth', path: '.' }), { code: 'BIRTH' });
+  assert.throws(() => gate.run({ op: 'create', path: 'different.txt', data: 'no' }), { code: 'OUT_OF_SCOPE' });
+  assert.throws(() => gate.run({ op: 'list', path: '.' }), { code: 'GOVERNOR' });
+  assert.throws(() => returnHome(destination, { out: returnFile }), { code: 'VISA' });
+  const delivery = path.join(desktop, 'First SuperAgent Journey.txt');
+  fs.writeFileSync(delivery, 'A pre-existing user file.');
+  await assert.rejects(destination.resume(), { code: 'CONFLICT' });
+  assert.equal(fs.readFileSync(delivery, 'utf8'), 'A pre-existing user file.');
+  fs.unlinkSync(delivery);
+  await destination.resume();
+  const first = fs.readFileSync(delivery, 'utf8');
+  assert.ok(first.includes(initial.agentId));
+  assert.ok(first.includes(initial.missionId));
+  await destination.resume();
+  assert.equal(fs.readFileSync(delivery, 'utf8'), first);
+
+  t.mock.method(Date, 'now', () => Date.parse(visa.expiresAt) + 1);
+  assert.equal(destination.inspect().status, 'expired');
+  await assert.rejects(destination.resume(), { code: 'VISA' });
+  returnHome(destination, { out: returnFile });
+  returnHome(destination, { out: returnFile });
+  await assert.rejects(destination.resume(), { code: 'DEPARTED' });
+  const returned = reenter(home, { capsuleFile: returnFile });
+  assert.equal(returned.stationId, initial.stationId);
+  assert.equal(returned.agentId, initial.agentId);
+  assert.equal(returned.missionId, initial.missionId);
+  assert.equal(returned.receipt, 'Created First SuperAgent Journey.txt');
+  assert.equal(returned.complete, true);
+  assert.deepEqual(reenter(home, { capsuleFile: returnFile }), returned);
+  assert.equal((await home.resume()).status, 'complete');
+  assert.deepEqual(fs.readdirSync(homeFolder), []);
+});
+
+test('an active visitor can hand off to a third Station using the same signed Passport', async (t) => {
+  const root = sandbox(t);
+  const home = openStation({ stateDir: path.join(root, 'home'), folder: DEFAULT_FOLDER });
+  const middle = openStation({ stateDir: path.join(root, 'middle'), folder: DEFAULT_FOLDER });
+  const end = openStation({ stateDir: path.join(root, 'end'), folder: DEFAULT_FOLDER });
+  const initial = await home.start({ maxSteps: 0 });
+  for (const [index, [from, to]] of [[home, middle], [middle, end]].entries()) {
+    const passportFile = path.join(root, 'passport-' + index);
+    const visaFile = path.join(root, 'visa-' + index);
+    const capsuleFile = path.join(root, 'capsule-' + index);
+    const passport = exportPassport(from, { out: passportFile });
+    const visa = issueVisa(to, { passportFile, pin: passport.stationFingerprint, out: visaFile });
+    depart(from, { visaFile, pin: visa.stationFingerprint, out: capsuleFile });
+    const received = arrive(to, { capsuleFile });
+    assert.equal(received.agentId, initial.agentId);
+    assert.equal(received.missionId, initial.missionId);
+    await assert.rejects(from.resume(), { code: 'DEPARTED' });
+  }
+  assert.equal(end.visit().hops.length, 2);
+});
+
+test('an occupied Station refuses a Visa and an unsafe visitor returns early with its history', async (t) => {
+  const root = sandbox(t);
+  const home = openStation({ stateDir: path.join(root, 'home'), folder: DEFAULT_FOLDER });
+  const guest = openStation({ stateDir: path.join(root, 'guest'), folder: DEFAULT_FOLDER });
+  const passportFile = path.join(root, 'passport');
+  const visaFile = path.join(root, 'visa');
+  const capsuleFile = path.join(root, 'capsule');
+  const returnFile = path.join(root, 'return');
+  const start = await home.start({ maxSteps: 0 });
+  const { stationFingerprint: pin } = exportPassport(home, { out: passportFile });
+  const offer = { passportFile, pin, out: visaFile, returnOnExpiry: true };
+  guest.setAdmission('occupied');
+  assert.throws(() => issueVisa(guest, offer), { code: 'ADMISSION' });
+  guest.setAdmission('open');
+  const visa = issueVisa(guest, offer);
+  depart(home, { visaFile, pin: visa.stationFingerprint, out: capsuleFile });
+  guest.setAdmission('unsafe');
+  const received = arrive(guest, { capsuleFile });
+  assert.equal(received.platform, process.platform);
+  assert.equal(received.airportScreening, 'pinned-release-v1');
+  assert.equal(received.status, 'paused');
+  await assert.rejects(guest.resume(), { code: 'ADMISSION' });
+  assert.ok(Date.now() < Date.parse(visa.expiresAt));
+  returnHome(guest, { out: returnFile });
+  guest.setAdmission('open');
+  returnHome(guest, { out: returnFile });
+  const returned = reenter(home, { capsuleFile: returnFile });
+  assert.equal(returned.stationId, start.stationId);
+  assert.equal(returned.agentId, start.agentId);
+  assert.equal(returned.nextStep, start.nextStep);
+});
+
+test('a local inference profile follows verified weights across different loopback endpoints', async () => {
+  const base = {
+    SUPERAGENT_MODEL_ENDPOINT: 'http://127.0.0.1:11441/v1/chat/completions',
+    SUPERAGENT_MODEL_NAME: 'qwen-test',
+    SUPERAGENT_MODEL_DIGEST: 'a'.repeat(64),
+  };
+  const configured = createModel({
+    local: true,
+    environment: base,
+    async fetchImpl(url, request) {
+      assert.equal(url.href, base.SUPERAGENT_MODEL_ENDPOINT);
+      assert.equal(request.redirect, 'error');
+      assert.ok(!Object.hasOwn(request.headers, 'Authorization'));
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'Synthetic summary.' } }] }) };
+    },
+  });
+  const differentEndpoint = createModel({
+    local: true,
+    environment: { ...base, SUPERAGENT_MODEL_ENDPOINT: 'http://localhost:11442/v1/chat/completions' },
+  });
+  const differentWeights = createModel({
+    local: true,
+    environment: { ...base, SUPERAGENT_MODEL_DIGEST: 'b'.repeat(64) },
+  });
+  assert.equal(configured.profile, differentEndpoint.profile);
+  assert.notEqual(configured.profile, differentWeights.profile);
+  assert.throws(() => createModel({
+    local: true, environment: { ...base, SUPERAGENT_MODEL_ENDPOINT: 'http://example.invalid/v1/chat/completions' },
+  }), { code: 'MODEL' });
+  assert.equal(await configured.summarize('Synthetic note.'), 'Synthetic summary.');
+});
+
+test('a settlement visit requests an approved model and keeps identity after naturalization', async (t) => {
+  const root = sandbox(t);
+  const notes = path.join(root, 'guest-notes');
+  fs.mkdirSync(notes);
+  fs.cpSync(path.join(DEFAULT_FOLDER, '01-kickoff.txt'), path.join(notes, '01-kickoff.txt'));
+  const asset = path.join(root, 'approved.gguf');
+  const fakeModel = Buffer.from('GGUF synthetic model import fixture');
+  fs.writeFileSync(asset, fakeModel);
+  const weights = crypto.createHash('sha256').update(fakeModel).digest('hex');
+  let running = false;
+  const model = createModel({
+    local: true,
+    environment: {
+      SUPERAGENT_MODEL_ENDPOINT: 'http://127.0.0.1:11442/v1/chat/completions',
+      SUPERAGENT_MODEL_NAME: 'synthetic-model',
+      SUPERAGENT_MODEL_DIGEST: weights,
+    },
+    async fetchImpl() {
+      if (!running) throw new Error('offline');
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'Synthetic summary.' } }] }) };
+    },
+  });
+  const home = openStation({ stateDir: path.join(root, 'home'), folder: notes, model });
+  const guest = openStation({ stateDir: path.join(root, 'guest'), folder: notes, model });
+  const passportFile = path.join(root, 'passport');
+  const visaFile = path.join(root, 'visa');
+  const capsuleFile = path.join(root, 'capsule');
+  const offerFile = path.join(root, 'model-offer');
+  const requestFile = path.join(root, 'model-request');
+  const first = await home.start({ maxSteps: 0 });
+  const { stationFingerprint: pin } = exportPassport(home, { out: passportFile });
+  const visa = issueVisa(guest, { passportFile, pin, out: visaFile, settlement: true, returnOnExpiry: true });
+  const departure = { visaFile, pin: visa.stationFingerprint, out: capsuleFile };
+  assert.throws(() => depart(home, departure), { code: 'VISA' });
+  offerModel(home, { asset, pin: visa.stationFingerprint, out: offerFile, memoryMiB: 1 });
+  depart(home, { ...departure, settlement: true });
+  arrive(guest, { capsuleFile });
+  const request = requestModel(guest, { offerFile, out: requestFile });
+  assert.equal(request.status, 'requested');
+  assert.equal((await authorizeModelDispatch(home, { asset, requestFile, offerFile })).digest, weights);
+  fs.copyFileSync(asset, request.inboxFile);
+  assert.equal((await importRequestedModel(guest)).digest, weights);
+  await assert.rejects(naturalize(guest, { approved: false }), { code: 'SETTLEMENT' });
+  await assert.rejects(naturalize(guest, { approved: true }), { code: 'MODEL' });
+  assert.ok(!guest.has('citizenship.json'));
+  running = true;
+  const settled = await naturalize(guest, { approved: true });
+  assert.equal(settled.residence, 'standing');
+  assert.equal(settled.citizenshipStation, guest.stationId);
+  assert.equal(settled.agentId, first.agentId);
+  assert.equal(settled.missionId, first.missionId);
+  t.mock.method(Date, 'now', () => Date.parse(visa.expiresAt) + 1);
+  assert.throws(() => returnHome(guest, { out: path.join(root, 'return') }), { code: 'VISA' });
+  assert.equal((await guest.resume()).complete, true);
+  await assert.rejects(home.resume(), { code: 'DEPARTED' });
+});
+
+test('birth needs the original owner and destination and places one inactive child in custody', async (t) => {
+  const root = sandbox(t);
+  const home = openStation({ stateDir: path.join(root, 'home'), folder: DEFAULT_FOLDER });
+  const guest = openStation({ stateDir: path.join(root, 'guest'), folder: DEFAULT_FOLDER });
+  const passportFile = path.join(root, 'passport');
+  const visaFile = path.join(root, 'visa');
+  const capsuleFile = path.join(root, 'capsule');
+  const permitFile = path.join(root, 'birth-permit');
+  const parent = await home.start({ maxSteps: 0 });
+  const { stationFingerprint: pin } = exportPassport(home, { out: passportFile });
+  const visa = issueVisa(guest, { passportFile, pin, out: visaFile });
+  const birth = { destination: visa.stationFingerprint, job: 'guard', out: permitFile };
+  assert.throws(() => approveBirth(home, birth), { code: 'BIRTH' });
+  const offered = approveBirth(home, { ...birth, approved: true });
+  depart(home, { visaFile, pin: visa.stationFingerprint, out: capsuleFile });
+  arrive(guest, { capsuleFile });
+  assert.throws(() => guest.openGate().run({ op: 'birth', path: '.' }), { code: 'BIRTH' });
+  assert.throws(() => registerBirth(guest, { permitFile }), { code: 'BIRTH' });
+  guest.setAdmission('occupied');
+  assert.throws(() => registerBirth(guest, { approved: true, permitFile }), { code: 'BIRTH' });
+  assert.ok(!guest.has('children'));
+  guest.setAdmission('open');
+  const born = registerBirth(guest, { approved: true, permitFile });
+  assert.equal(born.parentAgentId, parent.agentId);
+  assert.equal(born.childAgentId, offered.childAgentId);
+  assert.notEqual(born.childAgentId, parent.agentId);
+  assert.deepEqual(registerBirth(guest, { approved: true, permitFile }), born);
+  const child = openStation({ stateDir: born.stateDir, create: false });
+  assert.equal(child.loadPassport().lineage.parentAgentId, parent.agentId);
+  assert.equal(child.loadPassport().job, 'guard');
+  assert.ok(!child.has('residence-grant.json'));
+  assert.ok(!child.has('governor-grant.json'));
+  assert.ok(!child.has('checkpoint.json'));
+});
+
+test('completed mission history follows a resident on a later trip', async (t) => {
+  const root = sandbox(t);
+  const notes = path.join(root, 'notes');
+  fs.mkdirSync(notes);
+  fs.writeFileSync(path.join(notes, '01-notes.txt'), 'Synthetic history.');
+  const home = openStation({ stateDir: path.join(root, 'home'), folder: notes });
+  const guest = openStation({ stateDir: path.join(root, 'guest'), folder: notes });
+  const previous = await home.start();
+  const current = await home.start({ maxSteps: 0 });
+  assert.equal(current.agentId, previous.agentId);
+  assert.notEqual(current.missionId, previous.missionId);
+  const passportFile = path.join(root, 'passport');
+  const visaFile = path.join(root, 'visa');
+  const capsuleFile = path.join(root, 'capsule');
+  const { stationFingerprint: pin } = exportPassport(home, { out: passportFile });
+  const visa = issueVisa(guest, { passportFile, pin, out: visaFile });
+  depart(home, { visaFile, pin: visa.stationFingerprint, out: capsuleFile });
+  assert.equal(arrive(guest, { capsuleFile }).pastMissions, 1);
+  const [archived] = guest.readCheckpoint().history;
+  assert.equal(archived.missionId, previous.missionId);
+  assert.equal(archived.steps[0].note, '01-notes.txt');
 });

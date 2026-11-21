@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FIXTURE_MODEL, FIXTURE_PROFILE } from './model.js';
+import { jobPolicy } from './job-policy.js';
+import { checkShield, screenController } from './airport.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_FOLDER = path.join(REPO_ROOT, 'fixtures', 'project-notes');
@@ -13,7 +15,8 @@ export const DEFAULT_CONTROLLER = path.join(REPO_ROOT, 'controller', 'controller
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_NOTES = 20;
 const MAX_TEXT = 10000;
-const DENIAL_CODES = new Set(['VALIDATION', 'RESIDENCE', 'GOVERNOR', 'OUT_OF_SCOPE', 'VISA', 'DEPARTED']);
+const DENIAL_CODES = new Set(['VALIDATION', 'RESIDENCE', 'GOVERNOR', 'OUT_OF_SCOPE', 'VISA', 'DEPARTED', 'BIRTH', 'CONFLICT', 'ADMISSION']);
+const ADMISSION_STATUSES = ['open', 'occupied', 'unsafe'];
 
 export class StationError extends Error {
   constructor(code, message) {
@@ -99,7 +102,7 @@ function isInside(root, candidate) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-export function writeAtomic(file, data, mode = 0o644) {
+export function writeAtomic(file, data, mode = 0o644, { exclusive = false } = {}) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   let fd;
   try {
@@ -108,7 +111,12 @@ export function writeAtomic(file, data, mode = 0o644) {
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = undefined;
-    fs.renameSync(tmp, file);
+    if (exclusive) {
+      fs.linkSync(tmp, file);
+      fs.unlinkSync(tmp);
+    } else {
+      fs.renameSync(tmp, file);
+    }
   } catch {
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch { /* ignore */ }
@@ -159,14 +167,20 @@ class Gate {
     if (!req || typeof req !== 'object' || typeof req.op !== 'string') {
       throw new StationError('VALIDATION', 'invalid tool request schema');
     }
-    if (!['list', 'read', 'append'].includes(req.op)) {
+    if (req.op === 'birth') {
+      throw new StationError('BIRTH', 'creating a child requires independent owner and destination approval');
+    }
+    if (!['list', 'read', 'append', 'create', 'replace'].includes(req.op)) {
       throw new StationError('VALIDATION', `unknown operation: ${req.op.slice(0, 20)}`);
     }
     if (typeof req.path !== 'string' || req.path === '' || req.path.includes('\0')) {
       throw new StationError('VALIDATION', 'invalid tool request schema: path');
     }
-    if (req.op === 'append' && (typeof req.data !== 'string' || req.data.length > MAX_TEXT)) {
+    if (['append', 'create', 'replace'].includes(req.op) && (typeof req.data !== 'string' || req.data.length > MAX_TEXT)) {
       throw new StationError('VALIDATION', 'invalid tool request schema: data');
+    }
+    if (req.op === 'replace' && (typeof req.previous !== 'string' || req.previous.length > MAX_TEXT)) {
+      throw new StationError('VALIDATION', 'invalid tool request schema: expected content');
     }
     // The owning Station checks residence and governance or the approved visit.
     const grant = this.station.executionGrant(this.passport);
@@ -176,6 +190,10 @@ class Gate {
     }
     if (!grant.ops.includes(req.op)) {
       throw new StationError('GOVERNOR', `operation not permitted by grant: ${req.op}`);
+    }
+    const policy = jobPolicy(this.passport.job);
+    if (policy?.target && (req.op !== policy.target.op || req.path !== policy.target.path)) {
+      throw new StationError('OUT_OF_SCOPE', 'only the named file is approved for this job');
     }
     // 4. path scope
     if (req.path.split(/[\\/]/).includes('..')) {
@@ -189,6 +207,9 @@ class Gate {
     }
     if (!isInside(this.folderReal, real)) {
       throw new StationError('OUT_OF_SCOPE', 'path is outside the Approved_Folder');
+    }
+    if (policy?.target && real !== path.join(this.folderReal, policy.target.path)) {
+      throw new StationError('OUT_OF_SCOPE', 'the named file must be directly inside the approved folder');
     }
     return real;
   }
@@ -209,6 +230,9 @@ class Gate {
         if (text.length > MAX_TEXT * 100) throw new StationError('VALIDATION', 'file too large');
         return { data: text };
       }
+      if (req.op === 'create' || req.op === 'replace') {
+        return this.writeScopedFile(req, real);
+      }
       let previous = Buffer.alloc(0);
       let mode = 0o644;
       try {
@@ -224,6 +248,29 @@ class Gate {
       if (e.code === 'ENOENT') throw new StationError('NOT_FOUND', 'file not found');
       throw new StationError('STORAGE', `file operation failed: ${req.op}`);
     }
+  }
+
+  writeScopedFile(req, filename) {
+    let stat;
+    try {
+      stat = fs.lstatSync(filename);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (!stat && req.op === 'create') {
+      writeAtomic(filename, req.data, 0o644, { exclusive: true });
+      return { data: null };
+    }
+    if (!stat?.isFile() || stat.size > MAX_TEXT * 4) {
+      throw new StationError('CONFLICT', 'the approved file is not a small regular file');
+    }
+    const existing = fs.readFileSync(filename, 'utf8');
+    if (existing === req.data) return { data: null };
+    if (req.op === 'replace' && existing.trimEnd() === req.previous) {
+      writeAtomic(filename, req.data, stat.mode & 0o777);
+      return { data: null };
+    }
+    throw new StationError('CONFLICT', 'the approved file already exists or differs from its expected content');
   }
 }
 
@@ -334,9 +381,27 @@ class Station {
   }
 
   assertNotDeparted() {
-    if (this.has('departure.json')) {
+    if (this.departure()) {
       throw new StationError('DEPARTED', 'this Station handed off execution authority');
     }
+  }
+
+  authority() {
+    if (!this.has('authority.json')) return undefined;
+    const record = this.readEnvelope('authority.json', 'DEPARTED', 'restored authority');
+    if (!this.verifies(record) || record.payload.type !== 'authority' || !Array.isArray(record.payload.hops)) {
+      throw new StationError('DEPARTED', 'invalid restored authority');
+    }
+    return record.payload;
+  }
+
+  departure() {
+    if (!this.has('departure.json')) return undefined;
+    const record = this.readEnvelope('departure.json', 'DEPARTED', 'departure');
+    if (!this.verifies(record) || record.payload.type !== 'departure') {
+      throw new StationError('DEPARTED', 'invalid departure record');
+    }
+    return this.authority()?.consumesDeparture === sha256(canonical(record)) ? undefined : record;
   }
 
   visit() {
@@ -351,14 +416,53 @@ class Station {
     return grant;
   }
 
+  settlement() {
+    if (!this.has('citizenship.json')) return undefined;
+    const record = this.readEnvelope('citizenship.json', 'RESIDENCE', 'settlement');
+    if (!this.verifies(record) || record.payload.type !== 'citizenship' ||
+        record.payload.stationId !== this.stationId || !UUID_RE.test(record.payload.agentId)) {
+      throw new StationError('RESIDENCE', 'invalid local citizenship');
+    }
+    return record.payload;
+  }
+
+  admissionStatus() {
+    if (!this.has('admission.json')) return 'open';
+    const record = this.readEnvelope('admission.json', 'ADMISSION', 'Station admission policy');
+    if (!this.verifies(record) || record.payload.type !== 'admission' ||
+        record.payload.stationId !== this.stationId || !ADMISSION_STATUSES.includes(record.payload.status)) {
+      throw new StationError('ADMISSION', 'invalid Station admission policy');
+    }
+    return record.payload.status;
+  }
+
+  setAdmission(status) {
+    if (!ADMISSION_STATUSES.includes(status)) {
+      throw new StationError('CONFIG', 'choose open, occupied, or unsafe');
+    }
+    writeAtomic(this.file('admission.json'), JSON.stringify(this.sign({
+      type: 'admission', stationId: this.stationId, status, updatedAt: new Date().toISOString(),
+    })), 0o600);
+    return { stationId: this.stationId, admission: status };
+  }
+
   executionGrant(passport) {
     this.assertNotDeparted();
     this.assertModel(passport);
+    const admission = this.admissionStatus();
     const visit = this.visit();
-    if (visit) {
+    const settled = this.settlement();
+    if (settled && (settled.agentId !== passport.agentId || settled.modelProfile !== this.model.profile)) {
+      throw new StationError('RESIDENCE', 'citizenship does not match this agent and model');
+    }
+    if (admission === 'unsafe' || (visit && !settled && admission === 'occupied')) {
+      throw new StationError('ADMISSION', 'the Station has paused the agent because it is ' + admission);
+    }
+    if (visit && !settled) {
       if (visit.passport.payload.agentId !== passport.agentId || Date.parse(visit.expiresAt) <= Date.now()) {
         throw new StationError('VISA', 'visa expired or issued for another agent');
       }
+      if (visit.shield) checkShield(visit.shield);
       return visit;
     }
     this.loadGrant('residence-grant.json', 'residence', passport, 'RESIDENCE');
@@ -367,8 +471,9 @@ class Station {
     return governor;
   }
 
-  controllerFile() {
-    return this.has('arrival.json') ? this.file('visiting-controller.mjs') : this.controllerPath;
+  controllerFile(job) {
+    if (this.has('arrival.json')) return this.file('visiting-controller.mjs');
+    return jobPolicy(job)?.target ? jobPolicy(job).controller : this.controllerPath;
   }
 
   assertModel(passport) {
@@ -379,13 +484,16 @@ class Station {
 
   // --- passport ---
 
-  createPassport() {
+  createPassport(job, { agentId = crypto.randomUUID(), lineage } = {}) {
+    if (!UUID_RE.test(agentId)) throw new StationError('IDENTITY', 'invalid agent identifier');
     const passport = this.sign({
       type: 'passport',
-      agentId: crypto.randomUUID(),
+      agentId,
       issuerPublicKey: this.publicKeyB64,
-      controllerDigest: controllerDigest(this.controllerPath),
+      controllerDigest: controllerDigest(this.controllerFile(job)),
       modelProfile: this.model.profile,
+      ...(job === undefined ? {} : { job }),
+      ...(lineage ? { lineage } : {}),
       issuedAt: new Date().toISOString(),
     });
     writeAtomic(this.file('passport.json'), JSON.stringify(passport, null, 2));
@@ -401,6 +509,7 @@ class Station {
       typeof p.agentId !== 'string' ||
       typeof p.issuerPublicKey !== 'string' ||
       typeof p.controllerDigest !== 'string' ||
+      !jobPolicy(p.job) ||
       (p.modelProfile !== undefined && typeof p.modelProfile !== 'string')
     ) {
       throw new StationError('IDENTITY', 'identity verification failed: passport malformed');
@@ -416,7 +525,7 @@ class Station {
     if (!UUID_RE.test(p.agentId)) {
       throw new StationError('IDENTITY', 'identity verification failed: agentId');
     }
-    if (controllerDigest(this.controllerFile()) !== p.controllerDigest) {
+    if (controllerDigest(this.controllerFile(p.job)) !== p.controllerDigest) {
       throw new StationError('IDENTITY', 'identity verification failed: controllerDigest');
     }
     return p;
@@ -501,6 +610,7 @@ class Station {
     if (cp.agentId !== passport.agentId || cp.controllerDigest !== passport.controllerDigest) {
       throw new StationError('IDENTITY', 'identity verification failed: checkpoint does not match passport');
     }
+    if (cp.job !== passport.job) throw new StationError('CHECKPOINT', 'checkpoint job differs from the passport');
     return cp;
   }
 
@@ -514,31 +624,41 @@ class Station {
       nextStep: cp.nextStep,
       totalSteps: cp.notes.length,
       completedSteps: cp.steps.length,
+      pastMissions: cp.history?.length ?? 0,
       complete: cp.complete,
+      ...(cp.job === undefined ? {} : { job: cp.job, receipt: cp.steps.at(-1)?.section ?? '' }),
     };
   }
 
   // --- commands ---
 
   async loadController(passport) {
-    const bytes = readController(this.controllerFile());
-    if (controllerBytesDigest(bytes) !== passport.controllerDigest) {
-      throw new StationError('IDENTITY', 'identity verification failed: controllerDigest');
-    }
+    const bytes = readController(this.controllerFile(passport.job));
+    screenController(bytes, passport);
     const mod = await import('data:text/javascript;base64,' + bytes.toString('base64'));
+    if (jobPolicy(passport.job).target) {
+      if (typeof mod.requests !== 'function' || typeof mod.receipt !== 'function') {
+        throw new StationError('IDENTITY', 'field job controller is incompatible');
+      }
+      return mod;
+    }
     if (typeof mod.createAdapter !== 'function' || typeof mod.buildSection !== 'function' || typeof mod.REPORT_FILE !== 'string') {
       throw new StationError('IDENTITY', 'controller package is incompatible');
     }
     return mod;
   }
 
-  async start({ maxSteps } = {}) {
+  async start({ maxSteps, job } = {}) {
     this.assertNotDeparted();
-    if (this.has('arrival.json') || this.has('offer.json')) {
+    const settled = this.settlement();
+    if (!settled && (this.has('arrival.json') || this.has('offer.json'))) {
       throw new StationError('VISA', 'this Station is reserved for a visiting mission');
     }
-    const hadPassport = this.has('passport.json');
+    const hadPassport = Boolean(settled) || this.has('passport.json');
     const passport = hadPassport ? this.loadPassport() : null;
+    if (!jobPolicy(job) || (passport && job !== undefined && passport.job !== job)) {
+      throw new StationError('CONFIG', 'choose a supported job matching the existing passport');
+    }
     if (passport) this.assertModel(passport);
     const existing = hadPassport ? this.readCheckpoint() : undefined;
     if (existing) {
@@ -551,19 +671,19 @@ class Station {
     }
 
     const folderReal = this.folderReal();
-    const identity = passport ?? this.createPassport();
+    const identity = passport ?? this.createPassport(job);
+    const policy = jobPolicy(identity.job);
     this.ensureGrant('residence-grant.json', 'residence', identity, 'RESIDENCE', {});
     this.ensureGrant('governor-grant.json', 'governor', identity, 'GOVERNOR', {
       folder: folderReal,
-      ops: ['list', 'read', 'append'],
+      ops: policy.ops,
     });
 
     const controller = await this.loadController(identity);
     const missionId = crypto.randomUUID();
     const gate = new Gate({ station: this, passport: identity, folderReal, missionId });
-    const notes = gate
-      .run({ op: 'list', path: '.' })
-      .data.filter((n) => n.endsWith('.txt'));
+    const notes = policy.target ? [policy.target.path]
+      : gate.run({ op: 'list', path: '.' }).data.filter((n) => n.endsWith('.txt'));
     if (notes.length < 1 || notes.length > MAX_NOTES) {
       throw new StationError('VALIDATION', `fixture folder must hold 1 to ${MAX_NOTES} .txt notes`);
     }
@@ -572,10 +692,15 @@ class Station {
       agentId: identity.agentId,
       controllerDigest: identity.controllerDigest,
       missionId,
+      ...(identity.job === undefined ? {} : { job: identity.job }),
       notes,
       nextStep: 0,
       complete: false,
       steps: [],
+      ...(existing ? { history: [
+        ...(existing.history ?? []),
+        { missionId: existing.missionId, notes: existing.notes, steps: existing.steps },
+      ] } : {}),
     });
     return this.run(cp, { gate, controller }, maxSteps);
   }
@@ -601,11 +726,36 @@ class Station {
   inspect() {
     const passport = this.loadPassport();
     const cp = this.requireCheckpoint(passport);
-    const status = this.has('departure.json') ? 'departed' : cp.complete ? 'complete' : 'in-progress';
-    return { ...this.summary(cp, status), notes: cp.notes };
+    const visit = this.visit();
+    const admission = this.admissionStatus();
+    const settled = this.settlement();
+    const status = this.departure() ? 'departed'
+      : visit && !settled && Date.parse(visit.expiresAt) <= Date.now() ? 'expired'
+      : admission === 'unsafe' || (visit && !settled && admission === 'occupied') ? 'paused'
+      : cp.complete ? 'complete' : 'in-progress';
+    return {
+      ...this.summary(cp, status),
+      notes: cp.notes,
+      admission,
+      ...(settled ? { residence: 'standing', citizenshipStation: settled.stationId } : {}),
+      ...(visit?.shield ? { platform: visit.shield.platform, architecture: visit.shield.architecture } : {}),
+      ...(visit?.screening ? { airportScreening: visit.screening.policy } : {}),
+    };
   }
 
   async run(startCp, { gate, controller }, maxSteps) {
+    if (jobPolicy(startCp.job).target) {
+      if (startCp.complete || maxSteps === 0) return this.summary(startCp, startCp.complete ? 'complete' : 'in-progress');
+      const request = controller.requests(startCp.job, { ...startCp, stationId: this.stationId });
+      const result = gate.run(request);
+      const cp = this.writeCheckpoint({
+        ...startCp,
+        steps: [{ index: 0, note: request.path, section: controller.receipt(startCp.job, request, result) }],
+        nextStep: 1,
+        complete: true,
+      });
+      return this.summary(cp, 'complete');
+    }
     let cp = startCp;
     const adapter = controller.createAdapter();
     const report = controller.REPORT_FILE;
