@@ -55,16 +55,26 @@ Get-Content -LiteralPath 'fixtures/visitor-notes/REPORT.md'
 
 Compare the agent ID, mission ID, and controller digest from A and B. B's report contains A's completed section and two visitor notes. The Station ID changes, and A's `resume` command reports `DEPARTED` if it comes back.
 
+## Resume a resident at Windows sign-in
+
+After creating a resident on A, preview its optional sign-in task.
+
+```powershell
+.\scripts\Register-Residence.ps1 -StateDir $state -Folder .\fixtures\project-notes -WhatIf
+```
+
+To opt in, run that command without `-WhatIf`. The task uses the current Windows user and the fixture model. It is named `SuperAgent-Resume-Resident` in Task Scheduler, where you can disable or remove it.
+
 ## Inference
 
 The default fixture model runs without a model account. For the optional cloud demonstration, configure `SUPERAGENT_MODEL_ENDPOINT` with an approved HTTPS Chat Completions URL, `SUPERAGENT_MODEL_NAME`, and `SUPERAGENT_MODEL_API_KEY` in each Station's environment. Set the last value through your own secret configuration. Use the same endpoint and model name on both Stations and add `--cloud` to `start`, `visa`, `depart`, `arrive`, and `resume` for a fresh demonstration. The adapter sends approved synthetic note text for summarization. The key stays on its Station. [Request format](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 
 ## Prototype scope
 
-The Bridge exchanges explicitly selected files for one planned visit. If an export fails after A saves its departure, repeat `depart` with the same visa and a writable output path. If the active device shuts down, restart the same Station with its saved directory and a valid grant. Resume on Windows is invoked through the CLI. Use owner-controlled fixture folders. The path checks assume that other processes leave directory links stable during each operation.
+The Bridge exchanges explicitly selected files for one planned visit. If an export fails after A saves its departure, repeat `depart` with the same visa and a writable output path. If the active device shuts down, restart the same Station with its saved directory and a valid grant. Use owner-controlled fixture folders. The path checks assume that other processes leave directory links stable during each operation.
 
-The local test suite covers the protocol using two Stations on one Windows computer. A rehearsal on two physical computers and a live cloud inference run are still to be verified.
+The local test suite covers the protocol using two Stations on one Windows computer. The sign-in helper passed its `-WhatIf` preview and rejected a departed Station. A rehearsal on two physical computers, actual sign-in activation, and a live cloud inference run are still to be verified.
 
 ## How Kiro was used
 
-Kiro created the [feature spec](.kiro/specs/superagent-mvp), wrote the local Station, controller, CLI and its first tests, and implemented the signed, encrypted capsule helpers and their tests. Codex verified restart, fixed report regeneration and Windows test discovery, and integrated the visa, handoff, and model checks. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the test evidence.
+Kiro created the [feature spec](.kiro/specs/superagent-mvp), wrote the local Station, controller, CLI, and its first tests, implemented the signed, encrypted capsule helpers and their tests, and drafted the Windows sign-in helper. Codex verified restart, fixed report regeneration and Windows test discovery, and integrated the visa, handoff, and model checks. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the test evidence.

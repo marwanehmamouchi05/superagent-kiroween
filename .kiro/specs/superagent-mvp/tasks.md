@@ -29,3 +29,5 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [x] 15. Record migration evidence and describe the two-device rehearsal (Requirement 14)
 - [ ] 16. Verify on two physical computers with the source powered off
 - [ ] 17. Verify with an approved, live cloud model
+- [x] 18. Add the opt-in sign-in helper and verify its `-WhatIf` preview and departure check
+- [ ] 19. Verify actual sign-in activation on the demo laptop

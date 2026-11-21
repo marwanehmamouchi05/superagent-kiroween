@@ -14,6 +14,7 @@ SuperAgent uses Node.js 24 built-in modules for local residence and one authoriz
 | `src/travel.js` | Passport export, Visa issuance, source suspension, and Airport admission |
 | `src/bridge-crypto.js` | Signed envelopes encrypted to the destination |
 | `src/model.js` | Default fixture mode and opt-in Chat Completions summarization |
+| `scripts/Register-Residence.ps1` | Opt-in Windows sign-in task with a preview |
 | `controller/controller.js` | Portable deterministic controller with a CRLF-normalized SHA-256 digest |
 | `fixtures/project-notes` and `fixtures/visitor-notes` | Independent synthetic note sets for the home and visitor Stations |
 | `test/*.test.js` | Restart, grants, capsule, transport, ownership, and inference coverage |
@@ -37,7 +38,7 @@ State directory (explicit, outside the repo): `station-key.pem` (Ed25519 PKCS8, 
 
 ## Verification
 
-On Windows with Node.js 24.19.0, 21 tests passed with sequential execution. The travel test used separate CLI processes and isolated state. It made the source state and fixtures unavailable before B accepted and resumed. It verified unchanged agent identity, mission identity, and controller digest, along with preserved and destination-local report sections. Rejected cases included tampering, an expired Visa, an unapproved folder, a mismatched model, and source resume after departure.
+On Windows with Node.js 24.19.0, 21 tests passed with sequential execution. The travel test used separate CLI processes and isolated state. It made the source state and fixtures unavailable before B accepted and resumed. It verified unchanged agent identity, mission identity, and controller digest, along with preserved and destination-local report sections. Rejected cases included tampering, an expired Visa, an unapproved folder, a mismatched model, and source resume after departure. The sign-in helper's preview quoted paths with spaces, left Task Scheduler unchanged, and refused a departed Station.
 
 ## Prototype boundaries
 
