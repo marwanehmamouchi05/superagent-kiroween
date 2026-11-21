@@ -1,0 +1,177 @@
+import crypto from 'node:crypto';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import http from 'node:http';
+import { isIP } from 'node:net';
+import { createBridgeInboxServer } from './bridge-inbox-wire.js';
+import { END_STATES } from './capability-records.js';
+import { advanceCapabilityVisit, handleOperatorExchange, receiveOperatorCapsule } from './operator-peer.js';
+import { advanceOperatorRun, operatorHistory, operatorVisits } from './operator-run.js';
+import {
+  configureOperator, dueRuns, editOperator, openOperator, openSlot, peerRecord, queueRun, readSlot, saveSlot, slotIds, slotPath,
+} from './operator-store.js';
+import { StationError, writeAtomic } from './station.js';
+import { withStationLock } from './station-lock.js';
+
+export async function operatorAction(root, action, data = {}) {
+  if (!['cancel', 'retry', 'release-visit'].includes(action)) {
+    return editOperator(root, (op, config) => action === 'launch'
+      ? queueRun(op, config, data) : configureOperator(op, config, action, data));
+  }
+  const op = openOperator(root);
+  const kind = action === 'release-visit' ? 'visits' : data.slot ?? 'runs';
+  if (!['runs', 'standbys'].includes(kind) && action !== 'release-visit') throw new StationError('OPERATOR', 'Choose a local run.');
+  const id = data.id;
+  return withStationLock(slotPath(op, kind, id), () => {
+    const station = openSlot(op, kind, id, op.config().folder);
+    if (action === 'release-visit') {
+      if (!station.has('operator-stage.json')) throw new StationError('OPERATOR', 'Wait for the archive checkpoint.');
+      saveSlot(station, 'operator-release', { releasedAt: new Date().toISOString() });
+      return { id, status: 'released' };
+    }
+    if (station.has('status.json') && END_STATES.includes(readSlot(station, 'status').state)) {
+      throw new StationError('OPERATOR', 'This run is settled. Launch a fresh mission to run again.');
+    }
+    if (action === 'cancel') saveSlot(station, 'operator-cancel', { requestedAt: new Date().toISOString() });
+    if (station.has('operator-error.json')) fs.unlinkSync(station.file('operator-error.json'));
+    return { id, status: action === 'cancel' ? 'cancellation-requested' : 'queued' };
+  });
+}
+
+function json(res, status, value) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(value));
+}
+
+async function body(req) {
+  if ((req.headers['content-type'] ?? '').split(';')[0] !== 'application/json') throw new StationError('OPERATOR', 'Send JSON.');
+  const chunks = [];
+  let bytes = 0;
+  for await (const part of req) {
+    bytes += part.length;
+    if (bytes > 65536) throw new StationError('OPERATOR', 'The operator request exceeds its size limit.');
+    chunks.push(part);
+  }
+  try {
+    const message = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (typeof message?.action === 'string' && message.data && typeof message.data === 'object') return message;
+  } catch { /* Reject malformed or incomplete requests before invoking an action. */ }
+  throw new StationError('OPERATOR', 'Send an action and its configuration.');
+}
+
+export async function startOperator(root, { host = '127.0.0.1', port = 23119, consolePort = 0, cert, key } = {}) {
+  if (!isIP(host) || ![port, consolePort].every((n) => Number.isInteger(n) && n >= 0 && n <= 65535) ||
+      Boolean(cert) !== Boolean(key) || (!cert && !['127.0.0.1', '::1'].includes(host))) {
+    throw new StationError('CONFIG', 'Use a loopback Bridge or supply a TLS key and certificate for a remote bind.');
+  }
+  const tls = cert ? { cert: fs.readFileSync(cert), key: fs.readFileSync(key) } : undefined;
+  const op = openOperator(root);
+  const bridge = createBridgeInboxServer({ tls, stations: new Map([[op.pin, {
+    publicKey: op.identity.publicKeyB64, sign: (payload) => op.identity.sign(payload),
+    receive: (request) => receiveOperatorCapsule(op, request),
+    operator: (message) => handleOperatorExchange(op, message),
+  }]]) });
+  bridge.listen(port, host);
+  await once(bridge, 'listening');
+  const actual = (tls ? 'https://' : 'http://') + (host.includes(':') ? '[' + host + ']' : host) + ':' + bridge.address().port + '/';
+  const origin = op.config().endpoint ?? actual;
+  const token = crypto.randomBytes(32);
+  const publicFiles = new Map([
+    ['/', ['index.html', 'text/html']],
+    ['/console.js', ['console.js', 'text/javascript']],
+    ['/console.css', ['console.css', 'text/css']],
+  ]);
+  let consoleOrigin;
+  const consoleServer = http.createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
+    if (!consoleOrigin || req.headers.host !== new URL(consoleOrigin).host) return json(res, 403, { error: 'Open the local console address.' });
+    if (req.method === 'GET' && publicFiles.has(req.url)) {
+      const [file, type] = publicFiles.get(req.url);
+      res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+      return res.end(fs.readFileSync(new URL('../operator-console/' + file, import.meta.url)));
+    }
+    if (req.url === '/favicon.ico') return res.writeHead(204).end();
+    const secret = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? '')?.[1];
+    if (!secret || !crypto.timingSafeEqual(Buffer.from(secret, 'hex'), token)) return json(res, 403, { error: 'Open the current private console link.' });
+    try {
+      if (req.method === 'GET' && req.url === '/api/state') {
+        return json(res, 200, { identity: peerRecord(op, origin), profile: op.config(), runs: operatorHistory(op).slice(0, 40), visits: operatorVisits(op).slice(-40) });
+      }
+      if (req.method === 'POST' && req.url === '/api/action' && req.headers.origin === consoleOrigin) {
+        const { action, data } = await body(req);
+        return json(res, 200, await operatorAction(root, action, data));
+      }
+      return json(res, 404, { error: 'Unknown console route.' });
+    } catch (error) {
+      if (!res.destroyed) json(res, error.code === 'BUSY' ? 409 : 400,
+        { error: error instanceof StationError ? error.message : 'The operator action could not be completed.' });
+    }
+  });
+
+  try {
+    consoleServer.listen(consolePort, '127.0.0.1');
+    await once(consoleServer, 'listening');
+    consoleOrigin = 'http://127.0.0.1:' + consoleServer.address().port;
+    writeAtomic(op.identity.file('operator-bridge.txt'), origin + '\n', 0o600);
+    writeAtomic(op.identity.file('operator-link.txt'), consoleOrigin + '/#' + token.toString('hex') + '\n', 0o600);
+  } catch (error) {
+    bridge.close();
+    consoleServer.close();
+    throw error;
+  }
+
+  let busy = false;
+  let running;
+  let closing = false;
+  const timer = setInterval(() => {
+    if (busy || closing) return;
+    busy = true;
+    running = (async () => {
+      if (op.config().schedules.some(({ nextAt }) => nextAt <= Date.now())) await editOperator(root, dueRuns);
+      for (const id of slotIds(op, 'visits')) {
+        if (closing) return;
+        const station = openSlot(op, 'visits', id, op.config().folder);
+        if (station.has('retired.json') || station.has('operator-finished.json')) continue;
+        try {
+          await advanceCapabilityVisit(op, id);
+        } catch (error) {
+          if (error.code !== 'BUSY') {
+            saveSlot(station, 'operator-error', {
+              code: error.code ?? 'CAPABILITY', at: new Date().toISOString(),
+              ...(error instanceof StationError ? { message: error.message } : {}),
+            });
+          }
+        }
+      }
+      for (const kind of ['runs', 'standbys']) {
+        for (const id of slotIds(op, kind)) {
+          if (closing) return;
+          await advanceOperatorRun(op, kind, id).catch((error) => {
+            if (error.code !== 'BUSY') process.stderr.write(`Run ${id} waiting [${error.code ?? 'OPERATOR'}]\n`);
+          });
+        }
+      }
+    })().catch((error) => {
+      if (error.code !== 'BUSY') process.stderr.write(`Operator worker waiting [${error.code ?? 'OPERATOR'}]\n`);
+    }).finally(() => { busy = false; });
+  }, 200);
+
+  return {
+    origin, console: consoleOrigin, op,
+    async close() {
+      closing = true;
+      clearInterval(timer);
+      bridge.closeAllConnections();
+      consoleServer.closeAllConnections();
+      await Promise.all([
+        new Promise((resolve) => bridge.close(resolve)),
+        new Promise((resolve) => consoleServer.close(resolve)),
+        running,
+      ]);
+    },
+  };
+}

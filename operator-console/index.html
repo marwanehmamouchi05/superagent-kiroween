@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SuperAgent Station</title>
+  <link rel="stylesheet" href="/console.css">
+  <script type="module" src="/console.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><p class="product">SuperAgent Station</p><h1 id="station-name">Operator console</h1></div>
+      <p class="connection" id="connection" role="status">Connecting</p>
+    </header>
+    <p id="notice" role="status"></p>
+    <div class="layout">
+      <div class="controls">
+        <section class="panel" aria-labelledby="launch-title">
+          <h2 id="launch-title">New mission</h2>
+          <form id="launch">
+            <label>Mission<select name="kind" id="kind"><option value="restore">Verify a SQLite restore</option><option value="search">Search an approved library</option></select></label>
+            <fieldset id="restore-fields">
+              <label>Project ID<input name="project" placeholder="example-project"></label>
+              <label>Probe ID<input name="probeId" placeholder="release"></label>
+              <label>Expected probe value<input name="probeValue" maxlength="96"></label>
+              <label>Result scope<select name="report"><option value="checks">Checks only</option><option value="record">Checks and probe record</option></select></label>
+            </fieldset>
+            <fieldset id="search-fields" hidden>
+              <label>Search query<input name="query" maxlength="400"></label>
+              <label>Maximum results<input name="limit" type="number" min="1" max="5" value="5"></label>
+            </fieldset>
+            <label class="check"><input type="checkbox" name="protected"> Protect with Lighthouse standby</label>
+            <button type="submit">Launch mission</button>
+            <div class="schedule">
+              <label>Schedule interval in minutes<input name="interval" type="number" min="1" max="1440" value="60"></label>
+              <button type="button" id="schedule" class="secondary">Add schedule</button>
+            </div>
+          </form>
+          <ul id="schedules" class="items"></ul>
+        </section>
+        <section class="panel" aria-labelledby="setup-title">
+          <h2 id="setup-title">Station setup</h2>
+          <details>
+            <summary>Identity and paired peers</summary>
+            <pre id="identity"></pre>
+            <ul id="peers" class="items"></ul>
+            <form id="pair">
+              <label>Peer identity JSON<textarea name="record" rows="4" required></textarea></label>
+              <label>Fingerprint checked with the owner<input name="pin" required></label>
+              <button type="submit">Pair peer</button>
+            </form>
+          </details>
+          <details>
+            <summary>Approved capabilities</summary>
+            <ul id="approvals" class="items"></ul>
+            <form data-action="approve">
+              <label>Capability policy JSON<textarea name="record" rows="6" placeholder='{"id":"library.search.v1","folder":"…","owners":["…"]}' required></textarea></label>
+              <button type="submit">Save approval</button>
+            </form>
+          </details>
+          <details>
+            <summary>Standby and Lighthouse</summary>
+            <p id="recovery"></p>
+            <form data-action="standby-allow">
+              <label>Trust this owner for standby<input name="owner" placeholder="Owner fingerprint" required></label>
+              <button type="submit">Authorize owner</button>
+            </form>
+            <form data-action="recovery">
+              <label>Recovery policy JSON<textarea name="record" rows="4" placeholder='{"standby":"…","lighthouse":"…","leaseSeconds":30}' required></textarea></label>
+              <button type="submit">Save recovery policy</button>
+            </form>
+          </details>
+        </section>
+      </div>
+      <div class="activity">
+        <section class="panel" aria-labelledby="runs-title">
+          <h2 id="runs-title">Mission history</h2>
+          <div id="runs"></div>
+          <article id="run" hidden>
+            <h3 id="run-heading"></h3>
+            <dl id="run-facts"></dl>
+            <p id="run-error"></p>
+            <div class="actions">
+              <button id="retry" type="button" class="secondary">Retry paused run</button>
+              <button id="cancel" type="button" class="secondary">Cancel run</button>
+            </div>
+            <ol id="route"></ol>
+            <h3>Signed findings</h3>
+            <div id="findings"></div>
+          </article>
+        </section>
+        <section class="panel" aria-labelledby="visits-title">
+          <h2 id="visits-title">Incoming visits</h2>
+          <div id="visits"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,14 +1,26 @@
 {
   "name": "superagent-station",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Portable SuperAgent Stations with signed travel, scoped jobs, and model settlement",
+  "description": "Operator-managed SuperAgent Stations with signed capability routing and recovery",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "test": "node --test",
-    "station": "node src/cli.js"
-  }
+    "station": "node src/cli.js",
+    "operator": "node src/operator-cli.js",
+    "package": "node scripts/package-release.mjs"
+  },
+  "bin": {
+    "superagent": "src/operator-cli.js",
+    "superagent-station": "src/cli.js",
+    "superagent-lighthouse": "src/lighthouse-cli.js",
+    "superagent-demo": "scripts/operator-demo.mjs"
+  },
+  "files": [
+    "src", "controller", "suitcases", "operator-console", "fixtures",
+    "scripts", "test", "docs", ".kiro", "README.md"
+  ]
 }

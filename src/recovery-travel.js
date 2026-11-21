@@ -56,6 +56,7 @@ export async function authorizeTravel(station) {
   const snapshot = sealCheckpoint(station, passport, checkpoint, visitorBox);
   await call(departure.returning ? 'visit-return' : 'visit-open', {
     epoch, revision, transferId, snapshot, ...(visa ? { visa, hops } : { visaId: departure.visaId }),
+    ...(departure.returnHops ? { hops: departure.returnHops } : {}),
   });
 }
 
@@ -92,7 +93,10 @@ export async function confirmVisitAdmission(station, transferId) {
     throw new StationError('FENCED', 'the Lighthouse has no matching visit to admit');
   }
   const { epoch, revision } = view;
-  await call('visit-arrive', { epoch, revision, transferId });
+  await call('visit-arrive', {
+    epoch, revision, transferId,
+    ...(visit.capability ? { hops: visit.hops } : {}),
+  });
   writeAtomic(station.file(filename), JSON.stringify(station.sign({ type: 'lighthouse-admission', transferId, epoch })), 0o600);
 }
 

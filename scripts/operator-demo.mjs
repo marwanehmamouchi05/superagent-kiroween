@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { createInterface as terminal } from 'node:readline/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { keyFingerprint } from '../src/bridge-crypto.js';
+import { CATALOG, RESTORE, SEARCH, verifyCapabilityFinding } from '../src/capability-records.js';
+import { recordDigest, verifyCustody } from '../src/custody.js';
+import { operatorHistory, operatorVisits } from '../src/operator-run.js';
+import { operatorAction } from '../src/operator-service.js';
+import { openOperator, peerRecord } from '../src/operator-store.js';
+import { openStation } from '../src/station.js';
+
+const CLI = fileURLToPath(new URL('../src/operator-cli.js', import.meta.url));
+const LIGHTHOUSE = fileURLToPath(new URL('../src/lighthouse-cli.js', import.meta.url));
+const PROJECT = 'kiroween';
+const probe = { id: 'release', value: 'SQLite restore verified' };
+const verifyPins = (peer) => peer.pin;
+
+function processFor(script, args) {
+  const child = spawn(process.execPath, [script, ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let errors = '';
+  child.stderr.on('data', (part) => { errors = (errors + part).slice(-4096); });
+  let finished = false;
+  const closed = once(child, 'close').then(([code]) => { finished = true; return { code, errors }; });
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  return {
+    async ready(prefix) {
+      const timer = AbortSignal.timeout(12000);
+      return Promise.race([
+        new Promise((resolve, reject) => {
+          lines.on('line', (line) => { if (line.startsWith(prefix)) resolve(line.slice(prefix.length).trim()); });
+          timer.addEventListener('abort', () => reject(new Error('Listener startup timed out. ' + errors)), { once: true });
+        }),
+        closed.then(() => { throw new Error('Listener exited before startup. ' + errors); }),
+      ]);
+    },
+    async stop() {
+      if (!finished) child.kill();
+      return closed;
+    },
+  };
+}
+
+async function waitFor(get, label, seconds = 40) {
+  const deadline = Date.now() + seconds * 1000;
+  do {
+    const value = get();
+    if (value) return value;
+    await delay(150);
+  } while (Date.now() < deadline);
+  throw new Error('Timed out waiting for ' + label + '.');
+}
+
+function createDb(file, backupId) {
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE restore_probe (id TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE sample_backup (id TEXT)');
+  db.prepare('INSERT INTO restore_probe VALUES (?, ?)').run(probe.id, probe.value);
+  db.prepare('INSERT INTO sample_backup VALUES (?)').run(backupId);
+  db.close();
+  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+async function startNode(node, port = 0) {
+  node.process = processFor(CLI, ['serve', '--state-dir', node.root, '--port', String(port)]);
+  node.origin = await node.process.ready('Bridge ');
+  node.peer = peerRecord(openOperator(node.root), node.origin);
+}
+
+async function pair(node, ...peers) {
+  for (const peer of peers) await operatorAction(node.root, 'pair', { peer, verifiedPin: peer.pin });
+}
+
+export async function startOperatorSample({ mode, output = console.log }) {
+  const base = fs.realpathSync(os.tmpdir());
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(base, 'superagent-release-')));
+  const nodes = ['Home', 'Catalog', 'Archive', 'Replica', 'Standby'].map((name) => {
+    const dir = path.join(root, name.toLowerCase());
+    openOperator(dir, { init: name });
+    return { name, root: dir };
+  });
+  const [home, catalog, archive, replica, standby] = nodes;
+  let lighthouse;
+  async function close() {
+    await Promise.allSettled([...nodes.map((node) => node.process?.stop()), lighthouse?.stop()]);
+    if (path.dirname(fs.realpathSync(root)) === base && /^superagent-release-[^\\/]+$/.test(path.basename(root))) {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+  try {
+    await Promise.all(nodes.map((node) => startNode(node)));
+    const lstate = path.join(root, 'lighthouse');
+    const identity = openStation({ stateDir: lstate });
+    lighthouse = processFor(LIGHTHOUSE, ['--state-dir', lstate, '--port', '0', '--owner-pin', home.peer.pin]);
+    const lpeer = {
+      label: 'Lighthouse', pin: keyFingerprint(identity.publicKey),
+      endpoint: 'http://127.0.0.1:' + await lighthouse.ready('Lighthouse port: '),
+    };
+    await Promise.all(nodes.map((node) => pair(node, ...nodes.filter((other) => other !== node).map((other) => other.peer), lpeer)));
+    await operatorAction(standby.root, 'standby-allow', { owner: home.peer.pin });
+    await operatorAction(home.root, 'recovery', { standby: standby.peer.pin, lighthouse: lpeer.pin, leaseSeconds: 3 });
+    const newest = path.join(root, 'newest.sqlite');
+    const older = path.join(root, 'older.sqlite');
+    const latestChecksum = createDb(newest, 'newest');
+    const olderChecksum = createDb(older, 'older');
+    const owners = [home.peer, standby.peer].map(verifyPins);
+    for (const node of [archive, replica]) {
+      const folder = path.join(root, node.name.toLowerCase() + '-approved');
+      const staging = path.join(folder, 'restore-trials');
+      fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
+      fs.copyFileSync(older, path.join(folder, 'older.sqlite'));
+      if (mode === 'fallback' && node === archive) fs.writeFileSync(path.join(folder, 'newest.sqlite'), 'damaged backup');
+      else fs.copyFileSync(newest, path.join(folder, 'newest.sqlite'));
+      await operatorAction(node.root, 'approve', {
+        id: RESTORE, project: PROJECT, folder, staging, owners, probe, report: 'record',
+        archives: [{ backupId: 'newest', file: 'newest.sqlite' }, { backupId: 'older', file: 'older.sqlite' }],
+        catalogs: [catalog.peer.pin], hold: mode === 'outage' && node === archive,
+      });
+    }
+    const library = path.join(root, 'approved-library');
+    fs.mkdirSync(library);
+    fs.writeFileSync(path.join(library, 'rotation.txt'), 'The project backup rotation runs every Wednesday.\n');
+    fs.writeFileSync(path.join(library, 'unrelated.txt'), 'This file is a travel itinerary.\n');
+    await operatorAction(archive.root, 'approve', { id: SEARCH, folder: library, owners });
+    const catalogFolder = path.join(root, 'approved-catalog');
+    fs.mkdirSync(catalogFolder);
+    const copies = mode === 'outage' ? [archive.peer.pin, replica.peer.pin] : [archive.peer.pin];
+    await operatorAction(catalog.root, 'approve', {
+      id: CATALOG, project: PROJECT, folder: catalogFolder, owners,
+      backups: [
+        { backupId: 'newest', checksum: latestChecksum, createdAt: '2026-11-20T00:00:00.000Z', copies },
+        { backupId: 'older', checksum: olderChecksum, createdAt: '2026-11-19T00:00:00.000Z', copies: [archive.peer.pin] },
+      ],
+    });
+    output('Home private console link ' + path.join(home.root, 'operator-link.txt'));
+    output('Archive private console link ' + path.join(archive.root, 'operator-link.txt'));
+    output('Standby private console link ' + path.join(standby.root, 'operator-link.txt'));
+    const launch = (data) => operatorAction(home.root, 'launch', data);
+    const find = (node, id) => operatorHistory(openOperator(node.root), id)[0];
+    const visits = (node) => operatorVisits(openOperator(node.root));
+    async function complete(id) {
+      return waitFor(() => {
+        const candidate = find(home, id);
+        if (candidate?.state === 'paused') throw new Error(candidate.error.code + ' ' + candidate.error.message);
+        return ['completed', 'cancelled', 'verified', 'unverified'].includes(candidate?.state) && candidate;
+      }, 'mission completion', 35);
+    }
+    function runRestore(protectedRun = false) {
+      return launch({ kind: 'restore', input: { project: PROJECT, probe, report: 'record' }, protected: protectedRun });
+    }
+    function runSearch() {
+      return launch({ kind: 'search', input: { query: 'backup rotation runs every Wednesday', limit: 2 } });
+    }
+    async function restart(node) {
+      const port = Number(new URL(node.origin).port);
+      await node.process.stop();
+      await startNode(node, port);
+    }
+    return { root, nodes, home, archive, standby, replica, lighthouse: lpeer, close, launch, complete, runRestore, runSearch, visits, find, restart };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+export async function runOperatorDemo({ mode, pause, output = console.log }) {
+  const sample = await startOperatorSample({ mode, output });
+  try {
+    const run = mode === 'search' ? await sample.runSearch() : await sample.runRestore(mode === 'outage');
+    output(`Mission ${run.id} · Passport ${run.agentId}`);
+    let checkpoint;
+    let stale;
+    if (mode === 'outage') {
+      checkpoint = await waitFor(() => sample.visits(sample.archive).find((visit) => visit.stage?.missionId === run.id && visit.state === 'checkpointed'),
+        'the primary archive checkpoint');
+      output('Primary archive committed checkpoint for ' + checkpoint.stage.permit + '.');
+      await pause?.('Press Enter to stop the checkpointed archive. ');
+      const port = Number(new URL(sample.archive.origin).port);
+      await sample.archive.process.stop();
+      output('Stopped the archive while it held the Passport.');
+      const recovered = await waitFor(() => {
+        const status = sample.find(sample.standby, run.id);
+        return status?.recovered && status;
+      }, 'standby authority');
+      assert.ok(recovered.custody.some(({ payload }) => payload.type === 'custody-recovery'));
+      output(`Standby acquired epoch ${recovered.authorityEpoch} for mission ${recovered.id}.`);
+      await startNode(sample.archive, port);
+      stale = await waitFor(() => sample.visits(sample.archive).find((visit) => visit.id === checkpoint.id && visit.state === 'fenced'),
+        'stale archive denial');
+      output('The restarted archive was fenced.');
+    }
+    const result = await sample.complete(run.id);
+    assert.equal(result.agentId, run.agentId);
+    assert.equal(result.id, run.id);
+    assert.equal(result.state, mode === 'search' ? 'completed' : 'verified', JSON.stringify(result.attempts));
+    const findings = result.findings.map((receipt) => {
+      const visa = result.visas.find((entry) => recordDigest(entry) === receipt.payload.permit);
+      return verifyCapabilityFinding(receipt, visa);
+    });
+    if (mode === 'fallback') {
+      const attempts = findings.filter(({ terms }) => terms.id === RESTORE);
+      assert.deepEqual(attempts.map(({ result }) => result.status), ['checksum-mismatch', 'restored']);
+      assert.equal(attempts[0].station, attempts[1].station);
+      assert.deepEqual(attempts.map(({ terms }) => terms.input.backupId), ['newest', 'older']);
+      output('The archive rejected the corrupt newest copy and opened its older SQLite backup.');
+    } else if (mode === 'search') {
+      assert.equal(findings[0].result.matches[0].path, 'rotation.txt');
+      output('The approved library returned rotation.txt.');
+    } else {
+      assert.equal(findings.filter(({ terms }) => terms.id === CATALOG).length, 1);
+      assert.equal(result.recovered, true);
+      assert.equal(result.holder, sample.standby.peer.pin);
+      const custody = verifyCustody(result.passport, result.custody);
+      assert.equal(custody.holder, openOperator(sample.standby.root).identity.publicKeyB64);
+      assert.equal(findings.find(({ terms }) => terms.id === RESTORE).station, openOperator(sample.replica.root).identity.publicKeyB64);
+      output('Replica opened the SQLite backup and returned the probe ' + probe.value + '.');
+    }
+    const report = {
+      mode, platform: process.platform, node: process.version,
+      topology: [...sample.nodes.map(({ peer }) => peer), sample.lighthouse], checkpoint, stale, result,
+    };
+    output('RESULT ' + JSON.stringify(report));
+    await pause?.('Press Enter to close the trial Stations. ');
+    return report;
+  } finally {
+    await sample.close();
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { values } = parseArgs({ options: { mode: { type: 'string' }, automatic: { type: 'boolean' } } });
+  const mode = values.mode ?? 'outage';
+  if (!['fallback', 'outage', 'search'].includes(mode)) throw new Error('Choose fallback, outage, or search.');
+  const input = values.automatic ? null : terminal({ input: process.stdin, output: process.stdout });
+  try {
+    await runOperatorDemo({ mode, pause: input ? (prompt) => input.question(prompt) : undefined });
+  } finally {
+    input?.close();
+  }
+}

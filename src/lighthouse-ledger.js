@@ -77,7 +77,7 @@ export function advanceLedger(ledger, request, caller, leaseMs, now) {
 
   const renewed = { ...ledger, leaseUntil: now + leaseMs };
   if (request.op === 'visit-open') {
-    if (!ledger.standby || trip?.status === 'reserved') {
+    if ((!ledger.standby && !request.recoveredCapabilityVisit) || trip?.status === 'reserved') {
       throw new StationError('RECOVERY', 'a new visit needs an unused recovery standby');
     }
     const parent = trip?.status === 'admitted' ? trip : undefined;

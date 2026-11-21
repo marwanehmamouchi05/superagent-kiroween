@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import fs from 'node:fs';
 import { once } from 'node:events';
 import { parseArgs } from 'node:util';

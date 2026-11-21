@@ -41,6 +41,12 @@ const backupFinder = Object.freeze({
   ops: Object.freeze(['backup-catalog', 'backup-verify']),
   backup: true,
 });
+const capabilityMission = Object.freeze({
+  controller: fileURLToPath(new URL('../controller/capability-mission.js', import.meta.url)),
+  digest: 'f21c1bab2cf338734ff4a85985039b76f6eccf7b18a9c65f8b52d438d478ce80',
+  ops: Object.freeze(['backup.catalog.v1', 'backup.restore.sqlite.v1', 'library.search.v1']),
+  capability: true,
+});
 
 const fieldJobs = {
   delivery: Object.freeze({ op: 'create', path: 'First SuperAgent Journey.txt' }),
@@ -55,6 +61,7 @@ export function jobPolicy(job) {
   if (job === 'server-setup') return serverSetup;
   if (job === 'log-guard') return logGuard;
   if (job === 'backup-finder') return backupFinder;
+  if (job === 'capability-mission') return capabilityMission;
   if (programJobs.has(job)) return programJob;
   if (!Object.hasOwn(fieldJobs, job)) return undefined;
   const target = fieldJobs[job];

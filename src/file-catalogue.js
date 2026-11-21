@@ -15,6 +15,11 @@ export function digestFile(bytes) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
+export function searchCatalogue(find, query, documents) {
+  documents.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
+  return find(query, documents.map(({ path, text }) => ({ path, text })));
+}
+
 export function readCatalogueFile(filename) {
   const fd = fs.openSync(filename, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   try {

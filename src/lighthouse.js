@@ -16,6 +16,33 @@ export const AGENT_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const MAX_CHALLENGES = 256;
 const CHALLENGE_MS = 10000;
 
+function advanceCapabilityCustody(identity, passport, ledger, next, op, data) {
+  if (passport.payload.job !== 'capability-mission') return next;
+  const previous = ledger.custodyHops ?? [];
+  if (op === 'visit-open' && canonical(data.hops) !== canonical(previous)) {
+    throw new StationError('CUSTODY', 'the proposed itinerary differs from current Lighthouse custody');
+  }
+  if (op === 'visit-arrive' || op === 'visit-return') {
+    const { holder } = verifyCustody(passport, data.hops);
+    const replay = canonical(data.hops) === canonical(previous);
+    if (holder !== next.holder || data.hops?.at(-1)?.payload.permit !== ledger.trip?.visaId ||
+        (!replay && (data.hops.length !== previous.length + 1 ||
+          canonical(data.hops.slice(0, -1)) !== canonical(previous)))) {
+      throw new StationError('CUSTODY', 'the Station did not supply the signed custody hop for this visit');
+    }
+    return { ...next, custodyHops: data.hops };
+  }
+  if (op !== 'claim') return next;
+  if (previous.length >= MAX_HOPS) throw new StationError('CUSTODY', 'this Passport has used its custody hop allowance');
+  const { head } = verifyCustody(passport, previous);
+  const recovered = identity.sign({
+    type: 'custody-recovery', version: 1, epoch: next.epoch, agentId: passport.payload.agentId,
+    passport: recordDigest(passport), index: previous.length + 1, prior: head,
+    to: next.holder, lighthouse: identity.publicKeyB64,
+  });
+  return { ...next, custodyHops: [...previous, recovered] };
+}
+
 function verifySnapshot(snapshot, writer, passport, standby, visitorBox) {
   if (!snapshot || snapshot.writer !== writer) {
     throw new StationError('RECOVERY', 'the checkpoint does not identify the current writer');
@@ -189,6 +216,9 @@ function apply(identity, request, now, owners) {
   const motion = { ...data, op };
   if (op === 'visit-open') {
     motion.trip = openTrip(data, caller, passport, trip, now);
+    motion.recoveredCapabilityVisit = p.job === 'capability-mission' && !ledger.standby &&
+      caller === standby.receiver && ledger.custodyHops?.some(({ payload }) =>
+        payload.type === 'custody-recovery' && payload.to === caller);
     verifySnapshot(data.snapshot, caller, p, standby, motion.trip.receiverBox);
   }
   if (op === 'visit-cancel') {
@@ -203,7 +233,8 @@ function apply(identity, request, now, owners) {
     verifySnapshot(data.snapshot, caller, p, standby, trip?.status === 'admitted' ? trip.receiverBox : undefined);
     motion.snapshotDigest = recordDigest(data.snapshot);
   }
-  const next = advanceLedger(ledger, motion, caller, p.recovery.leaseMs, now);
+  const advanced = advanceLedger(ledger, motion, caller, p.recovery.leaseMs, now);
+  const next = advanceCapabilityCustody(identity, passport, ledger, advanced, op, data);
   save(identity, filename, { passport, ledger: next });
   if (op === 'begin') {
     const authorization = identity.sign({

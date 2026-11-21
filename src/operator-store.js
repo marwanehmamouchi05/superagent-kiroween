@@ -1,0 +1,216 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { keyFingerprint } from './bridge-crypto.js';
+import { BACKUP_ID, SHA256, keysAre, matches } from './backup-records.js';
+import { CATALOG, RESTORE, RUN_ID, SEARCH, validateMission } from './capability-records.js';
+import { requireCapability, validateCapabilityInput, validateCapabilityOutput } from './capability-registry.js';
+import { recordDigest } from './custody.js';
+import { endpointUrl } from './recovery-policy.js';
+import { openStation, StationError, writeAtomic } from './station.js';
+import { withStationLock } from './station-lock.js';
+
+const CONFIG = 'operator-profile.json';
+const SLOTS = new Set(['runs', 'visits', 'standbys']);
+
+function error(message) {
+  throw new StationError('OPERATOR', message);
+}
+
+function directory(value) {
+  if (typeof value !== 'string' || !path.isAbsolute(value)) error('Choose an absolute path to an approved directory.');
+  try {
+    const folder = fs.realpathSync(value);
+    if (fs.statSync(folder).isDirectory()) return folder;
+  } catch { /* Provide one operator-facing error without a path. */ }
+  error('The approved directory is missing or inaccessible.');
+}
+
+function within(root, candidate) {
+  const rel = path.relative(root, candidate);
+  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
+}
+
+function name(value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 80 || /[\p{Cc}]/u.test(value)) {
+    error('Choose a Station name of up to 80 characters.');
+  }
+  return value.trim();
+}
+
+export function openOperator(root, { init, folder, endpoint } = {}) {
+  const identity = openStation({ stateDir: root, create: Boolean(init) });
+  const storage = identity.file('operator');
+  if (init && !identity.has(CONFIG)) {
+    const workspace = folder ?? path.join(storage, 'workspace');
+    if (!folder) fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
+    const profile = {
+      version: 1, name: name(init), folder: directory(workspace),
+      endpoint: endpoint ? endpointUrl(endpoint, 'advertised Bridge') : null,
+      peers: [], approvals: [], standbyOwners: [], recovery: null, schedules: [],
+    };
+    writeAtomic(identity.file(CONFIG), JSON.stringify(identity.sign(profile)), 0o600, { exclusive: true });
+  }
+  function readConfig() {
+    const record = identity.readEnvelope(CONFIG, 'OPERATOR', 'operator profile');
+    if (!identity.verifies(record) || record.payload.version !== 1) error('The operator profile version or signature is invalid.');
+    return record.payload;
+  }
+  readConfig();
+  return {
+    identity, storage, pin: keyFingerprint(identity.publicKey), config: readConfig,
+    save(profile) { writeAtomic(identity.file(CONFIG), JSON.stringify(identity.sign(profile)), 0o600); },
+  };
+}
+
+export async function editOperator(root, apply) {
+  return withStationLock(root, () => {
+    const op = openOperator(root);
+    const config = op.config();
+    const result = apply(op, config);
+    op.save(config);
+    return result;
+  });
+}
+
+export function peerRecord(op, endpoint) {
+  const cfg = op.config();
+  const origin = endpoint ?? cfg.endpoint ?? (op.identity.has('operator-bridge.txt')
+    ? fs.readFileSync(op.identity.file('operator-bridge.txt'), 'utf8').trim() : undefined);
+  if (!origin) error('Start the Bridge or supply its advertised endpoint.');
+  return { label: cfg.name, pin: op.pin, endpoint: endpointUrl(origin, 'Bridge') };
+}
+
+function known(config, pin) {
+  if (!matches(SHA256, pin) || !config.peers.some((peer) => peer.pin === pin)) error('Pair this Station using its verified fingerprint first.');
+}
+
+function approvedPins(config, pins) {
+  if (!Array.isArray(pins) || pins.length < 1 || pins.length > 12 || new Set(pins).size !== pins.length) {
+    error('List one to twelve distinct paired Station fingerprints.');
+  }
+  pins.forEach((pin) => known(config, pin));
+}
+
+export function configureOperator(op, config, action, data) {
+  if (action === 'pair') {
+    const { peer, verifiedPin } = data;
+    if (!keysAre(peer, ['label', 'pin', 'endpoint']) || !matches(SHA256, verifiedPin) || peer.pin !== verifiedPin || peer.pin === op.pin) {
+      error('Enter the fingerprint verified with the peer owner.');
+    }
+    const next = { label: name(peer.label), pin: peer.pin, endpoint: endpointUrl(peer.endpoint, 'Bridge') };
+    config.peers = [...config.peers.filter((record) => record.pin !== peer.pin), next];
+    return next;
+  }
+  if (action === 'approve') {
+    requireCapability(data?.id);
+    approvedPins(config, data.owners);
+    const folder = directory(data.folder);
+    if (within(folder, op.identity.dir)) error('Approve a data directory that excludes Station state.');
+    const common = { id: data.id, folder, owners: data.owners };
+    let approval;
+    if (data.id === CATALOG) {
+      validateCapabilityInput(CATALOG, { project: data.project });
+      validateCapabilityOutput(CATALOG, { project: data.project }, { backups: data.backups });
+      approval = { ...common, project: data.project, backups: data.backups };
+    } else if (data.id === RESTORE) {
+      const { project, probe, report, archives, catalogs } = data;
+      validateMission('restore', { project, probe, report });
+      approvedPins(config, catalogs);
+      if (!Array.isArray(archives) || archives.length < 1 || archives.length > 12 ||
+          new Set(archives.map((item) => item?.backupId)).size !== archives.length ||
+          !archives.every((entry) => keysAre(entry, ['backupId', 'file']) && matches(BACKUP_ID, entry.backupId) &&
+            typeof entry.file === 'string' && entry.file.length < 512 && entry.file.length > 0)) {
+        error('Approve one to twelve backup IDs and their relative files.');
+      }
+      const staging = directory(data.staging);
+      if (staging === folder || !within(folder, staging)) error('Choose a private staging subdirectory in the archive folder.');
+      approval = { ...common, project, probe, report, archives, catalogs, staging, hold: data.hold === true };
+    } else {
+      approval = common;
+    }
+    config.approvals = [...config.approvals.filter((old) => !(old.id === approval.id && old.project === approval.project)), approval];
+    return { id: approval.id, folder, ...(approval.project ? { project: approval.project } : {}) };
+  }
+  if (action === 'standby-allow') {
+    known(config, data.owner);
+    config.standbyOwners = [...new Set([...config.standbyOwners, data.owner])];
+    return { approvedOwner: data.owner };
+  }
+  if (action === 'recovery') {
+    known(config, data.standby);
+    known(config, data.lighthouse);
+    if (data.standby === data.lighthouse || !Number.isInteger(data.leaseSeconds) || data.leaseSeconds < 2 || data.leaseSeconds > 120) {
+      error('Choose different standby and Lighthouse Stations and a lease of 2 to 120 seconds.');
+    }
+    config.recovery = { standby: data.standby, lighthouse: data.lighthouse, leaseSeconds: data.leaseSeconds };
+    return config.recovery;
+  }
+  if (action === 'schedule') {
+    validateMission(data.kind, data.input);
+    if (!Number.isInteger(data.interval) || data.interval < 60 || data.interval > 86400 || config.schedules.length >= 32) {
+      error('Choose an interval from 60 seconds to one day. A Station supports up to 32 schedules.');
+    }
+    const schedule = {
+      id: crypto.randomUUID(), kind: data.kind, input: data.input, interval: data.interval,
+      protected: data.protected === true, nextAt: Date.now() + data.interval * 1000,
+    };
+    config.schedules.push(schedule);
+    return schedule;
+  }
+  if (action === 'unschedule') {
+    config.schedules = config.schedules.filter(({ id }) => id !== data.id);
+    return { removed: data.id };
+  }
+  error('Choose a supported operator action.');
+}
+
+export function slotPath(op, kind, id) {
+  if (!SLOTS.has(kind) || !matches(kind === 'visits' ? SHA256 : RUN_ID, id)) error('Use a valid run or visit ID.');
+  return path.join(op.storage, kind, id);
+}
+
+export function openSlot(op, kind, id, folder, create = false) {
+  return openStation({ stateDir: slotPath(op, kind, id), identityDir: op.identity.dir, folder, create });
+}
+
+export function saveSlot(station, label, value, exclusive = false) {
+  writeAtomic(station.file(label + '.json'), JSON.stringify(station.sign(value)), 0o600, { exclusive });
+}
+
+export function readSlot(station, label) {
+  const record = station.readEnvelope(label + '.json', 'OPERATOR', label);
+  if (!station.verifies(record)) error('A saved run record failed its signature check.');
+  return record.payload;
+}
+
+export function slotIds(op, kind) {
+  const parent = path.join(op.storage, kind);
+  if (!fs.existsSync(parent)) return [];
+  return fs.readdirSync(parent, { withFileTypes: true }).filter((entry) =>
+    entry.isDirectory() && matches(kind === 'visits' ? SHA256 : RUN_ID, entry.name)).map(({ name }) => name);
+}
+
+export function queueRun(op, config, data, id = crypto.randomUUID()) {
+  const input = validateMission(data.kind, data.input);
+  if (data.protected && !config.recovery) error('Authorize a standby and Lighthouse before starting a protected run.');
+  const station = openSlot(op, 'runs', id, config.folder, true);
+  if (station.has('run.json')) return readSlot(station, 'run');
+  const run = {
+    id, agentId: crypto.randomUUID(), kind: data.kind, input, folder: config.folder,
+    protected: data.protected === true, peers: config.peers, recovery: data.protected ? config.recovery : null,
+    createdAt: new Date().toISOString(),
+  };
+  saveSlot(station, 'run', run, true);
+  return run;
+}
+
+export function dueRuns(op, config, now = Date.now()) {
+  for (const schedule of config.schedules) {
+    if (schedule.nextAt > now) continue;
+    const hash = recordDigest([schedule.id, schedule.nextAt]);
+    const id = hash.slice(0, 8) + '-' + hash.slice(8, 12) + '-' + hash.slice(12, 16) + '-' + hash.slice(16, 20) + '-' + hash.slice(20, 32);
+    queueRun(op, config, schedule, id);
+    schedule.nextAt += (Math.floor((now - schedule.nextAt) / (schedule.interval * 1000)) + 1) * schedule.interval * 1000;
+  }
+}

@@ -1,4 +1,5 @@
 node_modules/
+dist/
 *.tmp
 fixtures/project-notes/REPORT.md
 fixtures/visitor-notes/REPORT.md

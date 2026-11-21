@@ -4,6 +4,10 @@ A SuperAgent carries its approved executable controller, Passport, mission check
 
 The Station runs on Node.js 24. Jobs can use the built-in deterministic model or approved local or remote inference.
 
+## Operator release
+
+Run `npm run package` to produce the installable archive and its SHA-256 in `dist`. The operator release includes local approval, protected SQLite restore, and library search through the same signed capability routing. The existing standalone Station commands are included. [Operator guide](docs/operator-guide.md) · [Kiroween quickstart](docs/judge-quickstart.md) · [Release notes](docs/release-notes.md)
+
 ## Verify locally
 
 ```powershell

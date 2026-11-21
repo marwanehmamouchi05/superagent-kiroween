@@ -78,13 +78,14 @@ export function inspectBridge(station) {
     : view;
 }
 
-export async function departOverBridge(station, { endpoint, visaFile, visaRecord, pin, settlement }) {
+export async function departOverBridge(station, { endpoint, visaFile, visaRecord, pin, settlement, onPrepared }) {
   const record = visaRecord ?? readRecord(visaFile);
   const { receiverKey } = departureDestination(record, pin);
   const bridgeEndpoint = endpointUrl(endpoint, 'Bridge');
   const send = await connectBridge(bridgeEndpoint, receiverKey);
   const recoveryView = await synchronizeTravel(station);
   const departure = prepareDeparture(station, { record, pin, settlement, bridgeEndpoint, recoveryView });
+  await onPrepared?.(station.departure().payload);
   await authorizeTravel(station);
   return deliver(station, send, receiverKey, departure.agentId, 'visit', departure.sealed);
 }
@@ -220,7 +221,7 @@ export async function resolveBridgeVisit(station, { endpoint, pin, visaFile, clo
   return reclaimVisit(station, { departure, receiverKey, terms, closure: response.closure, transferId });
 }
 
-async function receiveAtStation(station, { direction, capsule, workId }) {
+export async function receiveAtStation(station, { direction, capsule, workId }) {
   if (direction === 'resolve') return resolveInboundVisit(station, capsule);
   if (direction === 'work') {
     const { receiveWorkOrder } = await import('./work-orders.js');

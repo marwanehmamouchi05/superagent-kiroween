@@ -2,11 +2,12 @@
 // Each hop is signed by the holder before it and names the next holder.
 import crypto from 'node:crypto';
 import { canonical, publicKeyFromWire, StationError } from './station.js';
-import { verifySignedRecord } from './bridge-crypto.js';
+import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 
 export const MAX_HOPS = 32;
 
 const HOP_KEYS = ['agentId', 'index', 'permit', 'prior', 'to', 'type', 'version'];
+const RECOVERY_KEYS = ['agentId', 'epoch', 'index', 'lighthouse', 'passport', 'prior', 'to', 'type', 'version'];
 const DIGEST_RE = /^[0-9a-f]{64}$/;
 
 function fail(message) {
@@ -64,30 +65,42 @@ export function verifyCustody(passportEnvelope, hops = []) {
   let holderKey = issuerKey;
   let holder = wireFromPublicKey(issuerKey);
   let head = recordDigest(passportEnvelope);
+  let recovered = false;
 
   hops.forEach((hop, i) => {
     const position = i + 1;
     if (!isPlainObject(hop) || !isPlainObject(hop.payload)) {
       throw fail(`hop ${position} is malformed`);
     }
-    // Signed by the holder before this hop.
+    const recovery = hop.payload.type === 'custody-recovery';
+    let signingKey = holderKey;
+    if (recovery) {
+      signingKey = publicKeyFromWire(hop.payload.lighthouse, 'ed25519');
+      if (recovered || passport.job !== 'capability-mission' || !passport.recovery ||
+          keyFingerprint(signingKey) !== passport.recovery.pin ||
+          hop.payload.to !== passport.recovery.standby?.payload?.receiver ||
+          hop.payload.passport !== recordDigest(passportEnvelope) ||
+          !Number.isSafeInteger(hop.payload.epoch) || hop.payload.epoch < 2) throw fail('invalid Lighthouse custody transition');
+      recovered = true;
+    }
     let p;
     try {
-      p = verifySignedRecord(hop, holderKey);
+      p = verifySignedRecord(hop, signingKey);
     } catch {
       throw fail(`hop ${position} is not signed by the current holder`);
     }
     const keys = Object.keys(p).sort();
-    if (keys.length !== HOP_KEYS.length || keys.some((k, n) => k !== HOP_KEYS[n])) {
+    const expected = recovery ? RECOVERY_KEYS : HOP_KEYS;
+    if (keys.length !== expected.length || keys.some((k, n) => k !== expected[n])) {
       throw fail(`hop ${position} has unexpected fields`);
     }
-    if (p.type !== 'custody' || p.version !== 1) {
+    if ((!recovery && p.type !== 'custody') || p.version !== 1) {
       throw fail(`hop ${position} has an unsupported type or version`);
     }
     if (p.agentId !== passport.agentId) throw fail(`hop ${position} names a different agent`);
     if (p.index !== position) throw fail(`hop ${position} is out of order`);
     if (p.prior !== head) throw fail(`hop ${position} does not follow the previous record`);
-    requirePermit(p.permit);
+    if (!recovery) requirePermit(p.permit);
 
     let nextKey;
     try {

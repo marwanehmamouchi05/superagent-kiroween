@@ -1,0 +1,28 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const out = path.resolve(process.argv[2] ?? path.join(root, 'dist'));
+const npm = process.env.npm_execpath;
+if (!npm) throw new Error('Use npm run package to build the release.');
+fs.mkdirSync(out, { recursive: true });
+const packed = spawnSync(process.execPath, [npm, 'pack', '--ignore-scripts', '--json', '--pack-destination', out], {
+  cwd: root, encoding: 'utf8', windowsHide: true,
+});
+if (packed.status !== 0) throw new Error(packed.stderr || packed.error?.message || 'npm pack failed.');
+const [record] = JSON.parse(packed.stdout);
+const files = new Set(record.files.map(({ path }) => path));
+for (const required of [
+  'src/operator-cli.js', 'src/restore-verifier.js', 'operator-console/index.html', 'scripts/operator-demo.mjs',
+  'docs/operator-guide.md', 'docs/judge-quickstart.md', 'docs/release-notes.md',
+  '.kiro/specs/superagent-operator-release/requirements.md',
+]) {
+  if (!files.has(required)) throw new Error('Release is missing ' + required);
+}
+const artifact = path.join(out, record.filename);
+const sha256 = createHash('sha256').update(fs.readFileSync(artifact)).digest('hex');
+fs.writeFileSync(artifact + '.sha256', sha256 + '  ' + record.filename + '\n');
+process.stdout.write(JSON.stringify({ artifact, sha256, files: files.size }, null, 2) + '\n');

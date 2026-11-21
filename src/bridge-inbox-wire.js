@@ -20,6 +20,7 @@ const CODE_RE = /^[A-Z0-9_]{1,40}$/;
 const IDENTITY_PATH = '/v1/bridge/identity';
 const CAPSULE_PATH = '/v1/bridge/capsule';
 const BACKUP_PATH = '/v1/bridge/backup';
+const OPERATOR_PATH = '/v1/bridge/operator';
 
 // Identity messages carry only a version and nonce; capsule deposits carry a
 // sealed envelope up to the capsule crypto limit plus a little framing overhead.
@@ -74,7 +75,7 @@ async function readBoundedBody(body, limit) {
 
 function bodyLimit(path) {
   if (path === IDENTITY_PATH) return MAX_IDENTITY_BYTES;
-  return path === BACKUP_PATH ? MAX_BACKUP_BYTES : MAX_CAPSULE_BYTES;
+  return path === BACKUP_PATH || path === OPERATOR_PATH ? MAX_BACKUP_BYTES : MAX_CAPSULE_BYTES;
 }
 
 async function bridgePost(origin, path, body, maxReply, timeoutMs = FETCH_TIMEOUT_MS) {
@@ -127,10 +128,10 @@ function verifyBridgeRecord(record, receiverKey) {
   }
 }
 
-export async function exchangeBackup(endpoint, pin, { action, project, request }) {
+async function exchangeStation(path, endpoint, pin, { action, project, request }) {
   const origin = endpointUrl(endpoint, 'Bridge');
   const nonce = crypto.randomBytes(32).toString('hex');
-  const record = await bridgePost(origin, BACKUP_PATH, {
+  const record = await bridgePost(origin, path, {
     version: 1, nonce, recipientStation: pin, action, project, ...(request ? { request } : {}),
   }, MAX_BACKUP_BYTES, 4000);
   const key = publicKeyFromWire(record?.payload?.station, 'ed25519');
@@ -141,6 +142,14 @@ export async function exchangeBackup(endpoint, pin, { action, project, request }
     throw new StationError('TRUST', 'The backup reply does not match this request.');
   }
   return { key, station: reply.station, outcome: reply.outcome };
+}
+
+export function exchangeBackup(endpoint, pin, request) {
+  return exchangeStation(BACKUP_PATH, endpoint, pin, request);
+}
+
+export function exchangeOperator(endpoint, pin, action, request) {
+  return exchangeStation(OPERATOR_PATH, endpoint, pin, { action, project: 'operator', request });
 }
 
 export async function connectBridge(endpoint, receiverKey) {
@@ -234,7 +243,8 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
     try {
       const identity = req.url === IDENTITY_PATH;
       const backup = req.url === BACKUP_PATH;
-      if (req.method !== 'POST' || (!identity && !backup && req.url !== CAPSULE_PATH)) {
+      const operator = req.url === OPERATOR_PATH;
+      if (req.method !== 'POST' || (!identity && !backup && !operator && req.url !== CAPSULE_PATH)) {
         return unsigned(404, 'unknown route');
       }
       if (!isJsonRequest(req)) return unsigned(415, 'send application/json');
@@ -273,14 +283,16 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
       if (identity) {
         return signed({ type: 'bridge-identity', version: 1, nonce: message.nonce });
       }
-      if (backup) {
-        if (!station.backup || !['discover', 'negotiate'].includes(message.action) ||
+      if (backup || operator) {
+        const handler = backup ? station.backup : station.operator;
+        const actions = backup ? ['discover', 'negotiate'] : ['discover', 'negotiate', 'standby', 'status', 'cancel-visit', 'cancel-run'];
+        if (!handler || !actions.includes(message.action) ||
             typeof message.project !== 'string' || message.project.length > 64) {
           return unsigned(404, 'backup capability unavailable');
         }
         let outcome;
         try {
-          outcome = await station.backup(message);
+          outcome = await handler(message);
         } catch (error) {
           const code = error instanceof StationError || error instanceof BridgeCryptoError ? error.code : 'TRANSFER';
           outcome = { status: 'declined', code };

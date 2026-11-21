@@ -296,6 +296,7 @@ export async function recover(station, { endpoint, pin, agentId }) {
     ops: policy.ops,
     recovered: true,
     epoch: view.epoch,
+    ...(backup.passport.job === 'capability-mission' ? { hops: view.custodyHops } : {}),
     expiresAt: new Date(8640000000000000).toISOString(),
   });
   writeAtomic(station.file('arrival.json'), JSON.stringify(arrival), 0o600);

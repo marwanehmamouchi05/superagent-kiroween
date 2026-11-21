@@ -8,7 +8,7 @@ import { FIXTURE_MODEL, FIXTURE_PROFILE } from './model.js';
 import { jobPolicy } from './job-policy.js';
 import { checkShield, screenController } from './airport.js';
 import { loadFileFinder, loadGuardTool, loadLogDetector, makeSuitcase, requireApprovedSuitcase, screenSuitcase } from './suitcase.js';
-import { digestFile, readCatalogueFile, scanCatalogue } from './file-catalogue.js';
+import { digestFile, readCatalogueFile, scanCatalogue, searchCatalogue } from './file-catalogue.js';
 import { verifyRecoveryPlan } from './recovery-policy.js';
 import { connectRecovery } from './recovery.js';
 import { summarizeWithRuntime } from './model-runtime.js';
@@ -122,7 +122,17 @@ export function writeAtomic(file, data, mode = 0o644, { exclusive = false } = {}
       fs.linkSync(tmp, file);
       fs.unlinkSync(tmp);
     } else {
-      fs.renameSync(tmp, file);
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          fs.renameSync(tmp, file);
+          break;
+        } catch (error) {
+          if (process.platform !== 'win32' || attempt === 5 ||
+              !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+          // A concurrent reader can briefly hold the destination open on Windows.
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
+        }
+      }
     }
   } catch {
     if (fd !== undefined) {
@@ -303,6 +313,7 @@ class Gate {
 
 export function openStation({
   stateDir,
+  identityDir,
   folder = DEFAULT_FOLDER,
   controllerPath = DEFAULT_CONTROLLER,
   model = FIXTURE_MODEL,
@@ -322,6 +333,12 @@ export function openStation({
     throw new StationError('CONFIG', 'state directory configuration is inside the repository');
   }
 
+  if (identityDir) {
+    const identity = openStation({ stateDir: identityDir, create: false });
+    if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    else if (!fs.existsSync(dir)) throw new StationError('CONFIG', 'no Station slot found');
+    return new Station({ dir, folder, controllerPath, privateKey: identity.privateKey, model });
+  }
   const keyPath = path.join(dir, 'station-key.pem');
   let privateKey;
   if (fs.existsSync(keyPath)) {
@@ -507,7 +524,7 @@ class Station {
   controllerFile(job) {
     if (this.has('arrival.json')) return this.file('visiting-controller.mjs');
     const policy = jobPolicy(job);
-    return (policy?.target || policy?.suitcase || policy?.backup) ? policy.controller : this.controllerPath;
+    return (policy?.target || policy?.suitcase || policy?.backup || policy?.capability) ? policy.controller : this.controllerPath;
   }
 
   assertModel(passport) {
@@ -697,6 +714,10 @@ class Station {
     const bytes = readController(this.controllerFile(passport.job));
     screenController(bytes, passport);
     const mod = await import('data:text/javascript;base64,' + bytes.toString('base64'));
+    if (jobPolicy(passport.job).capability) {
+      if (typeof mod.nextCapability !== 'function') throw new StationError('IDENTITY', 'capability controller is incompatible');
+      return mod;
+    }
     if (jobPolicy(passport.job).backup) {
       if (typeof mod.nextStation !== 'function' || typeof mod.visitOperation !== 'function') {
         throw new StationError('IDENTITY', 'backup controller is incompatible');
@@ -739,8 +760,9 @@ class Station {
     return mod;
   }
 
-  async start({ maxSteps, job, suitcase, recovery } = {}) {
+  async start({ maxSteps, job, suitcase, recovery, missionId = crypto.randomUUID(), agentId, capabilityState } = {}) {
     this.assertNotDeparted();
+    if (typeof missionId !== 'string' || !UUID_RE.test(missionId)) throw new StationError('IDENTITY', 'invalid mission identifier');
     const settled = this.settlement();
     const recovered = this.visit()?.recovered;
     if ((!settled && !recovered && (this.has('arrival.json') || this.has('offer.json'))) ||
@@ -772,7 +794,7 @@ class Station {
     }
 
     const folderReal = this.folderReal();
-    const identity = passport ?? this.createPassport(job, { suitcase, recovery });
+    const identity = passport ?? this.createPassport(job, { suitcase, recovery, agentId });
     const policy = jobPolicy(identity.job);
     this.ensureGrant('residence-grant.json', 'residence', identity, 'RESIDENCE', {});
     this.ensureGrant('governor-grant.json', 'governor', identity, 'GOVERNOR', {
@@ -782,7 +804,6 @@ class Station {
     });
 
     const controller = await this.loadController(identity);
-    const missionId = crypto.randomUUID();
     const gate = new Gate({ station: this, passport: identity, folderReal, missionId, preparing: !existing });
     const createMission = () => {
       const notes = policy.target ? [policy.target.path]
@@ -790,6 +811,7 @@ class Station {
         : identity.job === 'server-setup' ? ['setup.txt']
         : identity.job === 'log-guard' ? ['security.jsonl.txt']
         : policy.backup ? ['backup-mission.txt']
+        : policy.capability ? ['capability-mission.txt']
         : policy.program ? ['program.txt']
         : gate.run({ op: 'list', path: '.' }).data.filter((n) => n.endsWith('.txt'));
       if (notes.length < 1 || notes.length > MAX_NOTES) {
@@ -807,6 +829,7 @@ class Station {
         steps: [],
         ...(existing?.workPlan ? { workPlan: existing.workPlan } : {}),
         ...(existing?.workResult ? { workResult: existing.workResult } : {}),
+        ...(policy.capability && capabilityState ? { capability: capabilityState } : {}),
         ...(existing ? { history: [
           ...(existing.history ?? []),
           { missionId: existing.missionId, notes: existing.notes, steps: existing.steps },
@@ -847,8 +870,7 @@ class Station {
       gate, controller,
       search(query, needsExport = false) {
         const { documents, skipped, partial } = gate.run(controller.catalogueRequest()).data;
-        documents.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
-        const matches = find(query, documents.map(({ path, text }) => ({ path, text })));
+        const matches = searchCatalogue(find, query, documents);
         if (needsExport && (partial || !matches.length || matches[0].score === matches[1]?.score)) {
           throw new StationError('CATALOGUE', 'export requires a single best match from a complete search');
         }
@@ -1022,6 +1044,7 @@ class Station {
   }
 
   async run(startCp, { gate, controller, passport, managed }, maxSteps) {
+    if (jobPolicy(passport.job).capability) return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-capability');
     if (jobPolicy(passport.job).backup) return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-backup-route');
     if (jobPolicy(passport.job).program) return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-program');
     if (startCp.job === 'librarian') {
