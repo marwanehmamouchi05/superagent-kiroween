@@ -1,28 +1,22 @@
 <#
 .SYNOPSIS
-Registers an opt-in sign-in task that resumes the demo resident with `node src/cli.js resume`.
+Registers an opt-in sign-in task for an approved SuperAgent resident.
 
 .DESCRIPTION
-Fixture-only demo helper. Registers one scheduled task, \SuperAgent-Resume-Resident,
-that runs once per sign-in of the current user with an Interactive principal at Limited
-run level. No wake, no retries, no elevation.
-
-Preflight checks (file existence only; no file contents are read):
-  - -StateDir and -Folder are existing directories.
-  - -StateDir is outside the repository; -Folder is inside <repo>\fixtures.
-  - The state directory holds a passport, residence grant, and checkpoint.
-  - The state directory has no departure.json fence.
-
-Signature and identity checks stay in `resume`, which re-verifies the passport, grants,
-and checkpoint on every run.
-
-Use -WhatIf to preview the options. An existing task with the same name is preserved.
+Registers one task per resident Station. It runs at sign-in with the current user's
+interactive, limited principal. The Station verifies the Passport, Residence,
+Governor folder, model profile, checkpoint, and local execution authority.
+The resident resumes its mission or continues its approved log or program job.
+Use -WhatIf to preview the task. The model environment must be available at sign-in.
 
 .PARAMETER StateDir
 Existing Station state directory, outside the repository.
 
 .PARAMETER Folder
-Existing approved fixture folder under <repo>\fixtures.
+Existing folder authorized by the resident's Governor grant.
+
+.PARAMETER Model
+Use the Fixture, Local, or Remote model configured for this resident.
 
 .EXAMPLE
 .\scripts\Register-Residence.ps1 -StateDir "$env:TEMP\superagent-station-a" `
@@ -34,13 +28,15 @@ param(
     [string]$StateDir,
 
     [Parameter(Mandatory = $true)]
-    [string]$Folder
+    [string]$Folder,
+
+    [ValidateSet('Fixture', 'Local', 'Remote')]
+    [string]$Model = 'Fixture'
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$TaskName = 'SuperAgent-Resume-Resident'
 $TaskPath = '\'
 
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
@@ -94,21 +90,18 @@ $folderFull = Get-ExistingDirectory -Path $Folder -Label '-Folder'
 if (Test-InsideDirectory -Parent $repoRoot -Child $stateFull) {
     throw '-StateDir must be outside the repository.'
 }
-if (-not (Test-InsideDirectory -Parent (Join-Path $repoRoot 'fixtures') -Child $folderFull)) {
-    throw '-Folder must be inside the repository fixtures directory (fixture-only mode).'
+$modelArgs = @()
+if ($Model -eq 'Local') { $modelArgs = @('--local-model') }
+if ($Model -eq 'Remote') { $modelArgs = @('--remote-model') }
+$status = & $nodePath $cliPath resident-check --state-dir $stateFull --folder $folderFull @modelArgs
+if ($LASTEXITCODE -ne 0) { throw 'The Station did not verify a current resident and its approved folder.' }
+$stationIds = @($status | Where-Object { $_ -cmatch '^stationId: [0-9a-f]{16}$' })
+$commands = @($status | Where-Object { $_ -cmatch '^resumeCommand: (resume|monitor|program)$' })
+if ($stationIds.Count -ne 1 -or $commands.Count -ne 1) {
+    throw 'The Station did not return a verified sign-in command.'
 }
-
-foreach ($required in @('passport.json', 'residence-grant.json', 'governor-grant.json', 'checkpoint.json')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $stateFull $required) -PathType Leaf)) {
-        throw "Refusing to register: $required not found in the state directory. Start a mission first."
-    }
-}
-if (Test-Path -LiteralPath (Join-Path $stateFull 'departure.json')) {
-    $status = & $nodePath $cliPath inspect --state-dir $stateFull --folder $folderFull
-    if ($LASTEXITCODE -ne 0 -or $status -contains 'status: departed') {
-        throw 'Refusing to register: the Station does not have verified current authority.'
-    }
-}
+$TaskName = 'SuperAgent-Resume-' + $stationIds[0].Substring('stationId: '.Length)
+$resumeCommand = $commands[0].Substring('resumeCommand: '.Length)
 
 # --- preserve an existing task by default ---
 $existing = Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue
@@ -117,19 +110,21 @@ if ($existing) {
 }
 
 # --- build the task ---
-$arguments = @(
+$argumentParts = @(
     (ConvertTo-QuotedArgument $cliPath),
-    'resume',
+    $resumeCommand,
     '--state-dir', (ConvertTo-QuotedArgument $stateFull),
-    '--folder', (ConvertTo-QuotedArgument $folderFull)
-) -join ' '
+    '--folder', (ConvertTo-QuotedArgument $folderFull),
+    '--wait'
+)
+$arguments = ($argumentParts + $modelArgs) -join ' '
 
 $userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 
 $action = New-ScheduledTaskAction -Execute $nodePath -Argument $arguments -WorkingDirectory $repoRoot
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
 $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
 $settings.WakeToRun = $false
 $settings.RestartCount = 0
 
@@ -144,7 +139,7 @@ if ($PSCmdlet.ShouldProcess($target, $operation)) {
         Trigger     = $trigger
         Principal   = $principal
         Settings    = $settings
-        Description = 'SuperAgent demo: resume the fixture-only resident from its local checkpoint at sign-in.'
+        Description = 'Resume the approved SuperAgent resident from its checkpoint at sign-in.'
     }
     Register-ScheduledTask @params | Out-Null
     Write-Output "Registered $TaskPath$TaskName"

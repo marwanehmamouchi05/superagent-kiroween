@@ -3,17 +3,19 @@ import { openCapsule, sealCapsule, verifySignedRecord } from './bridge-crypto.js
 import { screenController, MAX_CONTROLLER_BYTES } from './airport.js';
 import { jobPolicy } from './job-policy.js';
 import { recordDigest } from './custody.js';
-import { lighthouseRequest } from './lighthouse-wire.js';
+import { lighthouseRequest, MAX_LIGHTHOUSE_MESSAGE } from './lighthouse-wire.js';
 import { checkStandby, readRecoveryKey, recoveryWire, verifyRecoveryPlan } from './recovery-policy.js';
 import { screenSuitcase } from './suitcase.js';
 import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
-import { verifyCheckpoint } from './travel.js';
+import { exportRecord, requireOutput, verifyCheckpoint } from './travel.js';
+
+const PENDING_RESULT = 'unsent-checkpoint.json';
 
 function signedPassport(station) {
   return station.visit()?.passport ?? station.readEnvelope('passport.json', 'IDENTITY', 'Passport');
 }
 
-function sealCheckpoint(station, passport, cp) {
+export function sealCheckpoint(station, passport, cp, visitorBox) {
   const standby = verifyRecoveryPlan(passport);
   const controller = fs.readFileSync(station.controllerFile(passport.job));
   screenController(controller, passport);
@@ -29,8 +31,9 @@ function sealCheckpoint(station, passport, cp) {
   const seal = (recipient) => sealCapsule(body, publicKeyFromWire(recipient, 'x25519'), station.privateKey);
   return {
     writer,
-    ...(writer === passport.issuerPublicKey ? { primary: seal(passport.recovery.primaryBox) } : {}),
+    ...(writer !== standby.receiver ? { primary: seal(passport.recovery.primaryBox) } : {}),
     standby: seal(standby.box),
+    ...(visitorBox ? { visitor: seal(visitorBox) } : {}),
   };
 }
 
@@ -40,14 +43,18 @@ function readBackup(station, state) {
   const standby = verifyRecoveryPlan(passport);
   if (!standby) throw new StationError('RECOVERY', 'the backup has no recovery policy');
   const primary = station.publicKeyB64 === passport.issuerPublicKey;
-  const key = readRecoveryKey(station);
-  if (recoveryWire(key) !== (primary ? passport.recovery.primaryBox : standby.box) ||
-      (!primary && station.publicKeyB64 !== standby.receiver)) {
+  const fallback = station.publicKeyB64 === standby.receiver;
+  const visitor = state.trip?.receiverPublicKey === station.publicKeyB64 && state.trip.status === 'admitted';
+  if (!primary && !fallback && !visitor) {
     throw new StationError('RECOVERY', 'the backup is addressed to a different Station');
   }
+  const recipient = primary ? 'primary' : fallback ? 'standby' : 'visitor';
+  const wire = primary ? passport.recovery.primaryBox : fallback ? standby.box : state.trip.receiverBox;
+  const key = visitor ? readRecoveryKey(station, 'visit-key.pem') : readRecoveryKey(station);
+  if (recoveryWire(key) !== wire) throw new StationError('RECOVERY', 'the backup key does not match its recipient');
   const writer = publicKeyFromWire(state.snapshot.writer, 'ed25519');
   const { type, controller, checkpoint, passport: digest, suitcase } = openCapsule(
-    primary ? state.snapshot.primary : state.snapshot.standby, key, writer,
+    state.snapshot[recipient], key, writer,
   );
   if (type !== 'lifeboat' || digest !== recordDigest(state.passport) ||
       typeof controller !== 'string' || controller.length > Math.ceil(MAX_CONTROLLER_BYTES / 3) * 4) {
@@ -60,6 +67,7 @@ function readBackup(station, state) {
   return {
     passport,
     checkpoint: verifyCheckpoint(checkpoint, passport, writer),
+    checkpointProof: checkpoint,
     controller: bytes,
     suitcase,
   };
@@ -70,7 +78,7 @@ function contact(station, passport) {
     try {
       return await lighthouseRequest(station, passport.recovery, passport.agentId, op, data);
     } catch (error) {
-      if (error.code === 'FENCED' && !station.has('retired.json')) {
+      if (error.code === 'FENCED' && !station.has('retired.json') && !station.departure()) {
         retire(station, passport);
       }
       throw error;
@@ -78,13 +86,82 @@ function contact(station, passport) {
   };
 }
 
-function retire(station, passport) {
+export function retire(station, passport) {
   writeAtomic(station.file('retired.json'), JSON.stringify(station.sign({
     type: 'retired', agentId: passport.agentId, at: new Date().toISOString(),
   })), 0o600);
 }
 
+async function sendSavedResult(station, passport) {
+  if (!station.has(PENDING_RESULT)) return { agentId: passport.agentId, status: 'empty' };
+  const filename = station.file(PENDING_RESULT);
+  let saved;
+  try {
+    if (fs.statSync(filename).size > MAX_LIGHTHOUSE_MESSAGE) throw new Error('size');
+    saved = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  } catch {
+    throw new StationError('RECOVERY', 'the saved operation result is unreadable');
+  }
+  if (saved?.integrity) {
+    verifyCheckpoint(saved, passport, station.publicKey);
+    const file = station.file(`legacy-result-${recordDigest(saved)}.json`);
+    if (!fs.existsSync(file)) writeAtomic(file, JSON.stringify(saved), 0o600, { exclusive: true });
+    fs.unlinkSync(filename);
+    return { agentId: passport.agentId, status: 'local-archive', file };
+  }
+  if (!station.verifies(saved) || saved.payload.type !== 'recovery-result' ||
+      saved.payload.passport !== recordDigest(signedPassport(station))) {
+    throw new StationError('RECOVERY', 'the saved operation result has an invalid signature or Passport');
+  }
+  const { authorization, snapshot } = saved.payload;
+  const result = await lighthouseRequest(station, passport.recovery, passport.agentId, 'reconcile', { authorization, snapshot });
+  if (!['committed', 'reported'].includes(result.status) || result.agentId !== passport.agentId ||
+      result.operation !== authorization.payload.id || result.epoch !== authorization.payload.epoch) {
+    throw new StationError('TRUST', 'the Lighthouse acknowledged a different result');
+  }
+  if (result.retired && !station.has('retired.json')) retire(station, passport);
+  fs.unlinkSync(filename);
+  return result;
+}
+
+export async function reconcileRecovery(station) {
+  const passport = station.loadPassport();
+  if (!passport.recovery) throw new StationError('CONFIG', 'this Agent has no Lighthouse recovery policy');
+  const result = await sendSavedResult(station, passport);
+  if (!station.has('retired.json')) {
+    const view = await lighthouseRequest(station, passport.recovery, passport.agentId, 'observe');
+    if (recordDigest(view.passport) !== recordDigest(signedPassport(station))) {
+      throw new StationError('TRUST', 'the Lighthouse returned a different Passport');
+    }
+    if (view.holder !== station.publicKeyB64 && view.holder === verifyRecoveryPlan(passport).receiver) {
+      retire(station, passport);
+    }
+  }
+  return { ...result, retired: station.has('retired.json') };
+}
+
+export async function readRecoveryFindings(station, { out } = {}) {
+  const passport = station.loadPassport();
+  if (!passport.recovery) throw new StationError('CONFIG', 'this Agent has no Lighthouse recovery policy');
+  const result = await lighthouseRequest(station, passport.recovery, passport.agentId, 'findings');
+  if (result.status === 'empty') return { agentId: passport.agentId, status: 'empty' };
+  if (result.status !== 'reported' || recordDigest(result.passport) !== recordDigest(signedPassport(station))) {
+    throw new StationError('TRUST', 'the findings belong to a different Passport');
+  }
+  const { checkpoint, checkpointProof } = readBackup(station, result);
+  const file = out === undefined ? undefined : requireOutput(station, out);
+  if (file) exportRecord(file, station.sign({
+    type: 'late-findings', passport: result.passport, authorization: result.authorization, checkpoint: checkpointProof,
+  }));
+  return {
+    agentId: passport.agentId, missionId: checkpoint.missionId, status: 'reported',
+    epoch: result.authorization.payload.epoch, completedSteps: checkpoint.nextStep,
+    ...(file ? { findingsFile: file } : {}),
+  };
+}
+
 export async function connectRecovery(station, passport, initial) {
+  await sendSavedResult(station, passport);
   const call = contact(station, passport);
   let view;
   try {
@@ -97,11 +174,16 @@ export async function connectRecovery(station, passport, initial) {
     });
   }
   if (view.holder !== station.publicKeyB64 || recordDigest(view.passport) !== recordDigest(signedPassport(station))) {
+    if (view.holder === verifyRecoveryPlan(passport).receiver) retire(station, passport);
     throw new StationError('FENCED', 'the Lighthouse has different execution authority');
   }
   if (view.released) {
     retire(station, passport);
     throw new StationError('FENCED', 'this Station already released execution authority');
+  }
+  const visit = station.visit();
+  if (visit && !visit.recovered && (view.trip?.status !== 'admitted' || view.trip.transferId !== visit.transferId)) {
+    throw new StationError('FENCED', 'the Lighthouse has no matching active visit');
   }
   const checkpoint = readBackup(station, view).checkpoint;
   if (!station.has('recovery-enrolled.json')) {
@@ -112,9 +194,13 @@ export async function connectRecovery(station, passport, initial) {
   const action = (op, data) => call(op, { epoch: view.epoch, revision: view.revision, ...data });
   return {
     checkpoint: local,
+    version: { epoch: view.epoch, revision: view.revision },
     async work(cp, label, kind, perform, { checkpoint: checkpointWork = true } = {}) {
       const id = recordDigest([cp.missionId, cp.nextStep, label]);
       view = await action('begin', { id, kind });
+      if (checkpointWork && !view.authorization) {
+        throw new StationError('RECOVERY', 'upgrade the Lighthouse to support durable operation results');
+      }
       let result;
       try {
         station.recoveryWork = { id, kind };
@@ -129,13 +215,21 @@ export async function connectRecovery(station, passport, initial) {
         view = await action('finish', { id });
         return result;
       }
+      const visitorBox = view.trip?.status === 'admitted' ? view.trip.receiverBox : undefined;
+      let snapshot;
       try {
-        view = await action('commit', { id, snapshot: sealCheckpoint(station, passport, result) });
+        snapshot = sealCheckpoint(station, passport, result, visitorBox);
       } catch (error) {
-        writeAtomic(station.file('unsent-checkpoint.json'), JSON.stringify(station.signCheckpoint(result)), 0o600);
+        writeAtomic(station.file(PENDING_RESULT), JSON.stringify(station.signCheckpoint(result)), 0o600);
         throw error;
       }
-      return station.writeCheckpoint(result);
+      writeAtomic(station.file(PENDING_RESULT), JSON.stringify(station.sign({
+        type: 'recovery-result', passport: recordDigest(signedPassport(station)), authorization: view.authorization, snapshot,
+      })), 0o600);
+      view = await action('commit', { id, snapshot });
+      const saved = station.writeCheckpoint(result);
+      fs.unlinkSync(station.file(PENDING_RESULT));
+      return saved;
     },
   };
 }
@@ -152,6 +246,7 @@ export async function pulseRecovery(station) {
 }
 
 export async function releaseRecovery(station) {
+  station.assertNotDeparted();
   const passport = station.loadPassport();
   if (!passport.recovery) throw new StationError('CONFIG', 'this Agent has no Lighthouse recovery policy');
   const call = contact(station, passport);

@@ -60,6 +60,23 @@ The agent ID, mission ID, and controller digest follow the visitor. The source r
 
 Run `bridge-listen` for an existing Station with its approved `--folder` and model profile. A receiving listener on another device uses `--host <bind-ip> --port <port> --cert <certificate> --key <private-key>` and an HTTPS origin that the sender trusts. The default listener binds to `127.0.0.1` on port 23119.
 
+### Host several SuperAgents on one device
+
+Give each SuperAgent its own Station state directory and approved workspace. Create the separate receiving identities and issue each Visa against the intended Passport. To serve them on one address, put the existing Stations in an operator-owned JSON file and run `node src/cli.js bridge-listen --stations <file>` with the usual listener and model options.
+
+```json
+[
+  { "stateDir": "./librarian-station", "folder": "./library" },
+  { "stateDir": "./guard-station", "folder": "./audit-logs" }
+]
+```
+
+Relative paths resolve beside that file. Each path must be an existing, disjoint directory. Use the same Bridge origin for each departure and the receiving fingerprint printed by that agent's Visa. Each inbox verifies and acknowledges its own visits under its own lock. Run the approved job for each agent separately with its own `--state-dir` and `--folder`.
+
+An entry can set `"model": { "mode": "local", "envPrefix": "LIBRARIAN_MODEL" }`. The Bridge reads `LIBRARIAN_MODEL_ENDPOINT`, `LIBRARIAN_MODEL_NAME`, and `LIBRARIAN_MODEL_DIGEST` from its environment. Use `remote` with the corresponding API key environment variable or `fixture` for the built-in model. Entries without a model use the listener's CLI model settings.
+
+### Send and receive
+
 After exchanging the Passport and Visa, the source runs `depart --visa <file> --pin <receiver-fingerprint> --bridge <origin>`. The sender verifies the receiver's Station signature before preparing the departure. The receiver applies its existing Visa, Airport, and custody checks, then signs a receipt for the persisted arrival. Run `resume` or the approved job command on the receiving Station to start work.
 
 For an approved home return, use `return --bridge <home-origin>`. The visitor verifies the home Station from its signed arrival record. A new direct departure saves the verified Bridge origin with the sealed capsule. After a connection drop or restart, `bridge-send` can retry that capsule using the saved origin. Supply `--bridge <origin>` if the address changed or the departure used a capsule file. Add `--wait` to return or retry when the receiving Bridge is temporarily unavailable. A recorded delivery can be acknowledged again, and the sender stores the verified receipt. Older departures without a saved receiver key can supply the original `--visa`.
@@ -74,13 +91,15 @@ The receiving owner can also run `visa-close --folder <approved-folder> --out <c
 
 ## Resume a resident at Windows sign-in
 
-After creating a resident on A, preview its optional sign-in task.
+After granting a standing Residence, preview its optional sign-in task for the Governor's approved folder.
 
 ```powershell
 .\scripts\Register-Residence.ps1 -StateDir $state -Folder .\fixtures\project-notes -WhatIf
 ```
 
-To opt in, run that command without `-WhatIf`. The task uses the current Windows user and the fixture model. It is named `SuperAgent-Resume-Resident` in Task Scheduler, where you can disable or remove it.
+To opt in, run that command without `-WhatIf`. The helper verifies the standing Residence, Governor folder, checkpoint, and model profile. Its task runs under the current Windows user and uses the resident's mission, log watch, or program job. Task Scheduler shows a separate `SuperAgent-Resume-<station-id>` entry for each registered resident.
+
+Use `-Model Local` or `-Model Remote` and make the approved inference configuration available in the sign-in user's environment. Configure the corresponding program adapter or local model server to start when needed. The resident waits for temporarily unavailable inference, programs, or Lighthouse service before continuing its approved work.
 
 ## Inference
 
@@ -103,7 +122,7 @@ The Airport verifies the pinned sender, signed Visa and custody chain, encrypted
 
 Both Stations explicitly approve `--settlement` during Visa issuance and departure. The Visa also carries an approved fallback return. The home owner signs a `model-offer` for a specific model and receiving Station. After arrival, `model-request` checks the destination's memory and disk and signs a request when they meet the offer. On the source Station, `model-send` verifies that request and the approved source asset.
 
-The Bridge operator transports the approved file to the path printed by `model-request`. The destination's `model-import` verifies and installs the model. Start the configured local inference runtime using the verified file. After inference succeeds, the destination owner can issue standing Residence and local Citizenship through `naturalize --approve`. The agent keeps its original Passport and mission history. An unsuccessful visit can use its fallback return.
+Add `--bridge <receiver-origin>` to `model-send` to transfer encrypted chunks to the exact signed request. After an interruption, repeat the command to resume at the verified receiver's last saved offset. Alternatively, put the approved file at the path printed by `model-request`. On the destination, run `model-import` to verify the complete GGUF and install it by digest. Start the configured local inference runtime using that file. After inference succeeds, the destination owner can issue standing Residence and local Citizenship through `naturalize --approve`. The agent keeps its original Passport and mission history. An unsuccessful visit can use its fallback return.
 
 ## Carry a suitcase
 
@@ -174,7 +193,9 @@ The Lighthouse holds the active Station's lease, an authority epoch, and encrypt
 3. Add `--lighthouse <origin> --lighthouse-pin <fingerprint> --standby <standby-file> --standby-pin <fingerprint>` on the source's first `start`. Use `pulse --wait` in a foreground process to keep the active resident's lease while it is idle.
 4. On the standby, run `recover --wait --lighthouse <origin> --lighthouse-pin <fingerprint> --agent-id <id> --state-dir <backup> --folder <approved-folder>`. Add `--run` to resume immediately. A planned move to this same standby can use `release` on the source to stop it without waiting for its lease.
 
-A missing Lighthouse pauses new protected work. A recovery policy approves one standby. Planned Visa trips and Lighthouse standby moves are separate paths in the current release. Ordinary Visa trips can move through multiple Stations using signed custody.
+A missing Lighthouse pauses new protected work. A recovery policy approves one standby at Passport issuance. For a protected visit, issue a Visa with `--return-on-expiry` at a separate receiving Station. Use `depart --bridge <receiver-origin>` and `return --bridge <home-origin>` on the corresponding devices. The Lighthouse authorizes the exact handoff and keeps the same standby policy during the visit and return. Protected travel currently covers a home departure, one visitor, and return. Ordinary Visas also support onward hops through signed custody.
+
+When the prior Station comes back, run `reconcile` to deliver any saved result and check whether its authority has moved. A result that the same authority can still safely commit goes to the active checkpoint. A result from the interrupted compute reservation of a superseded Station becomes signed evidence. The new Station or original owner can run `findings --out <file>` to read it. Work whose external effect remains ambiguous continues to block takeover until the original Station resolves it.
 
 ## Lab evidence
 
@@ -192,6 +213,6 @@ The lab used one physical computer and headless Ubuntu guests. The recovery test
 
 ## How Kiro was used
 
-Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and inbox transport, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, log detector, and program planners. Codex integrated the Station, Lighthouse, Bridge delivery, and program workflows. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
+Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and inbox transport, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, log detector, and program planners. Kiro's Opus 5.5 session authored the shared Bridge's Station configuration reader. Codex integrated the Station, Lighthouse, Bridge delivery, and program workflows. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
 
 Kiroween requires substantive Kiro use, the root `.kiro` directory, a Kiro write-up, a public open-source GitHub repository, a functioning project link, and a public YouTube demo within the three-minute judging window. The repository documents the Resurrection entry through its Telescript-inspired portable agents. [Kiroween 2026 rules](https://kiroween.devpost.com/rules)

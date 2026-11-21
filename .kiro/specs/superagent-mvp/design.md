@@ -40,6 +40,16 @@ State directory (explicit, outside the repo): `station-key.pem` (Ed25519 PKCS8, 
 
 On Windows with Node.js 24.19.0, 21 tests passed with sequential execution. The travel test used separate CLI processes and isolated state. It made the source state and fixtures unavailable before B accepted and resumed. It verified unchanged agent identity, mission identity, and controller digest, along with preserved and destination-local report sections. Rejected cases included tampering, an expired Visa, an unapproved folder, a mismatched model, and source resume after departure. The sign-in helper's preview quoted paths with spaces, left Task Scheduler unchanged, and refused a departed Station.
 
-## Prototype boundaries
+## Extended Station and recovery design
 
-The demo uses one planned visit and manual exchange of three files. Its folder checks assume owner-controlled fixture directories and stable filesystem links. The optional cloud adapter was checked with a mocked provider. Physical-device and live-provider runs remain to be verified.
+One Bridge origin can serve multiple Station identities. The sender selects the destination by the fingerprint on the signed Visa. The listener uses that Station's key and lock to authenticate the request and acknowledge the durable arrival. Each configured Station holds one Passport, its own grants, and its own checkpoint. Configured state and work directories are disjoint.
+
+For a protected visit the original Passport fixes the Lighthouse and approved standby. The sender persists its departure, then the Lighthouse reserves the Visa and exact capsule for the receiver under a newer epoch. The receiver durably screens and records the arrival before the Lighthouse permits new work. Return or a verified closure moves authority to the origin through another epoch. The standby can recover the latest encrypted checkpoint if the lease expires and every external effect has a known outcome.
+
+Each recoverable operation holds a signed reservation. The Station saves the encrypted result before sending its commit, allowing a retry after a lost acknowledgement. If the standby takes over an unfinished compute reservation, the prior Station can submit its signed result to the findings archive. Reading that archive leaves the active checkpoint unchanged.
+
+Model settlement uses a signed request for one GGUF digest, size, and destination capacity. The Bridge can accept that file in authenticated encrypted chunks and report the saved offset. The existing installer checks the complete digest and format before committing the file. Windows can start each standing resident's approved job at sign-in under its own task.
+
+## Verification boundaries
+
+Folder checks assume owner-controlled directories and stable filesystem links. Physical-device, independent cloud, and combined recovery and residence rehearsals remain pending. See the task list for the scope of verified runs.

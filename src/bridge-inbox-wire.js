@@ -6,12 +6,12 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { BridgeCryptoError, CAPSULE_VERSION, verifySignedRecord } from './bridge-crypto.js';
+import { BridgeCryptoError, CAPSULE_VERSION, keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { recordDigest } from './custody.js';
-import { endpointUrl } from './recovery-policy.js';
+import { endpointUrl, FINGERPRINT } from './recovery-policy.js';
 import { StationError } from './station.js';
 
-const DIRECTIONS = new Set(['visit', 'return', 'resolve']);
+const DIRECTIONS = new Set(['visit', 'return', 'resolve', 'model']);
 const NONCE_RE = /^[0-9a-f]{64}$/;
 const CODE_RE = /^[A-Z0-9_]{1,40}$/;
 
@@ -110,9 +110,10 @@ function verifyBridgeRecord(record, receiverKey) {
 export async function connectBridge(endpoint, receiverKey) {
   requireReceiverKey(receiverKey);
   const origin = endpointUrl(endpoint, 'Bridge');
+  const recipientStation = keyFingerprint(receiverKey);
 
   const nonce = crypto.randomBytes(32).toString('hex');
-  const greeting = await bridgePost(origin, IDENTITY_PATH, { version: 1, nonce }, MAX_IDENTITY_BYTES);
+  const greeting = await bridgePost(origin, IDENTITY_PATH, { version: 1, nonce, recipientStation }, MAX_IDENTITY_BYTES);
   const identity = verifyBridgeRecord(greeting, receiverKey);
   if (identity.type !== 'bridge-identity' || identity.version !== 1 || identity.nonce !== nonce) {
     throw new StationError('TRUST', 'the Bridge did not prove its identity');
@@ -120,7 +121,7 @@ export async function connectBridge(endpoint, receiverKey) {
 
   return async function send({ direction, capsule } = {}) {
     if (!DIRECTIONS.has(direction)) {
-      throw new StationError('TRANSFER', 'choose a visit, return, or resolution');
+      throw new StationError('TRANSFER', 'choose a visit, return, resolution, or model transfer');
     }
     if (!isCapsuleEnvelope(capsule)) {
       throw new StationError('TRANSFER', 'provide a sealed capsule to deliver');
@@ -130,7 +131,7 @@ export async function connectBridge(endpoint, receiverKey) {
     const envelope = await bridgePost(
       origin,
       CAPSULE_PATH,
-      { version: 1, nonce: callNonce, direction, capsule },
+      { version: 1, nonce: callNonce, recipientStation, direction, capsule },
       MAX_REPLY_BYTES,
     );
     const payload = verifyBridgeRecord(envelope, receiverKey);
@@ -150,7 +151,8 @@ export async function connectBridge(endpoint, receiverKey) {
     if (
       payload.type !== receiptType ||
       typeof payload.agentId !== 'string' ||
-      typeof payload.arrivalStatus !== 'string'
+      typeof payload.arrivalStatus !== 'string' ||
+      (direction === 'model' && (!Number.isSafeInteger(payload.offset) || payload.offset < 0))
     ) {
       throw new StationError('TRANSFER', 'the Bridge returned an unexpected acknowledgment');
     }
@@ -179,22 +181,18 @@ function isJsonRequest(req) {
   return type === 'application/json';
 }
 
-export function createBridgeInboxServer({ tls, sign, receive } = {}) {
-  if (typeof sign !== 'function' || typeof receive !== 'function') {
+export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
+  if (stations === undefined && (typeof sign !== 'function' || typeof receive !== 'function')) {
     throw new StationError('CONFIG', 'the Bridge inbox requires sign and receive handlers');
   }
+  const defaultStation = stations === undefined ? { sign, receive }
+    : stations.size === 1 ? stations.values().next().value : undefined;
 
   const handler = async (req, res) => {
     const unsigned = (status, error) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify({ error }));
     };
-    const signed = (payload) => {
-      const body = JSON.stringify(sign(payload));
-      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(body);
-    };
-
     try {
       const identity = req.url === IDENTITY_PATH;
       if (req.method !== 'POST' || (!identity && req.url !== CAPSULE_PATH)) {
@@ -220,6 +218,18 @@ export function createBridgeInboxServer({ tls, sign, receive } = {}) {
           typeof message.nonce !== 'string' || !NONCE_RE.test(message.nonce)) {
         return unsigned(400, 'invalid request');
       }
+      const { recipientStation } = message;
+      if (recipientStation !== undefined &&
+          (typeof recipientStation !== 'string' || !FINGERPRINT.test(recipientStation))) {
+        return unsigned(400, 'invalid Station fingerprint');
+      }
+      const station = stations && recipientStation !== undefined ? stations.get(recipientStation) : defaultStation;
+      if (!station) return unsigned(404, 'unknown Station');
+      const signed = (payload) => {
+        const body = JSON.stringify(station.sign(payload));
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(body);
+      };
 
       if (identity) {
         return signed({ type: 'bridge-identity', version: 1, nonce: message.nonce });
@@ -237,7 +247,7 @@ export function createBridgeInboxServer({ tls, sign, receive } = {}) {
 
       let outcome;
       try {
-        outcome = await receive({ direction, capsule });
+        outcome = await station.receive({ direction, capsule });
       } catch (error) {
         const code = error instanceof StationError || error instanceof BridgeCryptoError ? error.code : 'TRANSFER';
         return reject(code);
@@ -245,6 +255,7 @@ export function createBridgeInboxServer({ tls, sign, receive } = {}) {
       if (!isPlainObject(outcome) || typeof outcome.agentId !== 'string' || typeof outcome.arrivalStatus !== 'string') {
         return reject('TRANSFER');
       }
+      if (direction === 'model' && (!Number.isSafeInteger(outcome.offset) || outcome.offset < 0)) return reject('TRANSFER');
       return signed({
         type: direction === 'resolve' ? 'bridge-resolution' : 'bridge-receipt',
         version: 1,
@@ -254,6 +265,7 @@ export function createBridgeInboxServer({ tls, sign, receive } = {}) {
         agentId: outcome.agentId,
         arrivalStatus: outcome.arrivalStatus,
         ...(direction === 'resolve' && outcome.closure ? { closure: outcome.closure } : {}),
+        ...(direction === 'model' ? { offset: outcome.offset } : {}),
       });
     } catch {
       if (!res.headersSent) unsigned(500, 'the Bridge could not handle the request');

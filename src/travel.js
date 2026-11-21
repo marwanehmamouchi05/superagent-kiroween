@@ -7,6 +7,7 @@ import { jobPolicy } from './job-policy.js';
 import { MAX_CONTROLLER_BYTES, checkShield, requireApprovedRelease, runtimeShield, screenController } from './airport.js';
 import { FIXTURE_PROFILE } from './model.js';
 import { approveProgramBinding, confirmProgramBinding, validProgramBinding } from './program-access.js';
+import { checkProtectedVisit } from './recovery-policy.js';
 import { extendsAlertHistory, readAlertLedger, validAlertHistory } from './log-monitor.js';
 import { requireApprovedSuitcase, screenSuitcase } from './suitcase.js';
 import { readVisitClosure } from './visit-closure.js';
@@ -79,13 +80,13 @@ function requireCustody(record, hops) {
   return custody;
 }
 
-function requireVisa(record, receiverKey, { allowExpired = false } = {}) {
+export function requireVisa(record, receiverKey, { allowExpired = false, now = Date.now() } = {}) {
   const visa = verifySignedRecord(record, receiverKey);
   const expires = Date.parse(visa.expiresAt);
   const policy = jobPolicy(visa.job);
-  if (visa.type !== 'visa' || ![1, 2, 3].includes(visa.version) ||
+  if (visa.type !== 'visa' || ![1, 2, 3, 4].includes(visa.version) ||
       typeof visa.offerId !== 'string' || !UUID.test(visa.offerId) ||
-      !Number.isFinite(expires) || (!allowExpired && expires <= Date.now()) || !policy ||
+      !Number.isFinite(expires) || (!allowExpired && expires <= now) || !policy ||
       canonical(visa.ops) !== canonical(policy.ops)) {
     throw new StationError('VISA', 'visa is invalid or expired');
   }
@@ -148,9 +149,9 @@ export function issueVisa(station, {
   const record = bundle?.passport ?? bundle;
   const hops = bundle?.hops ?? [];
   const { passport, holder, head } = requireCustody(record, hops);
-  if (passport.recovery) {
-    throw new StationError('RECOVERY', 'Lighthouse-bound agents use the owner-approved standby route');
-  }
+  if (passport.recovery) checkProtectedVisit(passport, {
+    senderPublicKey: holder, receiverPublicKey: station.publicKeyB64, returnOnExpiry, settlement,
+  });
   if (suitcase !== passport.suitcase?.id) {
     throw new StationError('SUITCASE', 'explicitly approve the suitcase named in the Passport');
   }
@@ -194,7 +195,7 @@ export function issueVisa(station, {
     const pair = crypto.generateKeyPairSync('x25519');
     visa = station.sign({
       type: 'visa',
-      version: 3,
+      version: passport.recovery ? 4 : 3,
       offerId: crypto.randomUUID(),
       agentId: passport.agentId,
       homePublicKey: passport.issuerPublicKey,
@@ -242,13 +243,19 @@ export function departureDestination(record, pin) {
   return { receiverKey, receiverFingerprint, visa };
 }
 
-export function prepareDeparture(station, { record, pin, settlement = false, bridgeEndpoint }) {
+export function prepareDeparture(station, { record, pin, settlement = false, bridgeEndpoint, recoveryView }) {
   const { receiverKey, receiverFingerprint, visa } = departureDestination(record, pin);
   if (Boolean(visa.settlement) !== settlement) {
     throw new StationError('VISA', 'the owner and destination must both approve a settlement trip');
   }
   const passport = station.loadPassport();
-  if (passport.recovery) throw new StationError('RECOVERY', 'use the owner-approved Lighthouse route');
+  if (Boolean(passport.recovery) !== (visa.version === 4)) {
+    throw new StationError('RECOVERY', 'the Visa does not match the Passport recovery policy');
+  }
+  if (passport.recovery) {
+    checkProtectedVisit(passport, visa);
+    if (!bridgeEndpoint) throw new StationError('RECOVERY', 'use a direct Bridge for a protected visit');
+  }
   const travel = localTravel(station);
   const { holder, head } = requireCustody(travel.passport, travel.hops);
   if (holder !== station.publicKeyB64 || receiverFingerprint === keyFingerprint(station.publicKey) ||
@@ -274,6 +281,7 @@ export function prepareDeparture(station, { record, pin, settlement = false, bri
     }
     sealed = saved.sealed;
   } else {
+    if (passport.recovery && !recoveryView) throw new StationError('RECOVERY', 'verify Lighthouse authority before departure');
     station.executionGrant(passport);
     const checkpoint = checkpointForTravel(station, passport);
     if (visa.version === 1 && checkpoint.complete) throw new StationError('TRANSFER', 'the Visa only admits unfinished work');
@@ -302,6 +310,8 @@ export function prepareDeparture(station, { record, pin, settlement = false, bri
       receiverPublicKey: visa.receiverPublicKey,
       sealed,
       ...(bridgeEndpoint ? { bridgeEndpoint } : {}),
+      ...(passport.recovery ? { lighthouseTrip: recoveryView, protectedVisa: record } : {}),
+      ...(settlement ? { modelReceiverBox: visa.receiverEncryptionKey } : {}),
       ...(pair ? {
         returnPrivateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }),
         visitor: visa.receiverPublicKey,
@@ -313,7 +323,7 @@ export function prepareDeparture(station, { record, pin, settlement = false, bri
   return { agentId: passport.agentId, status: 'departed', receiverFingerprint, sealed };
 }
 
-function checkpointForTravel(station, passport) {
+export function checkpointForTravel(station, passport) {
   const checkpoint = station.requireCheckpoint(passport);
   return passport.job === 'log-guard'
     ? station.signCheckpoint({ ...checkpoint, alerts: readAlertLedger(station, passport) })
@@ -370,7 +380,7 @@ function verifySteps(mission, target) {
   }
 }
 
-function receivingOffer(station, { allowExpired = false } = {}) {
+export function receivingOffer(station, { allowExpired = false } = {}) {
   const offer = verifySignedRecord(station.readEnvelope('offer.json', 'VISA', 'offer'), station.publicKey);
   if (offer.type === 'closed-offer' && !allowExpired) {
     throw new StationError('VISA_CLOSED', 'the destination closed this Visa');
@@ -455,7 +465,7 @@ export function resolveInboundVisit(station, capsule) {
   return { agentId, arrivalStatus: 'closed', closure };
 }
 
-export function arrive(station, { capsuleFile, capsule }) {
+export function arrive(station, { capsuleFile, capsule, protectedTransfer }) {
   station.assertNotDeparted();
   if (station.has('passport.json')) throw new StationError('VISA', 'a resident already occupies this Station');
   const inbound = receivingOffer(station);
@@ -474,6 +484,12 @@ export function arrive(station, { capsuleFile, capsule }) {
   }
   const sealed = capsule ?? readRecord(capsuleFile);
   const { transfer, passport, senderKey } = openVisitCapsule(station, inbound, sealed);
+  if (passport.recovery) {
+    checkProtectedVisit(passport, visa);
+    if (visa.version !== 4 || protectedTransfer !== recordDigest(sealed)) {
+      throw new StationError('RECOVERY', 'the receiving Bridge must verify this protected transfer');
+    }
+  }
   station.assertModel(passport);
   let bytes;
   let screening;
@@ -555,10 +571,14 @@ export function returnHome(station, { out }) {
   return { ...station.inspect(), capsuleFile: filename };
 }
 
-export function prepareReturn(station, { bridgeEndpoint } = {}) {
+export function prepareReturn(station, { bridgeEndpoint, recoveryView } = {}) {
   const visit = station.visit();
   if (!visit?.returnKey || !visit.permit || station.settlement()) {
     throw new StationError('VISA', 'no return is approved for this visitor');
+  }
+  const passport = station.loadPassport();
+  if (passport.recovery && !bridgeEndpoint) {
+    throw new StationError('RECOVERY', 'use a direct Bridge to return a protected visitor');
   }
   const departure = station.departure();
   let sealed;
@@ -570,7 +590,7 @@ export function prepareReturn(station, { bridgeEndpoint } = {}) {
   } else {
     const reason = returnReason(station, visit);
     if (!reason) throw new StationError('VISA', 'return opens when the Visa expires or admission closes');
-    const passport = station.loadPassport();
+    if (passport.recovery && !recoveryView) throw new StationError('RECOVERY', 'verify Lighthouse authority before return');
     const hops = appendCustody(visit.passport, visit.hops, {
       to: visit.homePublicKey, permit: visit.permit, privateKey: station.privateKey,
     });
@@ -585,12 +605,13 @@ export function prepareReturn(station, { bridgeEndpoint } = {}) {
     writeAtomic(station.file('departure.json'), JSON.stringify(station.sign({
       type: 'departure', returning: true, visaId: visit.permit, receiverPublicKey: visit.homePublicKey, sealed,
       ...(bridgeEndpoint ? { bridgeEndpoint } : {}),
+      ...(passport.recovery ? { lighthouseTrip: recoveryView } : {}),
     })), 0o600);
   }
   return sealed;
 }
 
-export function reenter(station, { capsuleFile, capsule }) {
+export function reenter(station, { capsuleFile, capsule, protectedTransfer }) {
   const sealed = capsule ?? readRecord(capsuleFile);
   const transferId = recordDigest(sealed);
   const departure = station.departure();
@@ -603,6 +624,9 @@ export function reenter(station, { capsuleFile, capsule }) {
   const privateKey = crypto.createPrivateKey(trip.returnPrivateKey);
   const transfer = openCapsule(sealed, privateKey, visitor);
   const passport = station.loadPassport();
+  if (passport.recovery && protectedTransfer !== transferId) {
+    throw new StationError('RECOVERY', 'the home Bridge must verify the protected return');
+  }
   const home = station.readEnvelope('passport.json', 'IDENTITY', 'home passport');
   if (transfer?.type !== 'return' || transfer.permit !== trip.visaId ||
       recordDigest(transfer.passport) !== recordDigest(home)) {

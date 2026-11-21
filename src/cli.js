@@ -6,11 +6,13 @@ import { BridgeCryptoError, keyFingerprint } from './bridge-crypto.js';
 import {
   departOverBridge, inspectBridge, listenForBridge, resendOverBridge, resolveBridgeVisit, returnOverBridge,
 } from './bridge-delivery.js';
+import { readBridgeStations } from './bridge-stations.js';
 import { createModel, ModelError } from './model.js';
 import { withStationLock } from './station-lock.js';
 import { arrive, closeVisa, depart, exportPassport, issueVisa, reenter, returnHome, returnReason } from './travel.js';
 import { buildRecoveryPlan, prepareStandby } from './recovery-policy.js';
-import { pulseRecovery, recover, releaseRecovery } from './recovery.js';
+import { pulseRecovery, readRecoveryFindings, reconcileRecovery, recover, releaseRecovery } from './recovery.js';
+import { jobPolicy } from './job-policy.js';
 import { grantResidentProgram } from './program-access.js';
 import { runProgram } from './program-work.js';
 
@@ -19,6 +21,7 @@ const USAGE = `Usage: node src/cli.js <command> [options]
 Commands:
   start     Start a project report or a scoped field job
   resume    Continue the mission from the saved checkpoint
+  resident-check  Verify standing Residence and the job to resume at sign-in
   inspect   Print agent ID, controller digest, and checkpoint progress
   find      Search the librarian's approved folders for a file by its contents
   monitor   Report incidents from the log guard's approved audit logs
@@ -29,6 +32,8 @@ Commands:
   recover   Restore the latest Bridge checkpoint to the approved standby
   release   Authorize an immediate move to the approved standby
   pulse     Renew a resident's Lighthouse lease
+  reconcile  Send a disconnected Station's saved result and check its authority
+  findings   Read or export signed late findings from the previous Station
   passport  Export the resident's public passport with --out
   visa      Approve a visit with --passport, --pin, --folder, and --out
   visa-close  Close a reserved Visa before admission and optionally export its signed closure
@@ -36,13 +41,13 @@ Commands:
   arrive    Admit the capsule with --capsule and --folder
   return    Seal a return capsule after Visa expiry or a closed admission
   reenter   Restore the returned agent at its home Station with --capsule
-  bridge-listen  Receive approved capsules for one Station
+  bridge-listen  Receive approved capsules for one or more Stations
   bridge-send    Retry delivery of the Station's prepared capsule
   bridge-resolve  Check an interrupted visit or reclaim it with a signed closure
   admission Inspect or update the receiving Station's policy
   model-offer     Authorize an approved model for the settlement trip
   model-request   Check the host and request that model over the Bridge
-  model-send      Verify that the requesting visitor can receive the source model
+  model-send      Verify the source model and send it directly with --bridge
   model-import    Verify and install received weights from the Station inbox
   naturalize      Grant standing Residence and local Citizenship
   birth-offer     Approve a single child for a specific receiving Station
@@ -60,6 +65,7 @@ Options:
   --closure <file>    Receiver-signed closure for a visit that never arrived
   --pin <sha256>      Other Station's verified public-key fingerprint
   --bridge <origin>  Receiving Bridge HTTPS or loopback HTTP origin
+  --stations <file>  JSON list of separate Station state and approved folders for one Bridge
   --host <ip>        Bridge listener bind address (default: 127.0.0.1)
   --port <n>         Bridge listener port (default: 23119)
   --cert <file>      TLS certificate for the Bridge listener
@@ -113,6 +119,7 @@ try {
       closure: { type: 'string' },
       pin: { type: 'string' },
       bridge: { type: 'string' },
+      stations: { type: 'string' },
       host: { type: 'string' },
       port: { type: 'string' },
       cert: { type: 'string' },
@@ -169,6 +176,20 @@ const commands = {
     return station.start({ maxSteps, job: values.job, suitcase: values.suitcase, recovery });
   },
   resume: (station) => station.resume({ maxSteps }),
+  'resident-check': (station) => {
+    const passport = station.loadPassport();
+    const visit = station.visit();
+    if (visit && !visit.recovered && !station.settlement()) {
+      throw new StationError('RESIDENCE', 'sign-in requires standing Residence');
+    }
+    const grant = station.executionGrant(passport);
+    if (grant.folder !== station.folderReal()) {
+      throw new StationError('GOVERNOR', 'sign-in folder differs from the approved Governor folder');
+    }
+    station.requireCheckpoint(passport);
+    const job = passport.job === 'log-guard' ? 'monitor' : jobPolicy(passport.job).program ? 'program' : 'resume';
+    return { stationId: station.stationId, resumeCommand: job };
+  },
   inspect: inspectBridge,
   find: (station) => station.findFile({ query: parsed.values.query, out: parsed.values.out }),
   monitor: (station) => station.monitorLogs({
@@ -193,6 +214,8 @@ const commands = {
   },
   pulse: (station) => pulseRecovery(station),
   release: (station) => releaseRecovery(station),
+  reconcile: reconcileRecovery,
+  findings: (station) => readRecoveryFindings(station, { out: parsed.values.out }),
   passport: (station) => exportPassport(station, { out: parsed.values.out }),
   visa: (station) => issueVisa(station, {
     passportFile: parsed.values.passport,
@@ -248,9 +271,13 @@ const commands = {
   'model-request': async (station) => (await import('./settlement.js')).requestModel(station, {
     offerFile: parsed.values.offer, out: parsed.values.out,
   }),
-  'model-send': async (station) => (await import('./settlement.js')).authorizeModelDispatch(station, {
-    asset: parsed.values.asset, offerFile: parsed.values.offer, requestFile: parsed.values.request,
-  }),
+  'model-send': async (station) => {
+    const { authorizeModelDispatch, sendModel } = await import('./settlement.js');
+    const { asset, offer, request, bridge } = parsed.values;
+    const options = { asset, offerFile: offer, requestFile: request };
+    return bridge === undefined ? authorizeModelDispatch(station, options)
+      : sendModel(station, { ...options, endpoint: bridge });
+  },
   'model-import': async (station) => (await import('./settlement.js')).importRequestedModel(station),
   naturalize: async (station) => (await import('./settlement.js')).naturalize(station, { approved: parsed.values.approve }),
   'birth-offer': async (station) => (await import('./birth.js')).approveBirth(station, {
@@ -271,7 +298,13 @@ if (parsed.values['max-steps'] !== undefined) {
 }
 
 try {
-  if (['visa', 'visa-close', 'arrive', 'bridge-listen', 'standby', 'recover'].includes(command) && !parsed.values.folder) {
+  const stationsFile = parsed.values.stations;
+  if (stationsFile !== undefined && (command !== 'bridge-listen' || parsed.values.folder !== undefined ||
+      parsed.values['state-dir'] !== undefined)) {
+    throw new StationError('CONFIG', 'use --stations in place of --folder and --state-dir on bridge-listen');
+  }
+  if (['visa', 'visa-close', 'arrive', 'bridge-listen', 'standby', 'recover'].includes(command) &&
+      !parsed.values.folder && stationsFile === undefined) {
     throw new StationError('CONFIG', 'specify the approved folder with --folder');
   }
   const stateDir = parsed.values['state-dir'] || process.env.SUPERAGENT_STATE_DIR;
@@ -286,7 +319,7 @@ try {
       (command === 'admission' && parsed.values.status !== undefined),
   };
   if (command === 'bridge-listen') {
-    await commands[command](stationOptions);
+    await commands[command](stationsFile === undefined ? stationOptions : readBridgeStations(stationsFile, stationOptions));
     process.exit(0);
   }
   if (command === 'return' && parsed.values.wait) {
@@ -311,13 +344,19 @@ try {
       }
     }
   }
-  const run = () => withStationLock(stateDir, () => {
-    return commands[command](openStation(stationOptions));
+  const run = () => withStationLock(stateDir, async () => {
+    const station = openStation(stationOptions);
+    if (['resume', 'monitor', 'program', 'find'].includes(command) && station.has('unsent-checkpoint.json') &&
+        (station.has('retired.json') || station.departure())) {
+      await reconcileRecovery(station);
+    }
+    return commands[command](station);
   });
   const keepMonitoring = ['monitor', 'program'].includes(command) && parsed.values.wait;
+  const waitForModel = ['resume', 'monitor', 'program'].includes(command) && parsed.values.wait;
   const waitForVisit = command === 'bridge-resolve' && parsed.values.wait && parsed.values.closure === undefined;
   const waitForBridge = waitForVisit || (parsed.values.wait &&
-    (command === 'bridge-send' || (command === 'return' && parsed.values.bridge !== undefined)));
+    (command === 'bridge-send' || (['return', 'model-send'].includes(command) && parsed.values.bridge !== undefined)));
   for (;;) {
     let result;
     try {
@@ -326,8 +365,9 @@ try {
       const waitingForRecovery = command === 'recover' && parsed.values.wait &&
         ['ACTIVE', 'STALE', 'LIGHTHOUSE_OFFLINE'].includes(error.code);
       const waitingForBridge = waitForBridge && ['BRIDGE_OFFLINE', 'BUSY'].includes(error.code);
-      if (!waitingForRecovery && !waitingForBridge && !(keepMonitoring && error.code === 'BUSY')) throw error;
-      await delay(waitingForBridge ? 1000 : 500);
+      const waitingForModel = waitForModel && ['MODEL', 'PROGRAM_OFFLINE', 'LIGHTHOUSE_OFFLINE', 'BUSY', 'STALE'].includes(error.code);
+      if (!waitingForRecovery && !waitingForBridge && !waitingForModel) throw error;
+      await delay(waitingForModel ? 5000 : waitingForBridge ? 1000 : 500);
       continue;
     }
     if (waitForVisit && result.status === 'pending') {

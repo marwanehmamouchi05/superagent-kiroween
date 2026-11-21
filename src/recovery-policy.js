@@ -34,9 +34,9 @@ export function makeRecoveryKey(station) {
   return readRecoveryKey(station);
 }
 
-export function readRecoveryKey(station) {
+export function readRecoveryKey(station, filename = 'recovery-key.pem') {
   try {
-    const key = crypto.createPrivateKey(fs.readFileSync(station.file('recovery-key.pem')));
+    const key = crypto.createPrivateKey(fs.readFileSync(station.file(filename)));
     if (key.asymmetricKeyType === 'x25519') return key;
   } catch { /* use one error for missing and invalid keys */ }
   throw new StationError('RECOVERY', 'the Station recovery key is unavailable');
@@ -120,6 +120,14 @@ export function verifyRecoveryPlan(passport) {
   }
   publicKeyFromWire(plan.primaryBox, 'x25519');
   return standby;
+}
+
+export function checkProtectedVisit(passport, { senderPublicKey, receiverPublicKey, returnOnExpiry, settlement }) {
+  const standby = verifyRecoveryPlan(passport);
+  if (!standby || senderPublicKey !== passport.issuerPublicKey || receiverPublicKey === standby.receiver ||
+      receiverPublicKey === senderPublicKey || !returnOnExpiry || settlement) {
+    throw new StationError('RECOVERY', 'a protected visit needs an owner-approved return and a separate recovery standby');
+  }
 }
 
 export function checkStandby(station, passport) {

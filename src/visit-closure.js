@@ -12,7 +12,7 @@ function closureFile(visaId) {
   return 'closed-visit-' + visaId + '.json';
 }
 
-function checkClosure(record, receiverKey, terms) {
+export function checkClosure(record, receiverKey, terms) {
   const payload = record?.payload;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
       Object.keys(payload).length !== 8 || Object.keys(record).length !== 2 ||

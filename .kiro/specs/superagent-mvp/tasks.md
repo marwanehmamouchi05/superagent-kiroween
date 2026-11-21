@@ -30,7 +30,7 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [ ] 16. Verify on two physical computers with the source powered off
 - [ ] 17. Verify with an approved, live cloud model
 - [x] 18. Add the opt-in sign-in helper and verify its `-WhatIf` preview and departure check
-- [ ] 19. Verify actual sign-in activation on the demo laptop
+- [ ] 19. Verify actual sign-in activation on Windows
 
 ## Extended travel and settlement
 
@@ -75,3 +75,18 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [ ] 49. Verify direct delivery and duplicate receipts across physical devices during the final verification phase.
 - [x] 50. Resolve interrupted outbound visits against recorded arrival or signed Visa closure. Preserve the approved Bridge origin across source restarts and show verified handoff status. Restore source authority over the original checkpoint after a closed offer blocks late delivery.
 - [ ] 51. Verify interrupted resolution, closure-file recovery, and concurrent arrival and closure during the final verification phase.
+- [x] 52. Kiro IDE with Claude Opus 5.5 authored the shared Bridge Station configuration reader. Route visits, returns, and resolution by the signed recipient fingerprint, with independent state directories, workspaces, and locks.
+- [ ] 53. Verify simultaneous delivery and independent execution of distinct Passports on one receiving device, including misrouted and repeated capsules.
+- [x] 54. Use the Lighthouse's execution epoch for protected outbound visits, admission, return, and signed closure reconciliation. Keep the original standby authorized during the trip.
+- [x] 55. Persist results before committing them to the Lighthouse. Accept a superseded compute result only from its prior signed operation reservation, and expose the encrypted findings to the current holder and owner.
+- [x] 56. Send authorized model weights through signed, encrypted Bridge chunks with offset-based resumption. Verify the whole model through the existing GGUF importer before settlement.
+- [x] 57. Extend the Windows sign-in helper to verified residents with persistent model settings and approved folders, including a separate task for each resident.
+- [ ] 58. Verify live protected travel, lost acknowledgments on each handoff, standby takeover during visits, old Station findings, and fail-closed effect recovery.
+- [ ] 59. Verify an interrupted weight transfer and digest rejection across devices, then restart the resident on the destination with the installed model.
+
+## Kiroween release requirements
+
+- [x] Keep the Resurrection entry's Kiro specs and steering under the tracked root `.kiro` directory, and record Kiro's substantive build contributions.
+- [ ] Provide the functional application link and installation and judging instructions after final verification.
+- [ ] Publish the judgeable repository on GitHub with an open-source license and the required source, assets, and root `.kiro` directory.
+- [ ] Record a device demonstration under three minutes and include its public YouTube link, feature description, and Kiro write-up in the Resurrection entry once the build is approved for submission.

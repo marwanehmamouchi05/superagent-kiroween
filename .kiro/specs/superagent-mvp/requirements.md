@@ -198,7 +198,7 @@ Credentials, uploads, model training, publishing, purchases, recovery on a diffe
 1. WHEN a transfer is requested, THE Source_Station SHALL flush and save a Suspension_Record before exporting its capsule. The Destination_Station SHALL activate a visit only from a validated capsule.
 2. WHILE a Suspension_Record exists for the Agent, THE Source_Station SHALL refuse to run the Agent.
 3. IF the transfer outcome is ambiguous, THEN THE Source_Station SHALL keep the Agent paused.
-4. IF reactivation of the Source_Station copy is requested after departure, THEN THE Source_Station SHALL reject the request.
+4. IF reactivation of the Source_Station copy is requested after departure, THEN THE Source_Station SHALL require the signed return or verified closure for that exact departure and current recovery authority when applicable.
 
 ### Requirement 12: Signed capsule and airport validation
 
@@ -226,7 +226,7 @@ Credentials, uploads, model training, publishing, purchases, recovery on a diffe
 3. WHEN the Agent performs any operation, THE Destination_Station SHALL check the current Visa.
 4. IF the Visa is expired or invalid, THEN THE Destination_Station SHALL reject the operation.
 5. IF a request names a path outside the Visa folder, THEN THE Destination_Station SHALL reject the request.
-6. WHILE the Source_Station is offline, THE Destination_Station SHALL complete the report using the Destination_Station notes.
+6. WHILE the Source_Station is offline, THE Destination_Station SHALL continue from the imported checkpoint and its approved notes when the Visa, model, and any required Lighthouse authority are available.
 7. WHEN the Mission completes at the Destination_Station, THE Destination_Station SHALL show the same Agent_ID, the same Controller_Digest, and the prior completed work.
 
 ### Requirement 14: Migration design and evidence record
@@ -240,3 +240,22 @@ Credentials, uploads, model training, publishing, purchases, recovery on a diffe
 1. THE repository SHALL contain a document recording the two-Station signed Capsule and migration design.
 2. THE document SHALL record evidence for modified Capsule, expired grant, out-of-folder request, and source reactivation.
 3. THE document SHALL distinguish automated process-level tests from a physical two-device rehearsal.
+
+### Requirement 15 — Multiple SuperAgents on one receiving device
+
+1. WHEN several Station identities share a Bridge origin, THE Bridge SHALL authenticate the selected recipient by its own fingerprint and key.
+2. WHEN two distinct Passports are delivered to that origin, THE Bridge SHALL admit each only against its matching Visa, workspace, state directory, and lock.
+3. A replay or incorrectly routed capsule SHALL preserve the checkpoint and grants of each other Station.
+
+### Requirement 16 — Protected Visa visits and recovered findings
+
+1. WHEN a Passport specifies a Lighthouse, THE Bridge SHALL authorize each protected trip and return against the exact capsule and current recovery epoch.
+2. WHEN the approved standby claims a newer epoch during a protected visit, THE Lighthouse SHALL fence the source and visitor from further execution and retain the same Passport and latest committed work.
+3. WHEN the old Station reconnects with a result from the superseded compute reservation, THE Lighthouse SHALL retain it as signed findings while preserving the active checkpoint.
+4. WHILE an external effect has an unresolved outcome, THE Lighthouse SHALL keep standby activation paused.
+
+### Requirement 17 — Model relocation and resident restart
+
+1. WHEN both owners approve settlement and the visitor requests matching weights, THE Bridge SHALL transfer the signed model's bytes and permit retry from the durable receiving offset.
+2. THE destination SHALL verify the complete file before installing it and check local inference before granting Citizenship.
+3. WHEN a standing resident is registered for Windows sign-in, THE Station SHALL resume its approved mission or ongoing job using its saved state and valid grants.

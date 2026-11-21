@@ -5,6 +5,9 @@ import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { connectBridge, createBridgeInboxServer } from './bridge-inbox-wire.js';
 import { recordDigest, verifyCustody } from './custody.js';
 import { endpointUrl } from './recovery-policy.js';
+import {
+  authorizeTravel, cancelProtectedVisit, confirmVisitAdmission, synchronizeTravel, verifyInboundTravel,
+} from './recovery-travel.js';
 import { openStation, publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
 import { readVisitClosure, rememberVisitClosure } from './visit-closure.js';
@@ -80,7 +83,9 @@ export async function departOverBridge(station, { endpoint, visaFile, pin, settl
   const { receiverKey } = departureDestination(record, pin);
   const bridgeEndpoint = endpointUrl(endpoint, 'Bridge');
   const send = await connectBridge(bridgeEndpoint, receiverKey);
-  const departure = prepareDeparture(station, { record, pin, settlement, bridgeEndpoint });
+  const recoveryView = await synchronizeTravel(station);
+  const departure = prepareDeparture(station, { record, pin, settlement, bridgeEndpoint, recoveryView });
+  await authorizeTravel(station);
   return deliver(station, send, receiverKey, departure.agentId, 'visit', departure.sealed);
 }
 
@@ -97,7 +102,10 @@ export async function returnOverBridge(station, { endpoint, pin }) {
   const agentId = station.loadPassport().agentId;
   const bridgeEndpoint = endpointUrl(endpoint, 'Bridge');
   const send = await connectBridge(bridgeEndpoint, receiverKey);
-  return deliver(station, send, receiverKey, agentId, 'return', prepareReturn(station, { bridgeEndpoint }));
+  const recoveryView = await synchronizeTravel(station, { returning: true });
+  const capsule = prepareReturn(station, { bridgeEndpoint, recoveryView });
+  await authorizeTravel(station);
+  return deliver(station, send, receiverKey, agentId, 'return', capsule);
 }
 
 function savedRecipient(station, departure, visaFile) {
@@ -133,16 +141,18 @@ export async function resendOverBridge(station, { endpoint, pin, visaFile }) {
   const recorded = recordedDelivery(station, agentId, direction, recordDigest(departure.sealed), receiverKey);
   if (recorded) return recorded;
   const send = await connectBridge(endpoint ?? departure.bridgeEndpoint, receiverKey);
+  await authorizeTravel(station);
   return deliver(station, send, receiverKey, agentId, direction, departure.sealed);
 }
 
-function reclaimVisit(station, { departure, receiverKey, terms, closure, transferId }) {
+async function reclaimVisit(station, { departure, receiverKey, terms, closure, transferId }) {
   const { passport, hops } = localTravel(station);
   if (station.has('retired.json') || verifyCustody(passport, hops).holder !== station.publicKeyB64) {
     throw new StationError('CUSTODY', 'this Station cannot restore the original custody');
   }
   const checkpoint = station.requireCheckpoint(station.loadPassport());
   const proof = rememberVisitClosure(station, closure, receiverKey, terms);
+  await cancelProtectedVisit(station, departure.payload, proof, transferId);
   // Keep the checkpoint in place. The closure is saved before consuming this exact departure.
   writeAtomic(station.file('authority.json'), JSON.stringify(station.sign({
     ...station.authority(),
@@ -210,16 +220,23 @@ export async function resolveBridgeVisit(station, { endpoint, pin, visaFile, clo
   return reclaimVisit(station, { departure, receiverKey, terms, closure: response.closure, transferId });
 }
 
-function receiveAtStation(station, { direction, capsule }) {
+async function receiveAtStation(station, { direction, capsule }) {
   if (direction === 'resolve') return resolveInboundVisit(station, capsule);
+  if (direction === 'model') {
+    const { receiveModelChunk } = await import('./settlement.js');
+    return receiveModelChunk(station, capsule);
+  }
   const transferId = recordDigest(capsule);
   if (direction === 'visit') {
     const visit = station.visit();
     if (visit?.transferId === transferId) {
       // The signed arrival is proof of the earlier delivery even after its Visa expires.
+      await confirmVisitAdmission(station, transferId);
       return { agentId: visit.passport.payload.agentId, arrivalStatus: 'recorded' };
     }
-    const accepted = arrive(station, { capsule });
+    const protectedTransfer = await verifyInboundTravel(station, direction, transferId);
+    const accepted = arrive(station, { capsule, protectedTransfer });
+    await confirmVisitAdmission(station, transferId);
     const paused = accepted.status === 'paused' || accepted.status === 'expired';
     return { agentId: accepted.agentId, arrivalStatus: paused ? 'paused' : 'admitted' };
   }
@@ -227,7 +244,8 @@ function receiveAtStation(station, { direction, capsule }) {
   if (station.authority()?.transferId === transferId) {
     return { agentId: station.loadPassport().agentId, arrivalStatus: 'recorded' };
   }
-  const restored = reenter(station, { capsule });
+  const protectedTransfer = await verifyInboundTravel(station, direction, transferId);
+  const restored = reenter(station, { capsule, protectedTransfer });
   return { agentId: restored.agentId, arrivalStatus: 'restored' };
 }
 
@@ -239,18 +257,25 @@ export async function listenForBridge(stationOptions, { host = '127.0.0.1', port
     throw new StationError('CONFIG', 'provide a TLS certificate and key for a non-loopback Bridge');
   }
   const tls = cert ? { cert: fs.readFileSync(cert), key: fs.readFileSync(key) } : undefined;
-  const listener = await withStationLock(stationOptions.stateDir, () => openStation(stationOptions));
-  const server = createBridgeInboxServer({
-    tls,
-    sign: (payload) => listener.sign(payload),
-    receive: (request) => withStationLock(stationOptions.stateDir, () => {
-      const current = openStation(stationOptions);
-      if (current.publicKeyB64 !== listener.publicKeyB64) {
-        throw new StationError('TRUST', 'the Station identity changed since the Bridge started');
-      }
-      return receiveAtStation(current, request);
-    }),
-  });
+  const inboxes = new Map();
+  for (const options of Array.isArray(stationOptions) ? stationOptions : [stationOptions]) {
+    const listener = await withStationLock(options.stateDir, () => openStation(options));
+    const fingerprint = keyFingerprint(listener.publicKey);
+    if (inboxes.has(fingerprint)) {
+      throw new StationError('CONFIG', 'each Bridge inbox requires a distinct Station key');
+    }
+    inboxes.set(fingerprint, {
+      sign: (payload) => listener.sign(payload),
+      receive: (request) => withStationLock(options.stateDir, () => {
+        const current = openStation(options);
+        if (current.publicKeyB64 !== listener.publicKeyB64) {
+          throw new StationError('TRUST', 'the Station identity changed since the Bridge started');
+        }
+        return receiveAtStation(current, request);
+      }),
+    });
+  }
+  const server = createBridgeInboxServer({ tls, stations: inboxes });
   server.listen(port, host);
   await once(server, 'listening');
   const closed = once(server, 'close');
@@ -261,7 +286,7 @@ export async function listenForBridge(stationOptions, { host = '127.0.0.1', port
     const address = isIP(host) === 6 ? '[' + host + ']' : host;
     const origin = (tls ? 'https://' : 'http://') + address + ':' + server.address().port;
     process.stdout.write('Bridge listening on ' + origin + '\n');
-    process.stdout.write('Station fingerprint: ' + keyFingerprint(listener.publicKey) + '\n');
+    for (const fingerprint of inboxes.keys()) process.stdout.write('Station fingerprint: ' + fingerprint + '\n');
     await closed;
   } finally {
     process.off('SIGINT', close);

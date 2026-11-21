@@ -2,7 +2,7 @@ import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { endpointUrl, FINGERPRINT } from './recovery-policy.js';
 import { publicKeyFromWire, StationError } from './station.js';
 
-export const MAX_LIGHTHOUSE_MESSAGE = 3 * 1024 * 1024;
+export const MAX_LIGHTHOUSE_MESSAGE = 5 * 1024 * 1024;
 
 export async function readMessage(chunks) {
   const parts = [];
@@ -35,7 +35,12 @@ async function post(endpoint, path, body) {
   if (!response.ok || !response.body) {
     throw new StationError('LIGHTHOUSE_OFFLINE', 'the Lighthouse did not accept the connection');
   }
-  return readMessage(response.body);
+  try {
+    return await readMessage(response.body);
+  } catch (error) {
+    if (error instanceof StationError) throw error;
+    throw new StationError('LIGHTHOUSE_OFFLINE', 'the Lighthouse response was interrupted');
+  }
 }
 
 export async function lighthouseRequest(station, { endpoint, pin }, agentId, op, data = {}) {

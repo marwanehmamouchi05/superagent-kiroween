@@ -15,6 +15,11 @@ export function createLedger(holder, standby, snapshot, leaseMs, now) {
   };
 }
 
+function transfer(ledger, holder, trip, leaseMs, now, snapshot = ledger.snapshot) {
+  if (ledger.ticket) throw new StationError('IN_FLIGHT', 'finish the current operation before travel');
+  return { ...ledger, holder, trip, snapshot, epoch: ledger.epoch + 1, leaseUntil: now + leaseMs };
+}
+
 export function advanceLedger(ledger, request, caller, leaseMs, now) {
   if (request.epoch !== ledger.epoch || request.revision !== ledger.revision) {
     throw new StationError('STALE', 'the Lighthouse has a newer checkpoint or authority epoch');
@@ -33,7 +38,17 @@ export function advanceLedger(ledger, request, caller, leaseMs, now) {
       leaseUntil: now + leaseMs,
       ticket: null,
       released: false,
+      superseded: { station: ledger.holder, epoch: ledger.epoch, revision: ledger.revision,
+        ticket: ledger.ticket, ...(ledger.lastCommit ? { lastCommit: ledger.lastCommit } : {}) },
+      ...(ledger.trip ? { trip: { ...ledger.trip, status: 'recovered' } } : {}),
     };
+  }
+  const trip = ledger.trip;
+  if (request.op === 'visit-cancel') {
+    if (trip?.status !== 'reserved' || caller !== trip.senderPublicKey || ledger.holder !== trip.receiverPublicKey) {
+      throw new StationError('FENCED', 'this protected visit can no longer be cancelled');
+    }
+    return transfer(ledger, caller, { ...trip, status: 'cancelled' }, leaseMs, now);
   }
   if (caller !== ledger.holder) throw new StationError('FENCED', 'this Station has lost execution authority');
   if (request.op === 'release') {
@@ -44,6 +59,29 @@ export function advanceLedger(ledger, request, caller, leaseMs, now) {
   if (ledger.released) throw new StationError('FENCED', 'this Station already released execution authority');
 
   const renewed = { ...ledger, leaseUntil: now + leaseMs };
+  if (request.op === 'visit-open') {
+    if (!ledger.standby || ['reserved', 'admitted'].includes(trip?.status)) {
+      throw new StationError('RECOVERY', 'a new visit needs an unused recovery standby');
+    }
+    return transfer(ledger, request.trip.receiverPublicKey, request.trip, leaseMs, now, request.snapshot);
+  }
+  if (request.op === 'visit-arrive') {
+    if (!['reserved', 'admitted'].includes(trip?.status) || trip.transferId !== request.transferId) {
+      throw new StationError('FENCED', 'the Lighthouse has no matching visit to admit');
+    }
+    return trip.status === 'admitted' ? ledger : { ...renewed, trip: { ...trip, status: 'admitted' } };
+  }
+  if (trip?.status === 'reserved') throw new StationError('RECOVERY', 'the protected visit has not been admitted');
+  if (request.op === 'visit-return') {
+    if (trip?.status !== 'admitted' || request.visaId !== trip.visaId) {
+      throw new StationError('FENCED', 'the Lighthouse has no matching visit to return');
+    }
+    return transfer(ledger, trip.senderPublicKey, { ...trip, status: 'returned', returnId: request.transferId },
+      leaseMs, now, request.snapshot);
+  }
+  if (['pulse', 'begin'].includes(request.op) && trip?.status === 'admitted' && Date.parse(trip.expiresAt) <= now) {
+    throw new StationError('VISA', 'the protected visit has expired');
+  }
   if (request.op === 'pulse') return renewed;
   if (!/^[0-9a-f]{64}$/.test(request.id ?? '')) throw new StationError('LIGHTHOUSE', 'invalid operation ID');
 
@@ -62,6 +100,8 @@ export function advanceLedger(ledger, request, caller, leaseMs, now) {
   }
   if (request.op === 'commit') return {
     ...renewed, revision: ledger.revision + 1, snapshot: request.snapshot, ticket: null,
+    lastCommit: { id: request.id, writer: caller, epoch: ledger.epoch, revision: ledger.revision,
+      digest: request.snapshotDigest },
   };
   if (request.op === 'finish') return { ...renewed, ticket: null };
   throw new StationError('LIGHTHOUSE', 'unsupported ledger operation');

@@ -6,22 +6,24 @@ import { requireApprovedRelease } from './airport.js';
 import { recordDigest } from './custody.js';
 import { advanceLedger, createLedger } from './lighthouse-ledger.js';
 import { readMessage } from './lighthouse-wire.js';
-import { FINGERPRINT, verifyRecoveryPlan } from './recovery-policy.js';
+import { checkProtectedVisit, FINGERPRINT, verifyRecoveryPlan } from './recovery-policy.js';
 import { requireApprovedSuitcase } from './suitcase.js';
-import { openStation, publicKeyFromWire, StationError, writeAtomic } from './station.js';
+import { canonical, openStation, publicKeyFromWire, StationError, writeAtomic } from './station.js';
+import { requireVisa } from './travel.js';
+import { checkClosure } from './visit-closure.js';
 
 export const AGENT_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const MAX_CHALLENGES = 256;
 const CHALLENGE_MS = 10000;
 
-function verifySnapshot(snapshot, writer, passport, standby) {
+function verifySnapshot(snapshot, writer, passport, standby, visitorBox) {
   if (!snapshot || snapshot.writer !== writer) {
     throw new StationError('RECOVERY', 'the checkpoint does not identify the current writer');
   }
   const key = publicKeyFromWire(writer, 'ed25519');
-  const expected = writer === passport.issuerPublicKey
-    ? [['primary', passport.recovery.primaryBox], ['standby', standby.box]]
-    : [['standby', standby.box]];
+  const expected = [['standby', standby.box]];
+  if (writer !== standby.receiver) expected.push(['primary', passport.recovery.primaryBox]);
+  if (visitorBox) expected.push(['visitor', visitorBox]);
   for (const [name, recipient] of expected) {
     const seal = verifySignedRecord(snapshot[name], key);
     if (seal.version !== 1 || seal.recipient !== keyFingerprint(publicKeyFromWire(recipient, 'x25519'))) {
@@ -33,8 +35,66 @@ function verifySnapshot(snapshot, writer, passport, standby) {
   }
 }
 
+function openTrip(visaRecord, transferId, caller, passport, now) {
+  const receiverKey = publicKeyFromWire(visaRecord?.payload?.receiverPublicKey, 'ed25519');
+  const visa = requireVisa(visaRecord, receiverKey, { now });
+  checkProtectedVisit(passport, visa);
+  publicKeyFromWire(visa.receiverEncryptionKey, 'x25519');
+  if (visa.version !== 4 || caller !== visa.senderPublicKey || visa.agentId !== passport.agentId ||
+      visa.homePublicKey !== passport.issuerPublicKey || visa.controllerDigest !== passport.controllerDigest ||
+      visa.job !== passport.job || visa.modelProfile !== passport.modelProfile ||
+      canonical(visa.suitcase) !== canonical(passport.suitcase) ||
+      !FINGERPRINT.test(transferId ?? '') || Date.parse(visa.expiresAt) > now + 60 * 60000) {
+    throw new StationError('VISA', 'the protected departure does not match its signed Visa');
+  }
+  return {
+    status: 'reserved', transferId, visaId: recordDigest(visaRecord), expiresAt: visa.expiresAt,
+    senderPublicKey: caller, receiverPublicKey: visa.receiverPublicKey, receiverBox: visa.receiverEncryptionKey,
+  };
+}
+
 function save(identity, filename, record) {
   writeAtomic(identity.file(filename), JSON.stringify(identity.sign(record)), 0o600);
+}
+
+function lateFile(agentId, superseded) {
+  return `findings-${agentId}-${superseded.epoch}.json`;
+}
+
+function reconcile(identity, filename, passport, ledger, standby, caller, data, now) {
+  const { agentId, recovery } = passport.payload;
+  const proof = verifySignedRecord(data.authorization, identity.publicKey);
+  if (proof.type !== 'recovery-operation' || proof.agentId !== agentId || proof.writer !== caller ||
+      proof.passport !== recordDigest(passport)) {
+    throw new StationError('FENCED', 'this Station has no authorization for that saved result');
+  }
+  verifySnapshot(data.snapshot, caller, passport.payload, standby, proof.visitorBox);
+  const digest = recordDigest(data.snapshot);
+  const old = ledger.superseded;
+  const summary = { agentId, epoch: proof.epoch, operation: proof.id, retired: old?.station === caller };
+  const alreadySaved = [ledger.lastCommit, old?.lastCommit].some((last) => last?.digest === digest &&
+    last.id === proof.id && last.writer === caller && last.epoch === proof.epoch && last.revision === proof.revision);
+  if (alreadySaved) return { ...summary, status: 'committed' };
+  if (ledger.holder === caller && !ledger.released && proof.epoch === ledger.epoch && proof.revision === ledger.revision &&
+      proof.id === ledger.ticket?.id && proof.kind === ledger.ticket.kind) {
+    const next = advanceLedger(ledger, {
+      ...proof, op: 'commit', snapshot: data.snapshot, snapshotDigest: digest,
+    }, caller, recovery.leaseMs, now);
+    save(identity, filename, { passport, ledger: next });
+    return { ...summary, status: 'committed' };
+  }
+  if (old?.station !== caller || old.epoch !== proof.epoch || old.revision !== proof.revision ||
+      old.ticket?.id !== proof.id || old.ticket.kind !== 'compute' || proof.kind !== 'compute') {
+    throw new StationError('STALE', 'the saved result does not belong to the outstanding operation');
+  }
+  const reportFile = lateFile(agentId, old);
+  if (identity.has(reportFile)) {
+    const previous = verifySignedRecord(identity.readEnvelope(reportFile, 'RECOVERY', 'late findings'), identity.publicKey);
+    if (previous.digest !== digest) throw new StationError('STALE', 'the Lighthouse already received a different result');
+  } else {
+    save(identity, reportFile, { authorization: data.authorization, snapshot: data.snapshot, digest });
+  }
+  return { ...summary, status: 'reported' };
 }
 
 function apply(identity, request, now, owners) {
@@ -66,19 +126,53 @@ function apply(identity, request, now, owners) {
   const { passport, ledger } = verifySignedRecord(record, identity.publicKey);
   const p = passport.payload;
   const standby = verifyRecoveryPlan(p);
-  if (caller !== ledger.holder && caller !== ledger.standby) {
+  const trip = ledger.trip;
+  if (op === 'reconcile') return reconcile(identity, filename, passport, ledger, standby, caller, data, now);
+  if (op === 'findings' && [ledger.holder, p.issuerPublicKey].includes(caller)) {
+    if (!ledger.superseded || !identity.has(lateFile(agentId, ledger.superseded))) return { status: 'empty', agentId };
+    const report = identity.readEnvelope(lateFile(agentId, ledger.superseded), 'RECOVERY', 'late findings');
+    return { status: 'reported', passport, ...verifySignedRecord(report, identity.publicKey) };
+  }
+  if (op === 'observe' && [ledger.holder, ledger.standby, p.issuerPublicKey, trip?.receiverPublicKey].includes(caller)) {
+    return { passport, ...ledger };
+  }
+  if (caller !== ledger.holder && (op !== 'claim' || caller !== ledger.standby) &&
+      (op !== 'visit-cancel' || caller !== p.issuerPublicKey)) {
     throw new StationError('FENCED', 'this Station no longer holds authority for this agent');
   }
-  if (op === 'observe') return { passport, ...ledger };
   if (op === 'enroll') {
     if (caller !== ledger.holder || recordDigest(data.passport) !== recordDigest(passport)) {
       throw new StationError('FENCED', 'the existing enrollment has different authority');
     }
     return { passport, ...ledger };
   }
-  if (op === 'commit') verifySnapshot(data.snapshot, caller, p, standby);
-  const next = advanceLedger(ledger, { ...data, op }, caller, p.recovery.leaseMs, now);
+  const motion = { ...data, op };
+  if (op === 'visit-open') {
+    motion.trip = openTrip(data.visa, data.transferId, caller, p, now);
+    verifySnapshot(data.snapshot, caller, p, standby, motion.trip.receiverBox);
+  }
+  if (op === 'visit-cancel') {
+    if (!trip || data.transferId !== trip.transferId) throw new StationError('STALE', 'the visit has changed');
+    checkClosure(data.closure, publicKeyFromWire(trip.receiverPublicKey, 'ed25519'), { ...trip, agentId });
+  }
+  if (op === 'visit-return') {
+    if (!FINGERPRINT.test(data.transferId ?? '')) throw new StationError('TRANSFER', 'invalid protected return ID');
+    verifySnapshot(data.snapshot, caller, p, standby);
+  }
+  if (op === 'commit') {
+    verifySnapshot(data.snapshot, caller, p, standby, trip?.status === 'admitted' ? trip.receiverBox : undefined);
+    motion.snapshotDigest = recordDigest(data.snapshot);
+  }
+  const next = advanceLedger(ledger, motion, caller, p.recovery.leaseMs, now);
   save(identity, filename, { passport, ledger: next });
+  if (op === 'begin') {
+    const authorization = identity.sign({
+      type: 'recovery-operation', agentId, passport: recordDigest(passport), writer: caller,
+      epoch: next.epoch, revision: next.revision, id: next.ticket.id, kind: next.ticket.kind,
+      ...(trip?.status === 'admitted' ? { visitorBox: trip.receiverBox } : {}),
+    });
+    return { passport, ...next, authorization };
+  }
   return { passport, ...next };
 }
 
