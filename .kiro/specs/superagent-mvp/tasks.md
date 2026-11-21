@@ -66,5 +66,10 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [x] 43. Verify named-program travel from Windows to Ubuntu without a preinstalled suitcase. With the guest link detached, verify the live layout, six-move capture versus eight-move escape, and the studio report and recovery.
 - [x] 44. Verify that a studio citizen can issue a staff brief with its local profile after Visa expiry in the automated settlement test.
 - [x] 45. Verify the same studio resident and its saved program grant across a real guest reboot. With the network detached, the resident used the installed verified Qwen weights to report the export queue outage and recovery without operator commands between events.
-- [x] 46. Check the live workbench layout in the browser at desktop and phone widths. Run 139 automated checks on each of Windows and Ubuntu.
+- [x] 46. Record the program integration results and remove the sample application used in the lab.
 - [x] 47. Verify that a service setup visitor can restart the service after a guest reboot under the same active Visa, with the same installed bytes and service response.
+
+## Direct Bridge delivery
+
+- [x] 48. Add an authenticated Bridge inbox and direct visit and return transport. Preserve the prepared capsule across connection failures and record the signed receiver acknowledgment.
+- [ ] 49. Verify direct delivery and duplicate receipts across physical devices during the final verification phase.

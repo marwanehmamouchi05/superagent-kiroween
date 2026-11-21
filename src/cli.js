@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openStation, StationError, DEFAULT_FOLDER } from './station.js';
 import { BridgeCryptoError, keyFingerprint } from './bridge-crypto.js';
+import { departOverBridge, listenForBridge, resendOverBridge, returnOverBridge } from './bridge-delivery.js';
 import { createModel, ModelError } from './model.js';
 import { withStationLock } from './station-lock.js';
 import { arrive, depart, exportPassport, issueVisa, reenter, returnHome, returnReason } from './travel.js';
@@ -28,10 +29,12 @@ Commands:
   pulse     Renew a resident's Lighthouse lease
   passport  Export the resident's public passport with --out
   visa      Approve a visit with --passport, --pin, --folder, and --out
-  depart    Suspend the resident and seal its capsule with --visa, --pin, and --out
+  depart    Suspend the resident and seal its capsule for --out or --bridge
   arrive    Admit the capsule with --capsule and --folder
   return    Seal a return capsule after Visa expiry or a closed admission
   reenter   Restore the returned agent at its home Station with --capsule
+  bridge-listen  Receive approved capsules for one Station
+  bridge-send    Retry delivery of the Station's prepared capsule
   admission Inspect or update the receiving Station's policy
   model-offer     Authorize an approved model for the settlement trip
   model-request   Check the host and request that model over the Bridge
@@ -51,9 +54,14 @@ Options:
   --visa <file>       Destination-signed visa
   --capsule <file>    Encrypted controller and mission checkpoint to receive
   --pin <sha256>      Other Station's verified public-key fingerprint
+  --bridge <origin>  Receiving Bridge HTTPS or loopback HTTP origin
+  --host <ip>        Bridge listener bind address (default: 127.0.0.1)
+  --port <n>         Bridge listener port (default: 23119)
+  --cert <file>      TLS certificate for the Bridge listener
+  --key <file>       TLS private key for the Bridge listener
   --minutes <n>      Visa duration from 1 to 60 minutes (default: 30)
   --return-on-expiry  Approve return to the home Station when the Visa expires
-  --wait             Wait for return or takeover, renew a lease, or keep watching
+  --wait             Wait for return, delivery, or takeover, renew a lease, or keep watching
   --status <policy>   Set the Station to open, occupied, or unsafe
   --settlement       Approve a model settlement trip (both Visa and departure)
   --asset <file>     Owner-approved source GGUF for a model offer or dispatch
@@ -98,6 +106,11 @@ try {
       visa: { type: 'string' },
       capsule: { type: 'string' },
       pin: { type: 'string' },
+      bridge: { type: 'string' },
+      host: { type: 'string' },
+      port: { type: 'string' },
+      cert: { type: 'string' },
+      key: { type: 'string' },
       minutes: { type: 'string' },
       cloud: { type: 'boolean' },
       'remote-model': { type: 'boolean' },
@@ -132,6 +145,13 @@ try {
 }
 
 const [command] = parsed.positionals;
+function bridgeForTravel(values) {
+  if (values.bridge !== undefined && values.out !== undefined) {
+    throw new StationError('CONFIG', 'choose either the Bridge origin or the capsule output file');
+  }
+  return values.bridge;
+}
+
 const commands = {
   start: (station) => {
     const values = parsed.values;
@@ -178,15 +198,35 @@ const commands = {
     suitcase: parsed.values.suitcase,
     program: parsed.values.program,
   }),
-  depart: (station) => depart(station, {
-    visaFile: parsed.values.visa, pin: parsed.values.pin, out: parsed.values.out, settlement: parsed.values.settlement,
-  }),
+  depart: (station) => {
+    const values = parsed.values;
+    const endpoint = bridgeForTravel(values);
+    const terms = { visaFile: values.visa, pin: values.pin, settlement: values.settlement };
+    return endpoint === undefined
+      ? depart(station, { ...terms, out: values.out })
+      : departOverBridge(station, { ...terms, endpoint });
+  },
   arrive: (station) => {
     const admitted = arrive(station, { capsuleFile: parsed.values.capsule });
     return parsed.values.run ? station.resume({ maxSteps }) : admitted;
   },
-  return: (station) => returnHome(station, { out: parsed.values.out }),
+  return: (station) => {
+    const values = parsed.values;
+    const endpoint = bridgeForTravel(values);
+    return endpoint === undefined
+      ? returnHome(station, { out: values.out })
+      : returnOverBridge(station, { endpoint, pin: values.pin });
+  },
   reenter: (station) => reenter(station, { capsuleFile: parsed.values.capsule }),
+  'bridge-listen': (stationOptions) => listenForBridge(stationOptions, {
+    host: parsed.values.host,
+    port: parsed.values.port === undefined ? undefined : Number(parsed.values.port),
+    cert: parsed.values.cert,
+    key: parsed.values.key,
+  }),
+  'bridge-send': (station) => resendOverBridge(station, {
+    endpoint: parsed.values.bridge, pin: parsed.values.pin, visaFile: parsed.values.visa,
+  }),
   admission: (station) => parsed.values.status === undefined
     ? { stationId: station.stationId, admission: station.admissionStatus() }
     : station.setAdmission(parsed.values.status),
@@ -220,7 +260,7 @@ if (parsed.values['max-steps'] !== undefined) {
 }
 
 try {
-  if (['visa', 'arrive', 'standby', 'recover'].includes(command) && !parsed.values.folder) {
+  if (['visa', 'arrive', 'bridge-listen', 'standby', 'recover'].includes(command) && !parsed.values.folder) {
     throw new StationError('CONFIG', 'specify the approved folder with --folder');
   }
   const stateDir = parsed.values['state-dir'] || process.env.SUPERAGENT_STATE_DIR;
@@ -234,6 +274,10 @@ try {
     create: ['start', 'visa', 'identity', 'standby'].includes(command) ||
       (command === 'admission' && parsed.values.status !== undefined),
   };
+  if (command === 'bridge-listen') {
+    await commands[command](stationOptions);
+    process.exit(0);
+  }
   if (command === 'return' && parsed.values.wait) {
     const station = await withStationLock(stateDir, () => openStation(stationOptions));
     const visit = station.visit();
@@ -267,8 +311,10 @@ try {
     } catch (error) {
       const waitingForRecovery = command === 'recover' && parsed.values.wait &&
         ['ACTIVE', 'STALE', 'LIGHTHOUSE_OFFLINE'].includes(error.code);
-      if (!waitingForRecovery && !(keepMonitoring && error.code === 'BUSY')) throw error;
-      await delay(500);
+      const waitingForBridge = parsed.values.wait && parsed.values.bridge !== undefined &&
+        ['return', 'bridge-send'].includes(command) && ['BRIDGE_OFFLINE', 'BUSY'].includes(error.code);
+      if (!waitingForRecovery && !waitingForBridge && !(keepMonitoring && error.code === 'BUSY')) throw error;
+      await delay(waitingForBridge ? 1000 : 500);
       continue;
     }
     if (!keepMonitoring || command !== 'program' || result.applied) {

@@ -9,6 +9,7 @@ export const PROGRAM_LIMIT = 32768;
 const PROGRAM_GRANT = 'program-grant.json';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SECRET = /^[0-9a-f]{64}$/;
+const PROGRAM_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ACTIONS = Object.freeze({
   'interface-designer': 'layout',
   'game-rival': 'rival-move',
@@ -19,10 +20,11 @@ export function permittedProgramAction(role, kind) {
   return Object.hasOwn(ACTIONS, role) && (kind === 'inspect' || ACTIONS[role] === kind);
 }
 
-export function validProgramBinding(binding, program) {
-  if (!program) return binding === undefined;
+export function validProgramBinding(binding, required) {
+  if (!required) return binding === undefined;
   return Boolean(binding && Object.keys(binding).length === 3 &&
-    binding.id === program && typeof binding.instance === 'string' && UUID.test(binding.instance) &&
+    typeof binding.id === 'string' && PROGRAM_NAME.test(binding.id) &&
+    typeof binding.instance === 'string' && UUID.test(binding.instance) &&
     Number.isInteger(binding.port) && binding.port >= 1024 && binding.port <= 65535);
 }
 
@@ -32,7 +34,8 @@ function readRegistration(folder, expected) {
     const original = fs.lstatSync(filename);
     if (!original.isFile() || original.size > 2048 || fs.realpathSync(filename) !== filename) throw new Error('file');
     const { secret, ...binding } = JSON.parse(fs.readFileSync(filename, 'utf8'));
-    if (!validProgramBinding(binding, expected) || typeof secret !== 'string' || !SECRET.test(secret)) {
+    if (!validProgramBinding(binding, true) || binding.id !== expected ||
+        typeof secret !== 'string' || !SECRET.test(secret)) {
       throw new Error('registration');
     }
     return { binding, secret };
@@ -41,17 +44,17 @@ function readRegistration(folder, expected) {
   }
 }
 
-export function approveProgramBinding(folder, expected, supplied) {
-  if (expected === undefined && supplied === undefined) return;
-  if (!expected || supplied !== expected) {
-    throw new StationError('PROGRAM', 'explicitly approve the program named for this job');
+export function approveProgramBinding(folder, required, supplied) {
+  if (!required && supplied === undefined) return;
+  if (!required || typeof supplied !== 'string' || !PROGRAM_NAME.test(supplied)) {
+    throw new StationError('PROGRAM', 'explicitly approve a registered program for this job');
   }
-  return readRegistration(folder, expected).binding;
+  return readRegistration(folder, supplied).binding;
 }
 
-export function confirmProgramBinding(folder, program, binding) {
-  if (!validProgramBinding(binding, program) ||
-      (program && canonical(readRegistration(folder, program).binding) !== canonical(binding))) {
+export function confirmProgramBinding(folder, required, binding) {
+  if (!validProgramBinding(binding, required) ||
+      (required && canonical(readRegistration(folder, binding.id).binding) !== canonical(binding))) {
     throw new StationError('PROGRAM', 'the approved program instance changed');
   }
 }
@@ -111,22 +114,26 @@ async function readResponse(response) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export async function interactWithProgram(station, passport, kind, value, revision, expectedInstance) {
+export async function interactWithProgram(station, passport, kind, value, revision, expectedInstance, expectedName) {
   const grant = station.executionGrant(passport);
   const folder = station.folderReal();
-  const program = jobPolicy(passport.job).program;
-  if (!program || !permittedProgramAction(passport.job, kind) || folder !== grant.folder || !grant.ops.includes('program')) {
+  if (!jobPolicy(passport.job).program || !permittedProgramAction(passport.job, kind) ||
+      folder !== grant.folder || !grant.ops.includes('program')) {
     throw new StationError('PROGRAM', 'the destination grant does not allow this program operation');
   }
   if (passport.recovery && !station.recoveryWork) {
     throw new StationError('RECOVERY', 'a program operation needs current Lighthouse authorization');
   }
   const binding = grant.program ?? residentBinding(station, passport, folder);
-  const registered = readRegistration(folder, program);
-  if (!validProgramBinding(binding, program) || canonical(binding) !== canonical(registered.binding)) {
+  if (!validProgramBinding(binding, true)) {
     throw new StationError('PROGRAM', 'the program instance needs explicit approval');
   }
-  if (expectedInstance !== undefined && binding.instance !== expectedInstance) {
+  const registered = readRegistration(folder, binding.id);
+  if (canonical(binding) !== canonical(registered.binding)) {
+    throw new StationError('PROGRAM', 'the program instance needs explicit approval');
+  }
+  if ((expectedInstance !== undefined && binding.instance !== expectedInstance) ||
+      (expectedName !== undefined && binding.id !== expectedName)) {
     throw new StationError('PROGRAM', 'the saved intent is for a different program instance');
   }
   const request = {
@@ -157,5 +164,5 @@ export async function interactWithProgram(station, passport, kind, value, revisi
   if (!Number.isSafeInteger(result.payload.revision) || result.payload.revision < 0) {
     throw new StationError('PROGRAM', 'the authorized program returned an invalid revision');
   }
-  return result.payload;
+  return { ...result.payload, program: binding.id };
 }

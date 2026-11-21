@@ -32,7 +32,7 @@ const programJob = Object.freeze({
   digest: 'f3d13dde261855b347ccf0a575738c68fd799837fee2810fe5d80f9a98f1b675',
   ops: Object.freeze(['program']),
   suitcase: 'program-kit',
-  program: 'framehouse',
+  program: true,
 });
 const programJobs = new Set(['interface-designer', 'game-rival', 'studio-governor']);
 

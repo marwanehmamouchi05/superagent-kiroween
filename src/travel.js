@@ -224,10 +224,22 @@ export function issueVisa(station, {
 
 export function depart(station, { visaFile, pin, out, settlement = false }) {
   const filename = requireOutput(station, out);
-  const record = readRecord(visaFile);
+  const { sealed, ...departure } = prepareDeparture(station, {
+    record: readRecord(visaFile), pin, settlement,
+  });
+  exportRecord(filename, sealed);
+  return { ...departure, capsuleFile: filename };
+}
+
+export function departureDestination(record, pin) {
   const receiverKey = publicKeyFromWire(record?.payload?.receiverPublicKey, 'ed25519');
   const receiverFingerprint = requirePin(receiverKey, pin);
   const visa = requireVisa(record, receiverKey);
+  return { receiverKey, receiverFingerprint, visa };
+}
+
+export function prepareDeparture(station, { record, pin, settlement = false }) {
+  const { receiverFingerprint, visa } = departureDestination(record, pin);
   if (Boolean(visa.settlement) !== settlement) {
     throw new StationError('VISA', 'the owner and destination must both approve a settlement trip');
   }
@@ -278,6 +290,7 @@ export function depart(station, { visaFile, pin, out, settlement = false }) {
     writeAtomic(station.file('departure.json'), JSON.stringify(station.sign({
       type: 'departure',
       visaId,
+      receiverPublicKey: visa.receiverPublicKey,
       sealed,
       ...(pair ? {
         returnPrivateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }),
@@ -287,8 +300,7 @@ export function depart(station, { visaFile, pin, out, settlement = false }) {
       } : {}),
     })), 0o600);
   }
-  exportRecord(filename, sealed);
-  return { agentId: passport.agentId, status: 'departed', receiverFingerprint, capsuleFile: filename };
+  return { agentId: passport.agentId, status: 'departed', receiverFingerprint, sealed };
 }
 
 function checkpointForTravel(station, passport) {
@@ -348,7 +360,7 @@ function verifySteps(mission, target) {
   }
 }
 
-export function arrive(station, { capsuleFile }) {
+export function arrive(station, { capsuleFile, capsule }) {
   station.assertNotDeparted();
   if (station.has('passport.json')) throw new StationError('VISA', 'a resident already occupies this Station');
   const offer = verifySignedRecord(station.readEnvelope('offer.json', 'VISA', 'offer'), station.publicKey);
@@ -370,7 +382,7 @@ export function arrive(station, { capsuleFile }) {
   }
   const senderKey = publicKeyFromWire(visa.senderPublicKey ?? visa.homePublicKey, 'ed25519');
   const receiverKey = crypto.createPrivateKey(fs.readFileSync(station.file('visit-key.pem')));
-  const sealed = readRecord(capsuleFile);
+  const sealed = capsule ?? readRecord(capsuleFile);
   const transfer = openCapsule(sealed, receiverKey, senderKey);
   const { passport } = requireCustody(transfer?.passport, transfer?.hops);
   station.assertModel(passport);
@@ -462,6 +474,11 @@ export function returnReason(station, visit) {
 
 export function returnHome(station, { out }) {
   const filename = requireOutput(station, out);
+  exportRecord(filename, prepareReturn(station));
+  return { ...station.inspect(), capsuleFile: filename };
+}
+
+export function prepareReturn(station) {
   const visit = station.visit();
   if (!visit?.returnKey || !visit.permit || station.settlement()) {
     throw new StationError('VISA', 'no return is approved for this visitor');
@@ -489,15 +506,14 @@ export function returnHome(station, { out }) {
       checkpoint: checkpointForTravel(station, passport),
     }, publicKeyFromWire(visit.returnKey, 'x25519'), station.privateKey);
     writeAtomic(station.file('departure.json'), JSON.stringify(station.sign({
-      type: 'departure', returning: true, visaId: visit.permit, sealed,
+      type: 'departure', returning: true, visaId: visit.permit, receiverPublicKey: visit.homePublicKey, sealed,
     })), 0o600);
   }
-  exportRecord(filename, sealed);
-  return { ...station.inspect(), capsuleFile: filename };
+  return sealed;
 }
 
-export function reenter(station, { capsuleFile }) {
-  const sealed = readRecord(capsuleFile);
+export function reenter(station, { capsuleFile, capsule }) {
+  const sealed = capsule ?? readRecord(capsuleFile);
   const transferId = recordDigest(sealed);
   const departure = station.departure();
   if (!departure && station.authority()?.transferId === transferId) return station.inspect();

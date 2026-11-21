@@ -20,8 +20,7 @@ function readIntent(station, checkpoint) {
 export async function runProgram(station) {
   const passport = station.loadPassport();
   station.executionGrant(passport);
-  const program = jobPolicy(passport.job).program;
-  if (!program) throw new StationError('PROGRAM', 'the Passport does not name a program job');
+  if (!jobPolicy(passport.job).program) throw new StationError('PROGRAM', 'the Passport does not name a program job');
   const initial = station.requireCheckpoint(passport);
   const managed = passport.recovery ? await connectRecovery(station, passport, initial) : undefined;
   const cp = managed?.checkpoint ?? initial;
@@ -38,7 +37,7 @@ export async function runProgram(station) {
     }
     const plan = await loadProgramPlanner(passport.suitcase, passport.job, station.readSuitcase(passport));
     const action = controller.nextAction(passport.job, observed.snapshot, plan);
-    if (!action) return { ...station.summary(cp, 'waiting-for-program'), program, applied: false };
+    if (!action) return { ...station.summary(cp, 'waiting-for-program'), program: observed.program, applied: false };
     const useLocalModel = action.kind === 'staff-brief' && Boolean(station.model.weights);
     if (useLocalModel) {
       const summary = await station.model.summarize(JSON.stringify(action.value));
@@ -47,7 +46,7 @@ export async function runProgram(station) {
     intent = {
       type: INTENT, agentId: passport.agentId, checkpoint: cp.integrity,
       kind: action.kind, value: action.value, revision: observed.revision, modelCalls: Number(useLocalModel),
-      instance: observed.instance,
+      instance: observed.instance, program: observed.program,
     };
     writeAtomic(station.file(INTENT), JSON.stringify(station.sign(intent)), 0o600);
   }
@@ -55,7 +54,9 @@ export async function runProgram(station) {
   let response;
   const apply = async () => {
     try {
-      response = await interactWithProgram(station, passport, intent.kind, intent.value, intent.revision, intent.instance);
+      response = await interactWithProgram(
+        station, passport, intent.kind, intent.value, intent.revision, intent.instance, intent.program,
+      );
     } catch (error) {
       if (error.code !== 'PROGRAM_CONFLICT') throw error;
       // The signed adapter rejected the old revision before any mutation.
@@ -69,7 +70,7 @@ export async function runProgram(station) {
       } : {}),
       nextStep: 1,
       complete: true,
-      steps: [{ index: 0, note: cp.notes[0], section: controller.receipt(program, intent.kind, response.revision) }],
+      steps: [{ index: 0, note: cp.notes[0], section: controller.receipt(response.program, intent.kind, response.revision) }],
     };
   };
   const saved = managed
@@ -78,7 +79,10 @@ export async function runProgram(station) {
   if (!response) {
     // A new snapshot may plan a different action even though the checkpoint is unchanged.
     writeAtomic(station.file(INTENT), JSON.stringify(station.sign({ ...intent, checkpoint: null })), 0o600);
-    return { ...station.summary(saved, 'program-state-changed'), program, applied: false };
+    return { ...station.summary(saved, 'program-state-changed'), ...(intent.program ? { program: intent.program } : {}), applied: false };
   }
-  return { ...station.summary(saved, 'complete'), program, applied: true, programRevision: response.revision, modelCalls: intent.modelCalls };
+  return {
+    ...station.summary(saved, 'complete'), program: response.program, applied: true,
+    programRevision: response.revision, modelCalls: intent.modelCalls,
+  };
 }

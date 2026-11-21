@@ -2,7 +2,7 @@
 
 A SuperAgent carries its approved executable controller, Passport, mission checkpoint, completed work, and signed custody history between Stations. The source saves its departure before releasing the capsule. The destination independently admits the capsule, then executes the transferred controller under its own Visa. A resident uses a separate standing Residence and Governor grant.
 
-The reference implementation runs on Node.js 24. Its demo works with synthetic fixtures and the built-in deterministic model. Optional inference runs through an approved local or remote model.
+The Station runs on Node.js 24. Jobs can use the built-in deterministic model or approved local or remote inference.
 
 ## Verify locally
 
@@ -12,50 +12,57 @@ npm test
 
 The tests cover unavailable source state, signed multi-hop custody, return after Visa expiry, a changed admission decision, model settlement, carried tools, and a saved checkpoint restored through the Lighthouse. The Airport rejects modified controller and suitcase bytes inside otherwise valid, sender-signed encrypted capsules.
 
-## Run the two-device demo
+## Move between Stations with a capsule file
 
-Use the same project files on both devices. In PowerShell, open the project directory on each, then create a new demo folder with the same label on each device. For another rehearsal, choose a fresh label.
+Use the same Station release on both devices. Prepare a directory for the Station and transfer records on each device.
 
 ```powershell
-$demo = Join-Path $env:LOCALAPPDATA 'SuperAgent\demo-1'
-New-Item -ItemType Directory -Path $demo -Force | Out-Null
-$state = Join-Path $demo 'station'
+$travel = Join-Path $env:LOCALAPPDATA 'SuperAgent\travel-1'
+New-Item -ItemType Directory -Path $travel -Force | Out-Null
+$state = Join-Path $travel 'station'
 ```
 
-**On Station A**, create the resident and save its initial mission. Start a fresh terminal or restart A to demonstrate local residence. Set the variables above again and process the first note.
+**On Station A**, create the resident, process the first note, and export its Passport.
 
 ```powershell
 node src/cli.js start --state-dir $state --max-steps 0
-# Reopen the terminal or restart A here, then set $demo and $state again.
 node src/cli.js resume --state-dir $state --max-steps 1
 node src/cli.js inspect --state-dir $state
-node src/cli.js passport --state-dir $state --out (Join-Path $demo 'passport.json')
+node src/cli.js passport --state-dir $state --out (Join-Path $travel 'passport.json')
 ```
 
-Copy `passport.json` to B's demo folder. Show A's printed Station fingerprint to B's owner via a trusted channel. **On Station B**, issue a 30-minute visa for the visitor notes folder.
+Transfer `passport.json` to B and confirm A's Station fingerprint via a trusted channel. **On Station B**, issue a Visa for the approved visitor folder.
 
 ```powershell
 $sourcePin = Read-Host 'Verified fingerprint from Station A'
-node src/cli.js visa --state-dir $state --folder fixtures/visitor-notes --passport (Join-Path $demo 'passport.json') --pin $sourcePin --out (Join-Path $demo 'visa.json')
+node src/cli.js visa --state-dir $state --folder fixtures/visitor-notes --passport (Join-Path $travel 'passport.json') --pin $sourcePin --out (Join-Path $travel 'visa.json')
 ```
 
-Copy `visa.json` to A's demo folder. Verify B's printed fingerprint with its owner. **On Station A**, seal the controller and checkpoint to B. A saves the departure record before it writes the capsule.
+Transfer `visa.json` to A and verify B's Station fingerprint. **On Station A**, seal the controller and checkpoint to B. A saves the departure record before it writes the capsule.
 
 ```powershell
 $destinationPin = Read-Host 'Verified fingerprint from Station B'
-node src/cli.js depart --state-dir $state --visa (Join-Path $demo 'visa.json') --pin $destinationPin --out (Join-Path $demo 'capsule.json')
+node src/cli.js depart --state-dir $state --visa (Join-Path $travel 'visa.json') --pin $destinationPin --out (Join-Path $travel 'capsule.json')
 node src/cli.js inspect --state-dir $state
 ```
 
-Copy the encrypted `capsule.json` to B's demo folder and turn A off. **On Station B**, admit and resume the agent.
+Transfer the encrypted `capsule.json` to B. **On Station B**, admit and resume the agent.
 
 ```powershell
-node src/cli.js arrive --state-dir $state --folder fixtures/visitor-notes --capsule (Join-Path $demo 'capsule.json')
+node src/cli.js arrive --state-dir $state --folder fixtures/visitor-notes --capsule (Join-Path $travel 'capsule.json')
 node src/cli.js resume --state-dir $state --folder fixtures/visitor-notes
 Get-Content -LiteralPath 'fixtures/visitor-notes/REPORT.md'
 ```
 
-Compare the agent ID, mission ID, and controller digest from A and B. B's report contains A's completed section and two visitor notes. The Station ID changes, and A's `resume` command reports `DEPARTED` if it comes back.
+The agent ID, mission ID, and controller digest follow the visitor. The source remains suspended after departure.
+
+## Deliver directly through the Bridge
+
+Run `bridge-listen` for an existing Station with its approved `--folder` and model profile. A receiving listener on another device uses `--host <bind-ip> --port <port> --cert <certificate> --key <private-key>` and an HTTPS origin that the sender trusts. The default listener binds to `127.0.0.1` on port 23119.
+
+After exchanging the Passport and Visa, the source runs `depart --visa <file> --pin <receiver-fingerprint> --bridge <origin>`. The sender verifies the receiver's Station signature before preparing the departure. The receiver applies its existing Visa, Airport, and custody checks, then signs a receipt for the persisted arrival. Run `resume` or the approved job command on the receiving Station to start work.
+
+For an approved home return, use `return --bridge <home-origin>`. The visitor verifies the home Station from its signed arrival record. If a connection drops after departure, `bridge-send --bridge <origin>` retries the saved capsule. Add `--wait` to the return or retry command to wait for the receiving Bridge to come back. A recorded delivery can be acknowledged again, and the sender stores the verified receipt. Older departures without a saved receiver key can supply the original `--visa` on retry.
 
 ## Resume a resident at Windows sign-in
 
@@ -79,7 +86,7 @@ The Airport verifies the pinned sender, signed Visa and custody chain, encrypted
 
 - `start --job delivery --max-steps 0` prepares a one-file mission for `First SuperAgent Journey.txt`.
 - `--job guard` reads only the approved configuration fixture and records its comparison with the baseline.
-- `--job appearance` edits the demo app's theme configuration. `--job code` edits an approved sample file if its prior content matches the expected baseline.
+- `--job appearance` changes an approved theme configuration file. `--job code` edits an approved sample file if its prior content matches the expected baseline.
 - `admission --status occupied` refuses new visits. `admission --status unsafe` pauses work. The Station operator sets these statuses.
 - Add `--return-on-expiry` when issuing the Visa to approve the home return. At the visitor Station, `return --wait --out <return-capsule>` seals the work after expiry or closed admission. Copy it to the home Station and run `reenter --capsule <return-capsule>`.
 - A work Visa does not grant child creation. The original owner must sign `birth-offer --approve` for one parent mission, child, and destination. A separate `birth-admit --approve` registers the child at that destination. The child starts with its own Passport and needs a separate operator action to acquire working grants.
@@ -100,8 +107,8 @@ The Passport binds the published suitcase fingerprint, and the destination expli
 | `librarian` | `file-finder` | Search an approved folder and its subfolders for text files |
 | `server-setup` | `service-setup` | Install and verify the carried Field Notes service in an approved folder |
 | `log-guard` | `log-watch` | Correlate approved audit files and emit signed incident alerts |
-| `interface-designer` | `program-kit` | Reorganize the Framehouse studio workbench |
-| `game-rival` | `program-kit` | Control the rival in an approved Relay Run playtest |
+| `interface-designer` | `program-kit` | Apply a scoped layout change in an approved program |
+| `game-rival` | `program-kit` | Choose the rival's next move in an approved game |
 | `studio-governor` | `program-kit` | Supervise studio services and post staff briefs |
 
 Select a job with `start --job <job> --suitcase <release>`, and include `--suitcase <release>` on the destination's `visa` command. The guard can still use its built-in baseline with no suitcase. The librarian, server setup, and log guard jobs pack their respective releases by default.
@@ -146,29 +153,9 @@ Use `node scripts/stream-security-fixture.mjs <empty-log-folder> fixtures/securi
 
 ## Work inside a named program
 
-Framehouse is a runnable studio workbench with an original game, Relay Run. Each SuperAgent program job can act in one approved instance of that application. The target remains bound to the signed Visa or Governor grant. The suitcase carries the planner, while the destination exposes the specific state and actions that planner can use.
+A program job uses the destination's registered adapter. The receiving owner sets `--program <name> --suitcase program-kit` when issuing the Visa, or approves the adapter locally with `program-approve --program <name> --approve` for a resident. The grant binds one named program, instance, and loopback port. The suitcase carries the planner.
 
-```powershell
-node examples/framehouse/server.js --folder $programFolder
-```
-
-Open the printed loopback address. To try a resident interface designer, use a separate Station state directory and the same program folder.
-
-```powershell
-node src/cli.js start --job interface-designer --state-dir $state --folder $programFolder
-node src/cli.js program-approve --program framehouse --approve --state-dir $state --folder $programFolder
-node src/cli.js program --state-dir $state --folder $programFolder
-```
-
-For a visitor, the receiving owner adds `--program framehouse --suitcase program-kit` to `visa` and approves the Framehouse folder. The same Passport carries the authorized planner to the target. The application authenticates local requests, checks the job and the expected program revision, and recognizes retries of completed actions. If the approved instance changed before arrival, a visitor with a return route can go home with its checkpoint.
-
-- The interface designer moves awaiting reviews to the top, rearranges the entire panel order, and switches to larger review cards and rows. The live browser shows the new layout without a reload.
-- For Relay Run, approve `game-rival`, choose **SuperAgent** in the game, then run `program --wait`. The game asks the travelling planner to take legal rival turns. An absent rival falls back to the classic patrol after four seconds.
-- The `studio-governor` reads the workbench status, review archive, and export queue. Run `program --wait` to publish a structured staff brief on changes and clear recovered exceptions. A Station with the approved local model can add an on-device note. The model settlement flow verifies the weights and checks the running local model before the host issues Citizenship and standing Residence. The program grant follows that transition.
-
-In the Ubuntu rehearsal, three agents arrived from Windows on separate Visas with their program planners in their suitcases. While the network was detached, the designer reordered the active workspace, the game rival caught the same scripted courier in six moves that escaped the classic patrol in eight, and the studio governor recorded an export-queue outage and recovery. The application and game integrations in this release are Framehouse and Relay Run.
-
-On the model-capable guest, a studio resident used the existing verified Qwen 3 0.6B weights. After a guest reboot and restart of the app and model runtime, the same resident kept its earlier brief. With its network detached, it watched the studio and published an export-queue outage and recovery using two local model calls. The Windows and Ubuntu suites each passed 139 checks, including the studio Citizenship transition with a test inference endpoint.
+The adapter stores its registration in `program-registration.json` in the approved folder with an `id`, instance UUID, port, and shared 32-byte secret encoded as hex. The Station signs requests to the adapter's loopback `/superagent` endpoint. Each job can inspect state and request its scoped action. The adapter authenticates requests, checks the current program revision, and deduplicates applied actions. A visit with an approved return route can go home if the program instance changes.
 
 ## Recover on an approved standby
 
@@ -191,11 +178,12 @@ A missing Lighthouse pauses new protected work. A recovery policy approves one s
 - The HTTPS Lighthouse restored the same Windows report agent on Ubuntu with its original state directory unavailable. It resumed from the one saved step and retired the old Station when it returned.
 - In the combined failure case, Windows completed a first lookup. With the Windows state unavailable and access to the guest's HTTPS endpoint cut, the standby recovered its Passport, first receipt, and suitcase over the guest's local Lighthouse. It found and returned a new file from its own library while its network was still detached.
 - A fresh Ubuntu VM bootstrapped with Node and the Station accepted the server setup suitcase. With its network detached, the agent refused an occupied port, installed the service once the port was free, verified its content and health, and used the same service process on retry. A separate reboot rehearsal verified that the same visitor could restart the service from its unchanged installed files while its Visa remained valid.
+- The same model-backed studio resident kept its Passport and saved brief after a guest reboot. With the network detached, it reported an export-queue outage and recovery using the local Qwen runtime.
 
 The lab used one physical computer and headless Ubuntu guests. The recovery tests simulated the loss of an individual Station. A cloud Station running on independent hardware and a full physical-device-loss test remain to be verified.
 
 ## How Kiro was used
 
-Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and tests, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, log detector, and Framehouse planners. Kiro wrote the rival's interception strategy and focused tests for those components. Codex integrated the Station, Lighthouse, and program workflows and verified the lab journeys. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
+Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and inbox transport, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, log detector, and program planners. Codex integrated the Station, Lighthouse, Bridge delivery, and program workflows. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
 
 Kiroween requires substantive Kiro use, the root `.kiro` directory, a Kiro write-up, a public open-source GitHub repository, a functioning project link, and a public YouTube demo within the three-minute judging window. The repository documents the Resurrection entry through its Telescript-inspired portable agents. [Kiroween 2026 rules](https://kiroween.devpost.com/rules)

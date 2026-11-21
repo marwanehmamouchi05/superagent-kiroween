@@ -1,0 +1,269 @@
+// Direct Station-to-Station transport for already-sealed SuperAgent capsules.
+// The client proves the Bridge identity, then deposits one capsule and keeps the
+// signed acknowledgment. The server never opens capsules or starts work: it only
+// validates the wire shape, hands the sealed capsule to `receive`, and signs an
+// acknowledgment once `receive` has durably accepted or rejected it.
+import crypto from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
+import { BridgeCryptoError, CAPSULE_VERSION, verifySignedRecord } from './bridge-crypto.js';
+import { recordDigest } from './custody.js';
+import { endpointUrl } from './recovery-policy.js';
+import { StationError } from './station.js';
+
+const DIRECTIONS = new Set(['visit', 'return']);
+const NONCE_RE = /^[0-9a-f]{64}$/;
+const CODE_RE = /^[A-Z0-9_]{1,40}$/;
+
+const IDENTITY_PATH = '/v1/bridge/identity';
+const CAPSULE_PATH = '/v1/bridge/capsule';
+
+// Identity messages carry only a version and nonce; capsule deposits carry a
+// sealed envelope up to the capsule crypto limit plus a little framing overhead.
+const MAX_IDENTITY_BYTES = 4 * 1024;
+const MAX_CAPSULE_BYTES = 2 * 1024 * 1024;
+const MAX_REPLY_BYTES = 16 * 1024;
+
+// One finite budget per request that also covers reading the response body.
+const FETCH_TIMEOUT_MS = 20000;
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isCapsuleEnvelope(record) {
+  if (!isPlainObject(record) || Object.keys(record).length !== 2 || typeof record.signature !== 'string') return false;
+  const payload = record.payload;
+  return isPlainObject(payload) && Object.keys(payload).length === 6 && payload.version === CAPSULE_VERSION &&
+    ['ephemeralPublicKey', 'nonce', 'ciphertext', 'tag', 'recipient'].every((field) => typeof payload[field] === 'string');
+}
+
+// ---------- client ----------
+
+function requireReceiverKey(key) {
+  if (!key || typeof key !== 'object' || key.type !== 'public' || key.asymmetricKeyType !== 'ed25519') {
+    throw new StationError('CONFIG', 'provide the verified Bridge Ed25519 public key');
+  }
+}
+
+async function readBoundedBody(body, limit) {
+  const parts = [];
+  let length = 0;
+  for await (const chunk of body) {
+    length += chunk.length;
+    if (length > limit) throw new StationError('BRIDGE', 'the Bridge response exceeds its size limit');
+    parts.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(parts);
+}
+
+async function bridgePost(origin, path, body, maxReply) {
+  const text = JSON.stringify(body);
+  const maxRequest = path === IDENTITY_PATH ? MAX_IDENTITY_BYTES : MAX_CAPSULE_BYTES;
+  if (Buffer.byteLength(text) > maxRequest) {
+    throw new StationError('TRANSFER', 'the capsule exceeds the Bridge size limit');
+  }
+  let response;
+  try {
+    response = await fetch(new URL(path, origin), {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: text,
+    });
+  } catch {
+    throw new StationError('BRIDGE_OFFLINE', 'the Bridge is unavailable, so the transfer is paused');
+  }
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    const code = response.status >= 500 ? 'BRIDGE_OFFLINE' : 'BRIDGE';
+    throw new StationError(code, 'the Bridge did not accept the request');
+  }
+  const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/json') {
+    await response.body.cancel().catch(() => {});
+    throw new StationError('BRIDGE', 'the Bridge returned an unexpected content type');
+  }
+  let raw;
+  try {
+    raw = await readBoundedBody(response.body, maxReply);
+  } catch (error) {
+    if (error instanceof StationError) throw error;
+    throw new StationError('BRIDGE_OFFLINE', 'the Bridge response could not be read');
+  }
+  try {
+    return JSON.parse(raw.toString('utf8'));
+  } catch {
+    throw new StationError('BRIDGE', 'the Bridge returned invalid JSON');
+  }
+}
+
+function verifyBridgeRecord(record, receiverKey) {
+  try {
+    return verifySignedRecord(record, receiverKey);
+  } catch {
+    throw new StationError('TRUST', 'the Bridge message failed verification');
+  }
+}
+
+export async function connectBridge(endpoint, receiverKey) {
+  requireReceiverKey(receiverKey);
+  const origin = endpointUrl(endpoint, 'Bridge');
+
+  const nonce = crypto.randomBytes(32).toString('hex');
+  const greeting = await bridgePost(origin, IDENTITY_PATH, { version: 1, nonce }, MAX_IDENTITY_BYTES);
+  const identity = verifyBridgeRecord(greeting, receiverKey);
+  if (identity.type !== 'bridge-identity' || identity.version !== 1 || identity.nonce !== nonce) {
+    throw new StationError('TRUST', 'the Bridge did not prove its identity');
+  }
+
+  return async function send({ direction, capsule } = {}) {
+    if (!DIRECTIONS.has(direction)) {
+      throw new StationError('TRANSFER', 'direction must be visit or return');
+    }
+    if (!isCapsuleEnvelope(capsule)) {
+      throw new StationError('TRANSFER', 'provide a sealed capsule to deliver');
+    }
+    const transferId = recordDigest(capsule);
+    const callNonce = crypto.randomBytes(32).toString('hex');
+    const envelope = await bridgePost(
+      origin,
+      CAPSULE_PATH,
+      { version: 1, nonce: callNonce, direction, capsule },
+      MAX_REPLY_BYTES,
+    );
+    const payload = verifyBridgeRecord(envelope, receiverKey);
+    if (
+      payload.version !== 1 ||
+      payload.nonce !== callNonce ||
+      payload.direction !== direction ||
+      payload.transferId !== transferId
+    ) {
+      throw new StationError('TRANSFER', 'the Bridge acknowledgment does not match this transfer');
+    }
+    if (payload.type === 'bridge-rejection') {
+      const code = typeof payload.code === 'string' && CODE_RE.test(payload.code) ? payload.code : 'TRANSFER';
+      throw new StationError(code, 'the Bridge rejected the transfer');
+    }
+    if (
+      payload.type !== 'bridge-receipt' ||
+      typeof payload.agentId !== 'string' ||
+      typeof payload.arrivalStatus !== 'string'
+    ) {
+      throw new StationError('TRANSFER', 'the Bridge returned an unexpected acknowledgment');
+    }
+    return payload;
+  };
+}
+
+// ---------- server ----------
+
+async function readRequestBody(req, limit) {
+  const parts = [];
+  let length = 0;
+  for await (const chunk of req) {
+    length += chunk.length;
+    if (length > limit) {
+      req.destroy();
+      throw new StationError('BRIDGE', 'the request exceeds its size limit');
+    }
+    parts.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(parts);
+}
+
+function isJsonRequest(req) {
+  const type = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  return type === 'application/json';
+}
+
+export function createBridgeInboxServer({ tls, sign, receive } = {}) {
+  if (typeof sign !== 'function' || typeof receive !== 'function') {
+    throw new StationError('CONFIG', 'the Bridge inbox requires sign and receive handlers');
+  }
+
+  const handler = async (req, res) => {
+    const unsigned = (status, error) => {
+      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ error }));
+    };
+    const signed = (payload) => {
+      const body = JSON.stringify(sign(payload));
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(body);
+    };
+
+    try {
+      const identity = req.url === IDENTITY_PATH;
+      if (req.method !== 'POST' || (!identity && req.url !== CAPSULE_PATH)) {
+        return unsigned(404, 'unknown route');
+      }
+      if (!isJsonRequest(req)) return unsigned(415, 'send application/json');
+
+      let raw;
+      try {
+        raw = await readRequestBody(req, identity ? MAX_IDENTITY_BYTES : MAX_CAPSULE_BYTES);
+      } catch {
+        return unsigned(413, 'the request is too large or could not be read');
+      }
+
+      let message;
+      try {
+        message = JSON.parse(raw.toString('utf8'));
+      } catch {
+        return unsigned(400, 'invalid JSON');
+      }
+
+      if (!isPlainObject(message) || message.version !== 1 ||
+          typeof message.nonce !== 'string' || !NONCE_RE.test(message.nonce)) {
+        return unsigned(400, 'invalid request');
+      }
+
+      if (identity) {
+        return signed({ type: 'bridge-identity', version: 1, nonce: message.nonce });
+      }
+
+      const { direction, capsule, nonce } = message;
+      if (!DIRECTIONS.has(direction) || !isCapsuleEnvelope(capsule)) {
+        return unsigned(400, 'invalid request');
+      }
+
+      // A valid, bounded deposit earns a signed acknowledgment. `receive` owns
+      // capsule authenticity and idempotence and throws to reject.
+      const transferId = recordDigest(capsule);
+      const reject = (code) => signed({ type: 'bridge-rejection', version: 1, nonce, direction, transferId, code });
+
+      let outcome;
+      try {
+        outcome = await receive({ direction, capsule });
+      } catch (error) {
+        const code = error instanceof StationError || error instanceof BridgeCryptoError ? error.code : 'TRANSFER';
+        return reject(code);
+      }
+      if (!isPlainObject(outcome) || typeof outcome.agentId !== 'string' || typeof outcome.arrivalStatus !== 'string') {
+        return reject('TRANSFER');
+      }
+      return signed({
+        type: 'bridge-receipt',
+        version: 1,
+        nonce,
+        direction,
+        transferId,
+        agentId: outcome.agentId,
+        arrivalStatus: outcome.arrivalStatus,
+      });
+    } catch {
+      if (!res.headersSent) unsigned(500, 'the Bridge could not handle the request');
+    }
+  };
+
+  const options = {
+    requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 2000, connectionsCheckingInterval: 1000,
+  };
+  const server = tls
+    ? https.createServer({ ...options, ...tls }, handler)
+    : http.createServer(options, handler);
+  server.maxConnections = 16;
+  return server;
+}

@@ -10,17 +10,17 @@ import { FIXTURE_PROFILE } from './model.js';
 
 export const FINGERPRINT = /^[0-9a-f]{64}$/;
 
-export function endpointUrl(value) {
+export function endpointUrl(value, service = 'Lighthouse') {
   let url;
   try {
     url = new URL(value);
   } catch {
-    throw new StationError('CONFIG', 'provide the Lighthouse URL');
+    throw new StationError('CONFIG', 'provide the ' + service + ' URL');
   }
   if (url.username || url.password || url.hash || url.search || url.pathname !== '/' ||
       (url.protocol !== 'https:' &&
         (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname)))) {
-    throw new StationError('CONFIG', 'use a Lighthouse HTTPS origin or a loopback HTTP origin');
+    throw new StationError('CONFIG', 'use a ' + service + ' HTTPS origin or a loopback HTTP origin');
   }
   return url.href;
 }
