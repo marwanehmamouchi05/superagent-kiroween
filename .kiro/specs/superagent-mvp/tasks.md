@@ -95,6 +95,13 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [x] 66. Verify that an order aimed at the wrong worker is rejected, a closed invitation stays closed, and a worker restart reuses the saved finding. Export bounded findings with the worker signatures.
 - [x] 67. Pass all 141 automated checks on Windows and Ubuntu.
 
+## Autonomous backup routing
+
+- [x] 68. Add signed capability offers and validate scoped Visa negotiation against the destination owner policy. Kiro IDE with Claude Opus 5.5 drafted the streaming archive verifier. Codex integrated it with Visa scope and local file checks.
+- [x] 69. Run the portable backup mission with catalog and archive visits, durable routing choices, signed verification results, and custody reconciliation. Verify that a prepared transfer remains fenced until the matching signed closure restores custody.
+- [x] 70. Run the normal, offline, refused, and mismatch samples through the standard mission command. In an interactive browser check, stop the preferred archive after three signed offers and verify the mirror's signed match under the original Passport and mission. The four independent Bridge listeners ran on one Windows computer.
+- [x] 71. Pass the 141 baseline tests and seven routing tests on Windows with Node.js 24.19.0. Verify invalid and expired grants, rejection of an out-of-scope file, and acceptance of the narrower match-only Visa. The backup tests used zero model calls.
+
 ## Kiroween release requirements
 
 - [x] Keep the Resurrection entry's Kiro specs and steering under the tracked root `.kiro` directory, and record Kiro's substantive build contributions.

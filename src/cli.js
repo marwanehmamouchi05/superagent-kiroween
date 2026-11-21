@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openStation, StationError, DEFAULT_FOLDER } from './station.js';
@@ -47,6 +48,7 @@ Commands:
   bridge-listen  Receive approved capsules for one or more Stations
   bridge-send    Retry delivery of the Station's prepared capsule
   bridge-resolve  Check an interrupted visit or reclaim it with a signed closure
+  backup-find    Route a mission to find a verified backup of one project
   work-identity   Export the current coordinator Passport and Station proof
   work-invite     Approve one coordinator request for a local specialist
   work-plan       Save and dispatch a plan with signed work invitations
@@ -77,6 +79,11 @@ Options:
   --pin <sha256>      Other Station's verified public-key fingerprint
   --bridge <origin>  Receiving Bridge HTTPS or loopback HTTP origin
   --stations <file>  JSON list of separate Station state and approved folders for one Bridge
+  --backup-policy <file>  Owner policy for a catalog or archive Bridge listener
+  --project <id>     Project for the backup mission
+  --trusted <file>   JSON array of trusted backup Station fingerprints and Bridge origins
+  --events           Stream backup mission events as JSON lines
+  --pause-after-discovery  Wait for Enter after collecting the signed offers
   --host <ip>        Bridge listener bind address (default: 127.0.0.1)
   --port <n>         Bridge listener port (default: 23119)
   --cert <file>      TLS certificate for the Bridge listener
@@ -137,6 +144,11 @@ try {
       pin: { type: 'string' },
       bridge: { type: 'string' },
       stations: { type: 'string' },
+      'backup-policy': { type: 'string' },
+      project: { type: 'string' },
+      trusted: { type: 'string' },
+      events: { type: 'boolean' },
+      'pause-after-discovery': { type: 'boolean' },
       host: { type: 'string' },
       port: { type: 'string' },
       cert: { type: 'string' },
@@ -285,7 +297,30 @@ const commands = {
     port: parsed.values.port === undefined ? undefined : Number(parsed.values.port),
     cert: parsed.values.cert,
     key: parsed.values.key,
+    backupPolicy: parsed.values['backup-policy'],
   }),
+  'backup-find': async (stationOptions) => {
+    const { findVerifiedBackup } = await import('./backup-mission.js');
+    const events = parsed.values.events;
+    const result = await findVerifiedBackup(stationOptions, {
+      project: parsed.values.project,
+      trusted: parsed.values.trusted,
+      seconds: Number(parsed.values.seconds ?? 45),
+      notify: events ? (event) => process.stdout.write(JSON.stringify(event) + '\n') : undefined,
+      onDiscovery: parsed.values['pause-after-discovery'] ? async () => {
+        const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+        try {
+          for await (const _ of lines) return;
+          throw new StationError('BACKUP', 'Input closed before the routing mission resumed.');
+        } finally {
+          lines.close();
+        }
+      } : undefined,
+    });
+    const output = events ? JSON.stringify({ type: 'done', ...result }) : JSON.stringify(result, null, 2);
+    await new Promise((resolve) => process.stdout.write(output + '\n', resolve));
+    process.exit(result.status === 'verified' ? 0 : result.status === 'unverified' ? 3 : 4);
+  },
   'bridge-send': (station) => resendOverBridge(station, {
     endpoint: parsed.values.bridge, pin: parsed.values.pin, visaFile: parsed.values.visa,
   }),
@@ -352,13 +387,14 @@ try {
       enabled: parsed.values.cloud || parsed.values['remote-model'],
       local: parsed.values['local-model'],
     }),
-    create: ['start', 'visa', 'identity', 'standby'].includes(command) ||
+    create: ['start', 'visa', 'identity', 'standby', 'backup-find'].includes(command) ||
       (command === 'admission' && parsed.values.status !== undefined),
   };
   if (command === 'bridge-listen') {
     await commands[command](stationsFile === undefined ? stationOptions : readBridgeStations(stationsFile, stationOptions));
     process.exit(0);
   }
+  if (command === 'backup-find') await commands[command](stationOptions);
   if (command === 'return' && parsed.values.wait) {
     const station = await withStationLock(stateDir, () => openStation(stationOptions));
     const visit = station.visit();

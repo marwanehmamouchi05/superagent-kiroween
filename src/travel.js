@@ -4,6 +4,9 @@ import path from 'node:path';
 import { keyFingerprint, openCapsule, sealCapsule, verifySignedRecord } from './bridge-crypto.js';
 import { appendCustody, MAX_HOPS, recordDigest, verifyCustody } from './custody.js';
 import { jobPolicy } from './job-policy.js';
+import {
+  backupOperation, backupResultFor, checkBackupLeg, requireBackupState, validBackupVisa, verifyBackupReturn,
+} from './backup-records.js';
 import { MAX_CONTROLLER_BYTES, checkShield, requireApprovedRelease, runtimeShield, screenController } from './airport.js';
 import { FIXTURE_PROFILE } from './model.js';
 import { approveProgramBinding, confirmProgramBinding, validProgramBinding } from './program-access.js';
@@ -87,7 +90,7 @@ export function requireVisa(record, receiverKey, { allowExpired = false, now = D
   if (visa.type !== 'visa' || ![1, 2, 3, 4, 5].includes(visa.version) ||
       typeof visa.offerId !== 'string' || !UUID.test(visa.offerId) ||
       !Number.isFinite(expires) || (!allowExpired && expires <= now) || !policy ||
-      canonical(visa.ops) !== canonical(policy.ops)) {
+      !validBackupVisa(visa) || (!policy.backup && canonical(visa.ops) !== canonical(policy.ops))) {
     throw new StationError('VISA', 'visa is invalid or expired');
   }
   if (visa.version >= 2 && (typeof visa.senderPublicKey !== 'string' || typeof visa.head !== 'string' ||
@@ -140,13 +143,23 @@ export function exportPassport(station, { out }) {
   return { agentId: passport.agentId, stationFingerprint: keyFingerprint(station.publicKey), passportFile: filename };
 }
 
-export function issueVisa(station, {
-  passportFile, pin, out, minutes = 30, returnOnExpiry = false, settlement = false, suitcase, program,
-}) {
+export function issueVisa(station, { passportFile, out, ...terms }) {
   const filename = requireOutput(station, out);
+  const visa = reserveVisa(station, { ...terms, passportFile });
+  exportRecord(filename, visa);
+  return {
+    stationFingerprint: keyFingerprint(station.publicKey),
+    expiresAt: visa.payload.expiresAt,
+    visaFile: filename,
+  };
+}
+
+export function reserveVisa(station, {
+  bundle, passportFile, pin, minutes = 30, returnOnExpiry = false, settlement = false, suitcase, program, backup,
+}) {
   const admission = station.admissionStatus();
   if (admission !== 'open') throw new StationError('ADMISSION', 'destination is ' + admission);
-  const bundle = readRecord(passportFile);
+  bundle ??= readRecord(passportFile);
   const record = bundle?.passport ?? bundle;
   const hops = bundle?.hops ?? [];
   const { passport, holder, head } = requireCustody(record, hops);
@@ -164,6 +177,12 @@ export function issueVisa(station, {
     throw new StationError('VISA', 'use a separate Station for the visit');
   }
   const policy = requireApprovedRelease(passport);
+  const version = passport.recovery ? (holder === passport.issuerPublicKey ? 4 : 5) : 3;
+  const ops = backup?.scope ? [backupOperation(backup.scope)] : policy.ops;
+  if (!validBackupVisa({ job: passport.job, version, ops, returnOnExpiry, settlement, backup }) ||
+      (backup && backup.passport !== recordDigest(record))) {
+    throw new StationError('VISA', 'a backup Visa requires the negotiated mission and scope');
+  }
   if (returnOnExpiry && !passport.recovery && holder !== passport.issuerPublicKey) {
     throw new StationError('VISA', 'only the home Station can arrange a return on expiry');
   }
@@ -188,7 +207,8 @@ export function issueVisa(station, {
         recordDigest(offer.hops ?? []) !== recordDigest(hops) || Boolean(terms.returnOnExpiry) !== returnOnExpiry) {
       throw new StationError('VISA', 'the Station already reserved a different visit');
     }
-    if (Boolean(terms.settlement) !== settlement || canonical(terms.program) !== canonical(binding)) {
+    if (Boolean(terms.settlement) !== settlement || canonical(terms.program) !== canonical(binding) ||
+        canonical(terms.backup) !== canonical(backup)) {
       throw new StationError('VISA', 'existing Visa has different settlement or program terms');
     }
     visa = offer.visa;
@@ -196,7 +216,7 @@ export function issueVisa(station, {
     const pair = crypto.generateKeyPairSync('x25519');
     visa = station.sign({
       type: 'visa',
-      version: passport.recovery ? (holder === passport.issuerPublicKey ? 4 : 5) : 3,
+      version,
       offerId: crypto.randomUUID(),
       agentId: passport.agentId,
       homePublicKey: passport.issuerPublicKey,
@@ -210,22 +230,18 @@ export function issueVisa(station, {
       receiverPublicKey: station.publicKeyB64,
       receiverEncryptionKey: pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
       expiresAt: new Date(Date.now() + minutes * 60000).toISOString(),
-      ops: policy.ops,
+      ops,
       shield: runtimeShield(),
       returnOnExpiry,
       ...(settlement ? { settlement: true } : {}),
+      ...(backup ? { backup } : {}),
     });
     writeAtomic(station.file('visit-key.pem'), pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), 0o600);
     writeAtomic(station.file('offer.json'), JSON.stringify(station.sign({
       type: 'offer', folder, passport: record, hops, visa,
     })), 0o600);
   }
-  exportRecord(filename, visa);
-  return {
-    stationFingerprint: keyFingerprint(station.publicKey),
-    expiresAt: visa.payload.expiresAt,
-    visaFile: filename,
-  };
+  return visa;
 }
 
 export function depart(station, { visaFile, pin, out, settlement = false }) {
@@ -294,6 +310,7 @@ export function prepareDeparture(station, { record, pin, settlement = false, bri
       throw new StationError('VISA', 'an onward Visa must expire before its parent visit');
     }
     const checkpoint = checkpointForTravel(station, passport);
+    if (visa.backup) checkBackupLeg(checkpoint, travel.passport, visa, visaId);
     if (visa.version === 1 && checkpoint.complete) throw new StationError('TRANSFER', 'the Visa only admits unfinished work');
     const controller = fs.readFileSync(station.controllerFile(passport.job));
     screenController(controller, passport);
@@ -357,6 +374,10 @@ export function verifyCheckpoint(checkpoint, passport, senderKey, { incomplete =
     throw new StationError('CHECKPOINT', 'checkpoint identity or progress is inconsistent');
   }
   verifySteps(body, target);
+  if (body.backup !== undefined) {
+    if (!jobPolicy(passport.job).backup) throw new StationError('CHECKPOINT', 'backup state requires the backup job');
+    requireBackupState(body.backup);
+  }
   if (body.alerts !== undefined && (body.job !== 'log-guard' || !validAlertHistory(body.alerts))) {
     throw new StationError('CHECKPOINT', 'invalid security alert history');
   }
@@ -528,6 +549,7 @@ export function arrive(station, { capsuleFile, capsule, protectedTransfer }) {
     throw error;
   }
   const checkpoint = verifyCheckpoint(transfer.checkpoint, passport, senderKey, { incomplete: visa.version === 1 });
+  if (visa.backup) checkBackupLeg(checkpoint, transfer.passport, visa, permit);
   const transferId = recordDigest(sealed);
   const current = station.visit();
   if (current) {
@@ -557,6 +579,7 @@ export function arrive(station, { capsuleFile, capsule, protectedTransfer }) {
     ...(visa.returnOnExpiry ? { returnKey: transfer.returnKey, permit } : {}),
     ...(visa.version >= 5 ? { returnPublicKey: visa.senderPublicKey } : {}),
     ...(visa.settlement ? { settlement: true } : {}),
+    ...(visa.backup ? { backup: visa.backup } : {}),
   })), 0o600);
   return station.inspect();
 }
@@ -564,6 +587,10 @@ export function arrive(station, { capsuleFile, capsule, protectedTransfer }) {
 export function returnReason(station, visit) {
   if (Date.parse(visit.expiresAt) <= Date.now()) return 'expired';
   const admission = station.admissionStatus();
+  if (admission === 'open' && visit.backup) {
+    const checkpoint = station.requireCheckpoint(station.loadPassport());
+    if (backupResultFor(checkpoint, checkpoint.backup.pending.payload, visit.permit)) return 'backup-complete';
+  }
   if (admission === 'open' && visit.program) {
     if (visit.programUnavailable) return 'unsafe';
     try {
@@ -644,13 +671,19 @@ export function reenter(station, { capsuleFile, capsule, protectedTransfer }) {
       recordDigest(transfer.passport) !== recordDigest(home)) {
     throw new StationError('VISA', 'return does not match the approved trip');
   }
-  if (!['occupied', 'unsafe'].includes(transfer.reason) && Date.parse(trip.expiresAt) > Date.now()) {
+  const before = trip.trip.checkpoint;
+  const backupVisa = before.backup?.pending?.payload;
+  const earlyBackupReturn = backupVisa && transfer.reason === 'backup-complete';
+  if (!earlyBackupReturn && !['occupied', 'unsafe'].includes(transfer.reason) && Date.parse(trip.expiresAt) > Date.now()) {
     throw new StationError('VISA', 'the approved return has not opened');
   }
   verifyHandoff(home, trip.trip.hops, transfer.hops, station.publicKeyB64, trip.visaId,
     passport.recovery ? trip.visitor : undefined);
   const checkpoint = verifyCheckpoint(transfer.checkpoint, passport, visitor);
-  const before = trip.trip.checkpoint;
+  if (backupVisa) {
+    const result = verifyBackupReturn(before, checkpoint, backupVisa, trip.visaId);
+    if (earlyBackupReturn && !result) throw new StationError('BACKUP_RESULT', 'return requires the signed backup finding');
+  }
   const historyBefore = before.history ?? [];
   const historyAfter = checkpoint.history ?? [];
   const continued = historyAfter[historyBefore.length] ?? checkpoint;
@@ -665,6 +698,7 @@ export function reenter(station, { capsuleFile, capsule, protectedTransfer }) {
   // Supersede exactly one departure. Replaying this return cannot restore a later trip.
   writeAtomic(station.file('authority.json'), JSON.stringify(station.sign({
     type: 'authority', consumesDeparture: recordDigest(departure), hops: transfer.hops, transferId,
+    ...(backupVisa ? { returnedVisaId: trip.visaId } : {}),
   })), 0o600);
   return station.inspect();
 }

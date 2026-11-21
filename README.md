@@ -12,6 +12,30 @@ npm test
 
 The tests cover unavailable source state, signed multi-hop custody, return after Visa expiry, a changed admission decision, model settlement, carried tools, and a saved checkpoint restored through the Lighthouse. The Airport rejects modified controller and suitcase bytes inside otherwise valid, sender-signed encrypted capsules.
 
+## Run the backup routing demo
+
+```powershell
+node scripts/backup-routing-demo.mjs --interactive
+```
+
+Open the live view URL printed in the terminal. Once it shows three signed offers, press Enter in the terminal to take the preferred archive offline. The same SuperAgent visits the catalog and returns home with a signed manifest. It tries the preferred copy, records the failed connection, then requests a Visa from the mirror. The mirror grants local verification of one backup and a signed match result. The live view shows the current Station, the route history, the permitted action, and the signed result. Press Enter again to close the view and all demo listeners.
+
+Use `--normal` to verify the preferred copy with both archives online, `--offline` for the automated outage, `--decline` for an admission refusal, or `--mismatch` for a corrupted preferred copy. Each run uses four independent Station identities and Bridge listeners on loopback, temporary state, and a synthetic compressed project backup. The archive hashes its own file. The sample uses zero model calls. The terminal's `RESULT` record includes the original Passport, signed custody hops and Visas, and signed findings for inspection.
+
+### Run a mission with configured Stations
+
+The home Station and each provider use their own state directory and approved folder. Run each provider with `bridge-listen --state-dir <state> --folder <folder> --backup-policy <policy>`. The home Station runs an ordinary Bridge listener for the approved returns. Use the `identity` command to obtain the Station fingerprint and verify it with the owner.
+
+The trusted Station file is an array of objects with a verified `pin` and a Bridge `endpoint`. The home Station runs the mission with this file and the project ID.
+
+```text
+node src/cli.js backup-find --state-dir <home-state> --folder <home-folder> --project <project-id> --trusted <trusted.json> --events
+```
+
+Each provider policy names its `project`, `operation`, approved `owners` (home Station pins and return Bridge endpoints), and Visa duration in `minutes`. A `catalog` lists `backups` with a `backupId`, expected SHA-256 under `expected`, and preferred Station fingerprints under `copies`. A `verify` policy lists trusted catalog fingerprints under `catalogs`, archive mappings as `archives` with `backupId` and an owner-approved relative `file`, and `report` set to `match-only` or `match-and-digest`. Each provider uses the existing Station visit slot for one admitted mission. The verifier streams regular files up to 512 MiB in its approved folder.
+
+The mission checkpoint records the selected Stations, refusals, signed Visas, and findings. If a capsule was prepared and delivery is uncertain, rerun the same command with the same Station and trust file. The agent stays fenced until the Bridge returns the receipt or a signed closure for that capsule.
+
 ## Move between Stations with a capsule file
 
 Use the same Station release on both devices. Prepare a directory for the Station and transfer records on each device.
@@ -253,6 +277,6 @@ The lab used one physical computer and headless Ubuntu guests. The recovery test
 
 ## How Kiro was used
 
-Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and inbox transport, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, log detector, and program planners. Kiro's Opus 5.5 sessions authored the shared Bridge's Station configuration reader and the bounded llama-server launcher with authenticated readiness checks. Kiro's Opus 4.8 session authored the work invitation, order, and finding validators. Codex integrated the Station, Lighthouse, Bridge delivery, collaboration, and program workflows. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
+Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and inbox transport, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, log detector, and program planners. Kiro's Opus 5.5 sessions authored the shared Bridge's Station configuration reader, the bounded llama-server launcher with authenticated readiness checks, and the streaming backup archive verifier. Kiro's Opus 4.8 session authored the work invitation, order, and finding validators. Codex integrated the Station, Lighthouse, Bridge delivery, collaboration, program, and backup routing workflows. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
 
 Kiroween requires substantive Kiro use, the root `.kiro` directory, a Kiro write-up, a public open-source GitHub repository, a functioning project link, and a public YouTube demo within the three-minute judging window. The repository documents the Resurrection entry through its Telescript-inspired portable agents. [Kiroween 2026 rules](https://kiroween.devpost.com/rules)

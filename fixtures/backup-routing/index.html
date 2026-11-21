@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backup mission · SuperAgent</title>
+  <link rel="stylesheet" href="/view.css">
+  <script type="module" src="/view.js"></script>
+</head>
+<body>
+  <main class="mission">
+    <header class="masthead">
+      <div>
+        <p class="product">SuperAgent</p>
+        <h1>Find a verified backup</h1>
+      </div>
+      <p class="status" id="mission-status" role="status">Connecting</p>
+    </header>
+    <dl class="identifiers">
+      <div><dt>Passport</dt><dd id="passport">Waiting for mission</dd></div>
+      <div><dt>Mission ID</dt><dd id="mission-id">Waiting for mission</dd></div>
+    </dl>
+    <section class="route" aria-labelledby="stations-title">
+      <div class="section-head">
+        <h2 id="stations-title">Stations</h2>
+        <p id="current-station">Waiting for custody</p>
+      </div>
+      <ul id="stations" class="stations"></ul>
+      <p id="intervention" class="intervention" hidden>Press Enter in the demo terminal to take the preferred archive offline.</p>
+    </section>
+    <div class="columns">
+      <section aria-labelledby="events-title">
+        <h2 id="events-title">Route log</h2>
+        <ol id="events" class="events" aria-live="polite"></ol>
+      </section>
+      <section class="finding" id="finding" aria-labelledby="finding-title">
+        <h2 id="finding-title">Signed finding</h2>
+        <p id="verification">The archive result will appear here.</p>
+        <dl id="finding-data" hidden>
+          <dt>Backup ID</dt><dd id="backup-id"></dd>
+          <dt>Verifier</dt><dd id="verifier"></dd>
+          <dt>Visa scope</dt><dd id="visa-scope"></dd>
+          <dt>Expected SHA-256</dt><dd id="checksum"></dd>
+        </dl>
+        <details id="signature-details" hidden>
+          <summary>Inspect the signed record</summary>
+          <pre id="signed-record"></pre>
+        </details>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

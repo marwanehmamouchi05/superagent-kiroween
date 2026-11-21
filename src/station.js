@@ -507,7 +507,7 @@ class Station {
   controllerFile(job) {
     if (this.has('arrival.json')) return this.file('visiting-controller.mjs');
     const policy = jobPolicy(job);
-    return (policy?.target || policy?.suitcase) ? policy.controller : this.controllerPath;
+    return (policy?.target || policy?.suitcase || policy?.backup) ? policy.controller : this.controllerPath;
   }
 
   assertModel(passport) {
@@ -697,6 +697,12 @@ class Station {
     const bytes = readController(this.controllerFile(passport.job));
     screenController(bytes, passport);
     const mod = await import('data:text/javascript;base64,' + bytes.toString('base64'));
+    if (jobPolicy(passport.job).backup) {
+      if (typeof mod.nextStation !== 'function' || typeof mod.visitOperation !== 'function') {
+        throw new StationError('IDENTITY', 'backup controller is incompatible');
+      }
+      return mod;
+    }
     if (jobPolicy(passport.job).program) {
       if (typeof mod.nextAction !== 'function' || typeof mod.receipt !== 'function') {
         throw new StationError('IDENTITY', 'program controller is incompatible');
@@ -783,6 +789,7 @@ class Station {
         : identity.job === 'librarian' ? ['lookup.txt']
         : identity.job === 'server-setup' ? ['setup.txt']
         : identity.job === 'log-guard' ? ['security.jsonl.txt']
+        : policy.backup ? ['backup-mission.txt']
         : policy.program ? ['program.txt']
         : gate.run({ op: 'list', path: '.' }).data.filter((n) => n.endsWith('.txt'));
       if (notes.length < 1 || notes.length > MAX_NOTES) {
@@ -1015,6 +1022,7 @@ class Station {
   }
 
   async run(startCp, { gate, controller, passport, managed }, maxSteps) {
+    if (jobPolicy(passport.job).backup) return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-backup-route');
     if (jobPolicy(passport.job).program) return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-program');
     if (startCp.job === 'librarian') {
       return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-query');

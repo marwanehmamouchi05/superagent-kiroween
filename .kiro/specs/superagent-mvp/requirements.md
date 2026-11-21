@@ -268,3 +268,13 @@ Credentials, uploads, model training, publishing, purchases, recovery on a diffe
 2. WHEN the coordinator dispatches a plan, THE Station SHALL save the exact sealed requests and result decryption keys in its portable checkpoint before delivery.
 3. WHEN the worker executes an order, THE Station SHALL recheck its own grant and commit a signed, bounded finding before acknowledging completion. Retries SHALL return the saved finding for the original order.
 4. WHEN the coordinator recovers, THE Station SHALL collect results for the same approved orders. Exported reports SHALL disclose the typed findings and their signatures.
+
+### Requirement 19 — Autonomous backup routing
+
+1. GIVEN one project and a list of trusted Bridge origins and Station fingerprints, THE agent SHALL discover signed, expiring catalog and archive offers and choose its route using the catalog's backup IDs, expected SHA-256 checksums, and copy locations.
+2. WHEN the agent asks for a Visa, THE destination SHALL apply its owner's policy and sign approval, narrower terms, or refusal. THE granted action SHALL bind the Passport, mission, destination, approved scope, and expiry.
+3. WHEN a Station offers verification with a signed match result and withholds the observed digest, THE agent SHALL accept the grant if it still names the requested backup and expected checksum.
+4. WHEN the destination admits the signed capsule, THE same agent and mission SHALL execute the authorized action locally. THE archive SHALL hash the real approved file and return signed metadata through the Bridge. Backup contents SHALL stay on the archive.
+5. IF a candidate is offline or declines before handoff, THE current Station SHALL record the reason and choose another eligible candidate. IF a handoff is uncertain, THE source SHALL reconcile the exact transfer before work continues elsewhere.
+6. THE runnable sample SHALL show a catalog and two archives with a way to stop the preferred archive after discovery. THE live view SHALL show real routing decisions, Visa scope, current custody, and the signed result.
+7. THE verification SHALL cover normal routing, offline and refused candidates, narrower terms, invalid and expired grants, checksum mismatch, and the existing regression suite.

@@ -35,6 +35,12 @@ const programJob = Object.freeze({
   program: true,
 });
 const programJobs = new Set(['interface-designer', 'game-rival', 'studio-governor']);
+const backupFinder = Object.freeze({
+  controller: fileURLToPath(new URL('../controller/backup-finder.js', import.meta.url)),
+  digest: '4feb1acfe8d863a0a522a261baa178ecb0d9f010dbb7ddddb8bb38f7fd4f8edc',
+  ops: Object.freeze(['backup-catalog', 'backup-verify']),
+  backup: true,
+});
 
 const fieldJobs = {
   delivery: Object.freeze({ op: 'create', path: 'First SuperAgent Journey.txt' }),
@@ -48,6 +54,7 @@ export function jobPolicy(job) {
   if (job === 'librarian') return librarian;
   if (job === 'server-setup') return serverSetup;
   if (job === 'log-guard') return logGuard;
+  if (job === 'backup-finder') return backupFinder;
   if (programJobs.has(job)) return programJob;
   if (!Object.hasOwn(fieldJobs, job)) return undefined;
   const target = fieldJobs[job];

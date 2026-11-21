@@ -9,7 +9,7 @@ import https from 'node:https';
 import { BridgeCryptoError, CAPSULE_VERSION, keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { recordDigest } from './custody.js';
 import { endpointUrl, FINGERPRINT } from './recovery-policy.js';
-import { StationError } from './station.js';
+import { publicKeyFromWire, StationError } from './station.js';
 import { WORK_ID } from './work-order-records.js';
 
 const DIRECTIONS = new Set(['visit', 'return', 'resolve', 'model', 'work']);
@@ -19,12 +19,14 @@ const CODE_RE = /^[A-Z0-9_]{1,40}$/;
 
 const IDENTITY_PATH = '/v1/bridge/identity';
 const CAPSULE_PATH = '/v1/bridge/capsule';
+const BACKUP_PATH = '/v1/bridge/backup';
 
 // Identity messages carry only a version and nonce; capsule deposits carry a
 // sealed envelope up to the capsule crypto limit plus a little framing overhead.
 const MAX_IDENTITY_BYTES = 4 * 1024;
 const MAX_CAPSULE_BYTES = 2 * 1024 * 1024;
 const MAX_REPLY_BYTES = 16 * 1024;
+const MAX_BACKUP_BYTES = 64 * 1024;
 
 // One finite budget per request that also covers reading the response body.
 const FETCH_TIMEOUT_MS = 20000;
@@ -70,9 +72,14 @@ async function readBoundedBody(body, limit) {
   return Buffer.concat(parts);
 }
 
-async function bridgePost(origin, path, body, maxReply) {
+function bodyLimit(path) {
+  if (path === IDENTITY_PATH) return MAX_IDENTITY_BYTES;
+  return path === BACKUP_PATH ? MAX_BACKUP_BYTES : MAX_CAPSULE_BYTES;
+}
+
+async function bridgePost(origin, path, body, maxReply, timeoutMs = FETCH_TIMEOUT_MS) {
   const text = JSON.stringify(body);
-  const maxRequest = path === IDENTITY_PATH ? MAX_IDENTITY_BYTES : MAX_CAPSULE_BYTES;
+  const maxRequest = bodyLimit(path);
   if (Buffer.byteLength(text) > maxRequest) {
     throw new StationError('TRANSFER', 'the capsule exceeds the Bridge size limit');
   }
@@ -81,7 +88,7 @@ async function bridgePost(origin, path, body, maxReply) {
     response = await fetch(new URL(path, origin), {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: text,
     });
@@ -118,6 +125,22 @@ function verifyBridgeRecord(record, receiverKey) {
   } catch {
     throw new StationError('TRUST', 'the Bridge message failed verification');
   }
+}
+
+export async function exchangeBackup(endpoint, pin, { action, project, request }) {
+  const origin = endpointUrl(endpoint, 'Bridge');
+  const nonce = crypto.randomBytes(32).toString('hex');
+  const record = await bridgePost(origin, BACKUP_PATH, {
+    version: 1, nonce, recipientStation: pin, action, project, ...(request ? { request } : {}),
+  }, MAX_BACKUP_BYTES, 4000);
+  const key = publicKeyFromWire(record?.payload?.station, 'ed25519');
+  if (keyFingerprint(key) !== pin) throw new StationError('TRUST', 'The backup reply came from a different Station.');
+  const reply = verifyBridgeRecord(record, key);
+  if (reply.type !== 'bridge-backup' || reply.version !== 1 || reply.nonce !== nonce || reply.action !== action ||
+      reply.project !== project || !isPlainObject(reply.outcome)) {
+    throw new StationError('TRUST', 'The backup reply does not match this request.');
+  }
+  return { key, station: reply.station, outcome: reply.outcome };
 }
 
 export async function connectBridge(endpoint, receiverKey) {
@@ -210,14 +233,15 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
     };
     try {
       const identity = req.url === IDENTITY_PATH;
-      if (req.method !== 'POST' || (!identity && req.url !== CAPSULE_PATH)) {
+      const backup = req.url === BACKUP_PATH;
+      if (req.method !== 'POST' || (!identity && !backup && req.url !== CAPSULE_PATH)) {
         return unsigned(404, 'unknown route');
       }
       if (!isJsonRequest(req)) return unsigned(415, 'send application/json');
 
       let raw;
       try {
-        raw = await readRequestBody(req, identity ? MAX_IDENTITY_BYTES : MAX_CAPSULE_BYTES);
+        raw = await readRequestBody(req, bodyLimit(req.url));
       } catch {
         return unsigned(413, 'the request is too large or could not be read');
       }
@@ -248,6 +272,23 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
 
       if (identity) {
         return signed({ type: 'bridge-identity', version: 1, nonce: message.nonce });
+      }
+      if (backup) {
+        if (!station.backup || !['discover', 'negotiate'].includes(message.action) ||
+            typeof message.project !== 'string' || message.project.length > 64) {
+          return unsigned(404, 'backup capability unavailable');
+        }
+        let outcome;
+        try {
+          outcome = await station.backup(message);
+        } catch (error) {
+          const code = error instanceof StationError || error instanceof BridgeCryptoError ? error.code : 'TRANSFER';
+          outcome = { status: 'declined', code };
+        }
+        return signed({
+          type: 'bridge-backup', version: 1, nonce: message.nonce, action: message.action,
+          project: message.project, station: station.publicKey, outcome,
+        });
       }
 
       const { direction, capsule, nonce, workId } = message;

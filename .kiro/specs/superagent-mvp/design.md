@@ -57,3 +57,11 @@ Each specialist issues its own single-use invitation for a configured job and re
 ## Verification boundaries
 
 Folder checks assume owner-controlled directories and stable filesystem links. Physical-device, independent cloud, and combined recovery and residence rehearsals remain pending. See the task list for the scope of verified runs.
+
+## Backup routing
+
+The backup-finder has a deterministic controller and a portable signed checkpoint. Owners give it a project ID and pin the origins and keys of trusted Stations. A catalog advertises its capability and returns a signed list of candidate backups in copy preference order. Archives advertise the backup IDs they can verify. A Station publishes an expiring signed offer and evaluates a signed request against local policy. An archive can narrow its grant to a match result for one backup and withhold the measured digest.
+
+Each accepted request issues a normal destination Visa with additional mission and scope terms. The source uses the existing Bridge departure and custody records. Catalog and archive visitors run their admitted action, save a signed bounded result, and return the same Passport and mission to the home Station. The archive maps the approved ID to an owner-configured file and hashes it locally. The home Station checks the signed result and uses the catalog and available archive offers when preparing the next leg.
+
+The signed checkpoint keeps route decisions, accepted Visas, and completed findings. A failure before departure permits a new candidate. Once the source has prepared a capsule, it uses the existing Bridge receipt and signed closure reconciliation to resolve the active leg. The demo's loopback view reads execution events. Stopping the preferred archive changes a real listener's availability.

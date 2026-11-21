@@ -1,0 +1,101 @@
+:root {
+  color-scheme: dark;
+  --canvas: #101f28;
+  --panel: #182f39;
+  --ink: #edf3f4;
+  --muted: #a8bdc6;
+  --line: #36505b;
+  --good: #85ddba;
+  --warn: #f4c085;
+  font-family: Aptos, "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+.mission { width: min(70rem, 100% - 3rem); margin: auto; padding: clamp(1.5rem, 5vw, 3rem) 0; }
+.masthead { display: flex; align-items: end; justify-content: space-between; gap: 1.2rem; }
+.product { margin: 0 0 .45rem; color: var(--good); font-size: .85rem; font-weight: 700; }
+h1, h2, p, dl, dd { margin: 0; }
+h1 { font-size: clamp(1.75rem, 5vw, 3.25rem); letter-spacing: -.055em; line-height: 1.03; }
+h2 { font-size: 1.08rem; letter-spacing: -.012em; }
+.status {
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  padding: .45rem .7rem;
+  font-size: .89rem;
+  font-weight: 650;
+  background: var(--panel);
+}
+.status[data-finished] { color: var(--warn); }
+.status[data-finished="verified"] { color: var(--good); }
+.identifiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem 2.2rem;
+  margin: 1.25rem 0 1.5rem;
+  padding: .8rem 0;
+  border-block: 1px solid var(--line);
+}
+.identifiers div { display: flex; flex-wrap: wrap; gap: .25rem .55rem; }
+dt { color: var(--muted); font-size: .81rem; }
+dd { font: .78rem / 1.45 Consolas, "Cascadia Mono", monospace; overflow-wrap: anywhere; }
+.route { margin-bottom: 1.6rem; }
+.section-head { display: flex; flex-wrap: wrap; gap: .35rem 1rem; justify-content: space-between; align-items: baseline; }
+#current-station, .intervention { font-size: .87rem; color: var(--good); }
+.stations {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .65rem;
+  padding: 0;
+  margin: .65rem 0 0;
+  list-style: none;
+}
+.stations li {
+  display: grid;
+  align-content: start;
+  gap: .18rem;
+  padding: .75rem .8rem;
+  border: 1px solid var(--line);
+  border-bottom: 3px solid var(--line);
+  border-radius: .4rem;
+  background: var(--panel);
+}
+.stations li[data-state="current"] { border-bottom-color: var(--good); }
+.stations li[data-state="warning"] { border-bottom-color: var(--warn); }
+.stations span { color: var(--muted); font-size: .8rem; }
+.stations .station-state { margin-top: .35rem; color: var(--good); font-weight: 650; }
+.stations [data-state="warning"] .station-state { color: var(--warn); }
+.intervention { margin-top: .7rem; }
+.columns { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1.1rem; align-items: start; }
+.events {
+  margin: .75rem 0 0;
+  padding: 0 0 0 1.15rem;
+}
+.events li { padding: .53rem 0 .55rem .2rem; border-block-start: 1px solid var(--line); }
+.events li::marker { font: .71rem Consolas, monospace; color: var(--muted); }
+.events [data-tone="good"] strong { color: var(--good); }
+.events [data-tone="warning"] strong { color: var(--warn); }
+.events p { margin-top: .14rem; color: var(--muted); font-size: .89rem; line-height: 1.4; }
+.finding { padding: 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; min-width: 0; }
+.finding[data-verdict="match"] { border-top: 3px solid var(--good); }
+.finding[data-verdict="review"] { border-top: 3px solid var(--warn); }
+.finding > p { margin: .7rem 0; font-size: .96rem; }
+.finding[data-verdict="match"] > p { color: var(--good); }
+.finding dt { margin-top: .6rem; }
+details { margin-top: .85rem; border-top: 1px solid var(--line); padding-top: .65rem; font-size: .86rem; }
+summary { cursor: pointer; }
+summary:focus-visible { outline: 2px solid var(--good); outline-offset: 4px; }
+pre { padding: .6rem; background: var(--canvas); max-height: 19rem; overflow: auto; }
+
+@media (max-width: 42rem) {
+  .mission { width: calc(100% - 1.6rem); }
+  .stations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 27rem) {
+  .masthead { align-items: start; flex-direction: column; gap: .7rem; }
+}

@@ -78,8 +78,8 @@ export function inspectBridge(station) {
     : view;
 }
 
-export async function departOverBridge(station, { endpoint, visaFile, pin, settlement }) {
-  const record = readRecord(visaFile);
+export async function departOverBridge(station, { endpoint, visaFile, visaRecord, pin, settlement }) {
+  const record = visaRecord ?? readRecord(visaFile);
   const { receiverKey } = departureDestination(record, pin);
   const bridgeEndpoint = endpointUrl(endpoint, 'Bridge');
   const send = await connectBridge(bridgeEndpoint, receiverKey);
@@ -253,7 +253,7 @@ async function receiveAtStation(station, { direction, capsule, workId }) {
   return { agentId: restored.agentId, arrivalStatus: 'restored' };
 }
 
-export async function listenForBridge(stationOptions, { host = '127.0.0.1', port = 23119, cert, key } = {}) {
+export async function listenForBridge(stationOptions, { host = '127.0.0.1', port = 23119, cert, key, backupPolicy } = {}) {
   if (!isIP(host) || !Number.isInteger(port) || port < 0 || port > 65535) {
     throw new StationError('CONFIG', 'provide a bind IP and a port from 0 to 65535 for the Bridge');
   }
@@ -261,23 +261,33 @@ export async function listenForBridge(stationOptions, { host = '127.0.0.1', port
     throw new StationError('CONFIG', 'provide a TLS certificate and key for a non-loopback Bridge');
   }
   const tls = cert ? { cert: fs.readFileSync(cert), key: fs.readFileSync(key) } : undefined;
+  if (backupPolicy && Array.isArray(stationOptions)) {
+    throw new StationError('CONFIG', 'Give the backup policy to its individual Station listener.');
+  }
+  const backup = backupPolicy && await import('./backup-station.js');
+  const policy = backup && backup.readBackupPolicy(backupPolicy);
   const inboxes = new Map();
+  let runBackup;
   for (const options of Array.isArray(stationOptions) ? stationOptions : [stationOptions]) {
     const listener = await withStationLock(options.stateDir, () => openStation(options));
     const fingerprint = keyFingerprint(listener.publicKey);
     if (inboxes.has(fingerprint)) {
       throw new StationError('CONFIG', 'each Bridge inbox requires a distinct Station key');
     }
-    inboxes.set(fingerprint, {
-      sign: (payload) => listener.sign(payload),
-      receive: (request) => withStationLock(options.stateDir, () => {
-        const current = openStation(options);
-        if (current.publicKeyB64 !== listener.publicKeyB64) {
-          throw new StationError('TRUST', 'the Station identity changed since the Bridge started');
-        }
-        return receiveAtStation(current, request);
-      }),
+    const withCurrent = (operation) => withStationLock(options.stateDir, () => {
+      const current = openStation(options);
+      if (current.publicKeyB64 !== listener.publicKeyB64) {
+        throw new StationError('TRUST', 'the Station identity changed since the Bridge started');
+      }
+      return operation(current);
     });
+    inboxes.set(fingerprint, {
+      publicKey: listener.publicKeyB64,
+      sign: (payload) => listener.sign(payload),
+      receive: (request) => withCurrent((current) => receiveAtStation(current, request)),
+      ...(policy ? { backup: (request) => withCurrent((current) => backup.answerBackupRequest(current, policy, request)) } : {}),
+    });
+    if (policy) runBackup = () => listener.has('arrival.json') && withCurrent((current) => backup.advanceBackupVisit(current, policy));
   }
   const server = createBridgeInboxServer({ tls, stations: inboxes });
   server.listen(port, host);
@@ -286,6 +296,26 @@ export async function listenForBridge(stationOptions, { host = '127.0.0.1', port
   const close = () => server.close();
   process.once('SIGINT', close);
   process.once('SIGTERM', close);
+  let inFlight = false;
+  let worker;
+  let lastError;
+  if (runBackup) {
+    worker = setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        if (await runBackup()) clearInterval(worker);
+        lastError = undefined;
+      } catch (error) {
+        if (error.code !== 'BUSY' && error.code !== lastError) {
+          lastError = error.code ?? 'BACKUP';
+          process.stderr.write(`Backup visit waiting [${lastError}]\n`);
+        }
+      } finally {
+        inFlight = false;
+      }
+    }, 200);
+  }
   try {
     const address = isIP(host) === 6 ? '[' + host + ']' : host;
     const origin = (tls ? 'https://' : 'http://') + address + ':' + server.address().port;
@@ -293,6 +323,7 @@ export async function listenForBridge(stationOptions, { host = '127.0.0.1', port
     for (const fingerprint of inboxes.keys()) process.stdout.write('Station fingerprint: ' + fingerprint + '\n');
     await closed;
   } finally {
+    clearInterval(worker);
     process.off('SIGINT', close);
     process.off('SIGTERM', close);
   }
