@@ -16,6 +16,8 @@ import { pulseRecovery, readRecoveryFindings, reconcileRecovery, recover, releas
 import { jobPolicy } from './job-policy.js';
 import { grantResidentProgram } from './program-access.js';
 import { runProgram } from './program-work.js';
+import { closeWorkOrder, exportWorkIdentity, inviteWork, runWorkOrder } from './work-orders.js';
+import { collectWorkPlan, startWorkPlan } from './work-plans.js';
 
 const USAGE = `Usage: node src/cli.js <command> [options]
 
@@ -45,6 +47,12 @@ Commands:
   bridge-listen  Receive approved capsules for one or more Stations
   bridge-send    Retry delivery of the Station's prepared capsule
   bridge-resolve  Check an interrupted visit or reclaim it with a signed closure
+  work-identity   Export the current coordinator Passport and Station proof
+  work-invite     Approve one coordinator request for a local specialist
+  work-plan       Save and dispatch a plan with signed work invitations
+  work-status     Collect findings for the saved plan
+  work-run        Execute an approved queued order on this Station
+  work-close      Close an unused or pending work invitation
   admission Inspect or update the receiving Station's policy
   model-offer     Authorize an approved model for the settlement trip
   model-request   Check the host and request that model over the Bridge
@@ -73,7 +81,7 @@ Options:
   --port <n>         Bridge listener port (default: 23119)
   --cert <file>      TLS certificate for the Bridge listener
   --key <file>       TLS private key for the Bridge listener
-  --minutes <n>      Visa duration from 1 to 60 minutes (default: 30)
+  --minutes <n>      Visa or work invitation duration from 1 to 60 minutes (default: 30)
   --return-on-expiry  Approve return to the home Station when the Visa expires
   --wait             Wait for return, delivery, or takeover, renew a lease, or keep watching
   --status <policy>   Set the Station to open, occupied, or unsafe
@@ -86,7 +94,9 @@ Options:
   --runtime-sha256 <sha256>  Approved SHA-256 of the local executable
   --threads <n>      Managed inference CPU threads from 1 to 4 (default: 1)
   --context <n>      Managed inference context from 512 to 8192 (default: 2048)
-  --approve          Explicit operator approval for naturalization or birth
+  --approve          Explicit operator approval for a local authorization
+  --plan <file>      JSON list of signed work invitations and bounded inputs
+  --order-id <uuid>  Work invitation to close
   --birth-permit <file>  Original owner's signed approval for one child
   --run              Start local execution after a successful arrival
   --job <name>       Start a scoped report, field, or program job
@@ -161,6 +171,8 @@ try {
       threads: { type: 'string' },
       context: { type: 'string' },
       approve: { type: 'boolean' },
+      plan: { type: 'string' },
+      'order-id': { type: 'string' },
       'birth-permit': { type: 'string' },
     },
   });
@@ -208,6 +220,15 @@ const commands = {
     pollMs: Number(parsed.values['poll-ms'] ?? 100),
     notify: (report) => process.stdout.write('alert: ' + JSON.stringify(report) + '\n'),
   }),
+  'work-identity': (station) => exportWorkIdentity(station, { out: parsed.values.out }),
+  'work-invite': (station) => inviteWork(station, {
+    passportFile: parsed.values.passport, pin: parsed.values.pin, endpoint: parsed.values.bridge,
+    out: parsed.values.out, approved: parsed.values.approve, minutes: Number(parsed.values.minutes ?? 30),
+  }),
+  'work-plan': (station) => startWorkPlan(station, parsed.values.plan, { out: parsed.values.out }),
+  'work-status': (station) => collectWorkPlan(station, { out: parsed.values.out }),
+  'work-run': runWorkOrder,
+  'work-close': (station) => closeWorkOrder(station, { id: parsed.values['order-id'], approved: parsed.values.approve }),
   program: runProgram,
   'program-approve': (station) => grantResidentProgram(station, {
     program: parsed.values.program, approved: parsed.values.approve,
@@ -364,7 +385,8 @@ try {
   let wokeRuntime = false;
   const run = () => withStationLock(stateDir, async () => {
     const station = openStation(stationOptions);
-    if (['resume', 'monitor', 'program', 'find'].includes(command) && station.has('unsent-checkpoint.json') &&
+    if (['resume', 'monitor', 'program', 'find', 'work-plan', 'work-status', 'work-run'].includes(command) &&
+        station.has('unsent-checkpoint.json') &&
         (station.has('retired.json') || station.departure())) {
       await reconcileRecovery(station);
     }
@@ -375,6 +397,9 @@ try {
     return commands[command](station);
   });
   const keepMonitoring = ['monitor', 'program'].includes(command) && parsed.values.wait;
+  const workReport = ['work-plan', 'work-status'].includes(command);
+  const waitForPlan = workReport && parsed.values.wait;
+  const watchInbox = command === 'work-run' && parsed.values.wait;
   const waitForVisit = command === 'bridge-resolve' && parsed.values.wait && parsed.values.closure === undefined;
   const waitForBridge = waitForVisit || (parsed.values.wait &&
     (command === 'bridge-send' || (['return', 'model-send'].includes(command) && parsed.values.bridge !== undefined)));
@@ -387,21 +412,24 @@ try {
         ['ACTIVE', 'STALE', 'LIGHTHOUSE_OFFLINE'].includes(error.code);
       const waitingForBridge = waitForBridge && ['BRIDGE_OFFLINE', 'BUSY'].includes(error.code);
       const waitingForModel = waitForModel && ['MODEL', 'PROGRAM_OFFLINE', 'LIGHTHOUSE_OFFLINE', 'BUSY', 'STALE'].includes(error.code);
-      if (!waitingForRecovery && !waitingForBridge && !waitingForModel) throw error;
+      const waitingForWork = (waitForPlan || watchInbox) && ['BUSY', 'LIGHTHOUSE_OFFLINE', 'STALE', 'WORK_EXPIRED'].includes(error.code);
+      if (!waitingForRecovery && !waitingForBridge && !waitingForModel && !waitingForWork) throw error;
       await delay(waitingForModel ? 5000 : waitingForBridge ? 1000 : 500);
       continue;
     }
-    if (waitForVisit && result.status === 'pending') {
-      await delay(5000);
+    if ((waitForVisit || waitForPlan) && result.status === 'pending') {
+      await delay(waitForVisit ? 5000 : 1500);
       continue;
     }
-    if (!keepMonitoring || command !== 'program' || result.applied) {
+    if (workReport) {
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    } else if (!(watchInbox && result.status === 'idle') && (!keepMonitoring || command !== 'program' || result.applied)) {
       for (const [key, value] of Object.entries(result)) {
         process.stdout.write(`${key}: ${Array.isArray(value) ? value.join(', ') : value}\n`);
       }
     }
-    if (!keepMonitoring) break;
-    await delay(100); // Release the local Station lock between monitoring windows.
+    if (!keepMonitoring && !watchInbox) break;
+    await delay(watchInbox ? 500 : 100); // Release the local Station lock between runs.
   }
 } catch (e) {
   if (e instanceof StationError || e instanceof BridgeCryptoError || e instanceof ModelError) {

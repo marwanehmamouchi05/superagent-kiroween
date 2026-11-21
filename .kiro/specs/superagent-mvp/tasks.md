@@ -88,6 +88,13 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [x] 62. Pass the 138-case suite and two runtime authentication checks on Windows and Ubuntu. Verify missing-acknowledgment retries in the final 140-case Windows run.
 - [ ] 63. Rehearse sustained availability and a missed handoff acknowledgment on separately powered physical hardware and an independently hosted cloud Station.
 
+## Native work orders
+
+- [x] 64. Kiro IDE with Claude Opus 4.8 authored the signed invitation, order, and finding validators. Integrate them with the shared Bridge and the Station's existing local grants.
+- [x] 65. Verify scoped collaboration from Windows to two Ubuntu specialists. Restore the coordinator on its approved Ubuntu standby and collect both signed findings under the original plan ID.
+- [x] 66. Verify that an order aimed at the wrong worker is rejected, a closed invitation stays closed, and a worker restart reuses the saved finding. Export bounded findings with the worker signatures.
+- [x] 67. Pass all 141 automated checks on Windows and Ubuntu.
+
 ## Kiroween release requirements
 
 - [x] Keep the Resurrection entry's Kiro specs and steering under the tracked root `.kiro` directory, and record Kiro's substantive build contributions.

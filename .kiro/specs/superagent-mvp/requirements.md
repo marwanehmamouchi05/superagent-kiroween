@@ -261,3 +261,10 @@ Credentials, uploads, model training, publishing, purchases, recovery on a diffe
 2. THE destination SHALL verify the complete file before installing it and check local inference before granting Citizenship.
 3. WHEN a standing resident is registered with its operating system, THE Station SHALL resume its approved mission or ongoing job when the user task or service starts.
 4. WHEN a destination owner approves a local inference executable, THE Station SHALL start it using the installed model and authenticate the loopback service for the approved profile.
+
+### Requirement 18 — Native collaboration
+
+1. WHEN a worker owner issues an invitation, THE Station SHALL bind one order to the approved coordinator Passport, its Station key, the worker's Passport and grant, and an expiry.
+2. WHEN the coordinator dispatches a plan, THE Station SHALL save the exact sealed requests and result decryption keys in its portable checkpoint before delivery.
+3. WHEN the worker executes an order, THE Station SHALL recheck its own grant and commit a signed, bounded finding before acknowledging completion. Retries SHALL return the saved finding for the original order.
+4. WHEN the coordinator recovers, THE Station SHALL collect results for the same approved orders. Exported reports SHALL disclose the typed findings and their signatures.

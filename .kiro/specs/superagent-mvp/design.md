@@ -50,6 +50,10 @@ Each recoverable operation holds a signed reservation. The Station saves the enc
 
 Model settlement uses a signed request for one GGUF digest, size, and destination capacity. The Bridge can accept that file in authenticated encrypted chunks and report the saved offset. The installer checks the complete digest and format before committing the file. The operator can approve a local llama-server executable by digest and set its CPU and context limits. The Station authenticates its loopback inference process. A Windows task or Linux user unit starts each registered standing resident's approved job and restores its local model when needed.
 
+## Agent collaboration
+
+Each specialist issues its own single-use invitation for a configured job and requester. A Lighthouse signature can attest the current requester Station after takeover. The Bridge exchanges sealed orders, durable queue acknowledgments, and encrypted signed results. A worker confirms its original grant and runs its existing local read-only tool. The checkpoint holds the completed receipt before the local inbox reports completion, allowing a retry to recover the receipt after a restart. The coordinator carries the exact requests and reply keys in its checkpoint, so an approved successor can collect the same orders from their pinned workers.
+
 ## Verification boundaries
 
 Folder checks assume owner-controlled directories and stable filesystem links. Physical-device, independent cloud, and combined recovery and residence rehearsals remain pending. See the task list for the scope of verified runs.

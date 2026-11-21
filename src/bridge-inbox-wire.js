@@ -10,8 +10,10 @@ import { BridgeCryptoError, CAPSULE_VERSION, keyFingerprint, verifySignedRecord 
 import { recordDigest } from './custody.js';
 import { endpointUrl, FINGERPRINT } from './recovery-policy.js';
 import { StationError } from './station.js';
+import { WORK_ID } from './work-order-records.js';
 
-const DIRECTIONS = new Set(['visit', 'return', 'resolve', 'model']);
+const DIRECTIONS = new Set(['visit', 'return', 'resolve', 'model', 'work']);
+const WORK_STATES = new Set(['queued', 'complete', 'closed', 'expired']);
 const NONCE_RE = /^[0-9a-f]{64}$/;
 const CODE_RE = /^[A-Z0-9_]{1,40}$/;
 
@@ -36,6 +38,17 @@ function isCapsuleEnvelope(record) {
   const payload = record.payload;
   return isPlainObject(payload) && Object.keys(payload).length === 6 && payload.version === CAPSULE_VERSION &&
     ['ephemeralPublicKey', 'nonce', 'ciphertext', 'tag', 'recipient'].every((field) => typeof payload[field] === 'string');
+}
+
+function validWorkRoute(direction, workId, capsule) {
+  if (direction !== 'work') return workId === undefined;
+  return typeof workId === 'string' && WORK_ID.test(workId) && capsule.payload.ciphertext.length <= 8192;
+}
+
+function validWorkReceipt(record) {
+  return WORK_STATES.has(record.arrivalStatus) && (record.arrivalStatus === 'complete'
+    ? isCapsuleEnvelope(record.finding) && record.finding.payload.ciphertext.length <= 8192
+    : record.finding === undefined);
 }
 
 // ---------- client ----------
@@ -119,19 +132,20 @@ export async function connectBridge(endpoint, receiverKey) {
     throw new StationError('TRUST', 'the Bridge did not prove its identity');
   }
 
-  return async function send({ direction, capsule } = {}) {
+  return async function send({ direction, capsule, workId } = {}) {
     if (!DIRECTIONS.has(direction)) {
-      throw new StationError('TRANSFER', 'choose a visit, return, resolution, or model transfer');
+      throw new StationError('TRANSFER', 'choose a visit, return, resolution, model, or work transfer');
     }
     if (!isCapsuleEnvelope(capsule)) {
       throw new StationError('TRANSFER', 'provide a sealed capsule to deliver');
     }
+    if (!validWorkRoute(direction, workId, capsule)) throw new StationError('TRANSFER', 'invalid Bridge work route');
     const transferId = recordDigest(capsule);
     const callNonce = crypto.randomBytes(32).toString('hex');
     const envelope = await bridgePost(
       origin,
       CAPSULE_PATH,
-      { version: 1, nonce: callNonce, recipientStation, direction, capsule },
+      { version: 1, nonce: callNonce, recipientStation, direction, capsule, ...(workId ? { workId } : {}) },
       MAX_REPLY_BYTES,
     );
     const payload = verifyBridgeRecord(envelope, receiverKey);
@@ -139,7 +153,7 @@ export async function connectBridge(endpoint, receiverKey) {
       payload.version !== 1 ||
       payload.nonce !== callNonce ||
       payload.direction !== direction ||
-      payload.transferId !== transferId
+      payload.transferId !== transferId || payload.workId !== workId
     ) {
       throw new StationError('TRANSFER', 'the Bridge acknowledgment does not match this transfer');
     }
@@ -152,7 +166,8 @@ export async function connectBridge(endpoint, receiverKey) {
       payload.type !== receiptType ||
       typeof payload.agentId !== 'string' ||
       typeof payload.arrivalStatus !== 'string' ||
-      (direction === 'model' && (!Number.isSafeInteger(payload.offset) || payload.offset < 0))
+      (direction === 'model' && (!Number.isSafeInteger(payload.offset) || payload.offset < 0)) ||
+      (direction === 'work' && !validWorkReceipt(payload))
     ) {
       throw new StationError('TRANSFER', 'the Bridge returned an unexpected acknowledgment');
     }
@@ -235,19 +250,20 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
         return signed({ type: 'bridge-identity', version: 1, nonce: message.nonce });
       }
 
-      const { direction, capsule, nonce } = message;
-      if (!DIRECTIONS.has(direction) || !isCapsuleEnvelope(capsule)) {
+      const { direction, capsule, nonce, workId } = message;
+      if (!DIRECTIONS.has(direction) || !isCapsuleEnvelope(capsule) || !validWorkRoute(direction, workId, capsule)) {
         return unsigned(400, 'invalid request');
       }
 
       // A valid, bounded deposit earns a signed acknowledgment. `receive` owns
       // capsule authenticity and idempotence and throws to reject.
       const transferId = recordDigest(capsule);
-      const reject = (code) => signed({ type: 'bridge-rejection', version: 1, nonce, direction, transferId, code });
+      const binding = { version: 1, nonce, direction, transferId, ...(workId ? { workId } : {}) };
+      const reject = (code) => signed({ type: 'bridge-rejection', ...binding, code });
 
       let outcome;
       try {
-        outcome = await station.receive({ direction, capsule });
+        outcome = await station.receive({ direction, capsule, ...(workId ? { workId } : {}) });
       } catch (error) {
         const code = error instanceof StationError || error instanceof BridgeCryptoError ? error.code : 'TRANSFER';
         return reject(code);
@@ -256,16 +272,15 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
         return reject('TRANSFER');
       }
       if (direction === 'model' && (!Number.isSafeInteger(outcome.offset) || outcome.offset < 0)) return reject('TRANSFER');
+      if (direction === 'work' && !validWorkReceipt(outcome)) return reject('TRANSFER');
       return signed({
         type: direction === 'resolve' ? 'bridge-resolution' : 'bridge-receipt',
-        version: 1,
-        nonce,
-        direction,
-        transferId,
+        ...binding,
         agentId: outcome.agentId,
         arrivalStatus: outcome.arrivalStatus,
         ...(direction === 'resolve' && outcome.closure ? { closure: outcome.closure } : {}),
         ...(direction === 'model' ? { offset: outcome.offset } : {}),
+        ...(direction === 'work' && outcome.finding ? { finding: outcome.finding } : {}),
       });
     } catch {
       if (!res.headersSent) unsigned(500, 'the Bridge could not handle the request');

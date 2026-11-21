@@ -190,6 +190,35 @@ A program job uses the destination's registered adapter. The receiving owner set
 
 The adapter stores its registration in `program-registration.json` in the approved folder with an `id`, instance UUID, port, and shared 32-byte secret encoded as hex. The Station signs requests to the adapter's loopback `/superagent` endpoint. Each job can inspect state and request its scoped action. The adapter authenticates requests, checks the current program revision, and deduplicates applied actions. A visit with an approved return route can go home if the program instance changes.
 
+## Collaborate through signed work orders
+
+A coordinator can ask up to eight approved specialists to contribute to a plan. A librarian shares relative match paths, and a log guard shares incident rules, severities, and timestamps. Each worker uses its own Passport, tools, and approved workspace. Both jobs run on the worker with their existing local tools.
+
+1. Run `work-identity --out <identity-file>` on the coordinator. A Lighthouse-protected coordinator includes a short-lived proof of its current Station, including after recovery.
+2. On each worker, run `work-invite --passport <identity-file> --pin <coordinator-station-fingerprint> --bridge <worker-origin> --out <invitation> --approve`. Use its approved `--state-dir` and `--folder`. Each invitation authorizes one order for the named Passport and job. Its expiry bounds when the work can be completed.
+3. At each worker, run its Bridge listener and `work-run --wait`. Several workers can share one listener. The coordinator's plan file names the signed invitations and the worker fingerprints verified with their owners. Invitation paths resolve beside the plan file.
+
+```json
+{
+  "orders": [
+    {
+      "invitation": "library-invitation.json",
+      "pin": "<librarian-station-fingerprint>",
+      "input": { "query": "last good Atlas animation export" }
+    },
+    {
+      "invitation": "audit-invitation.json",
+      "pin": "<log-guard-station-fingerprint>",
+      "input": { "since": "2026-11-21T10:00:00.000Z", "until": "2026-11-21T11:00:00.000Z" }
+    }
+  ]
+}
+```
+
+Run `work-plan --plan <file> --wait --out <report>` on the coordinator. The signed report includes the individual worker findings. After a restart, visit, or recovery, use `work-status --wait --out <report>` to continue the saved plan from the coordinator's checkpoint. The plan carries the sealed orders and reply keys. An authenticated retry retrieves each worker's saved result.
+
+Run `work-close --order-id <id> --approve` on a worker to close its unused or pending invitation. The invitation binds the receiving Station and the worker's current local grant. A worker can issue a fresh invitation at its new Station for later orders.
+
 ## Recover on an approved standby
 
 The Lighthouse holds the active Station's lease, an authority epoch, and encrypted Lifeboat checkpoints. Each completed step is saved to the Lighthouse before the Station continues. The standby receives the same Passport, controller, mission history, and suitcase. When it claims a newer epoch, the prior Station loses permission to run. A file operation whose result is uncertain keeps the agent paused so that a surviving Station can finish or reconcile that operation.
@@ -215,13 +244,15 @@ When the prior Station comes back, run `reconcile` to deliver any saved result a
 - A fresh Ubuntu VM bootstrapped with Node and the Station accepted the server setup suitcase. With its network detached, the agent refused an occupied port, installed the service once the port was free, verified its content and health, and used the same service process on retry. A separate reboot rehearsal verified that the same visitor could restart the service from its unchanged installed files while its Visa remained valid.
 - The same model-backed studio resident kept its Passport and saved brief after a guest reboot. With the network detached, it reported an export-queue outage and recovery using the local Qwen runtime.
 - Two Windows SuperAgents arrived concurrently at one Ubuntu Bridge. A protected agent continued from Windows to Ubuntu and on to a second Windows Station, then returned to the previous Ubuntu visitor with three completed steps. With that visitor's state unavailable, the standby finished step four and the prior copy retired when it reconnected.
+- A Windows studio governor queued work for a librarian and a log guard sharing one Ubuntu Bridge. After the coordinator's state was made unavailable, its Ubuntu standby recovered the same plan, collected the librarian's saved file match, and added the log guard's signed incident finding. The prior coordinator was fenced when it reconnected. The workflow ran without model calls.
 - The Windows sender delivered the 396,705,472-byte Qwen GGUF. A second send resumed from a staged 198,352,736-byte prefix. Ubuntu verified the complete digest, launched the pinned llama-server, ran inference, and granted standing Residence. After a guest power cycle, the user service started the runtime at first login and finished the same mission from its saved first step. Windows Task Scheduler also completed an isolated resident's mission when started through the registered task.
 - The 138-case suite and two authenticated model readiness checks passed on Windows and Ubuntu. The final 140-case Windows run also verified retries after a missing onward or return acknowledgment.
+- The 141-case suite passed on Windows and Ubuntu after native work orders were added. It checks cross-worker misrouting, closure, coordinator recovery, and reuse of a completed finding after the worker restarts.
 
 The lab used one physical computer and headless Ubuntu guests. The recovery tests simulated the loss of an individual Station. A cloud Station running on independent hardware and a full physical-device-loss test remain to be verified.
 
 ## How Kiro was used
 
-Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and inbox transport, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, log detector, and program planners. Kiro's Opus 5.5 sessions authored the shared Bridge's Station configuration reader and the bounded llama-server launcher with authenticated readiness checks. Codex integrated the Station, Lighthouse, Bridge delivery, and program workflows. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
+Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and inbox transport, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, log detector, and program planners. Kiro's Opus 5.5 sessions authored the shared Bridge's Station configuration reader and the bounded llama-server launcher with authenticated readiness checks. Kiro's Opus 4.8 session authored the work invitation, order, and finding validators. Codex integrated the Station, Lighthouse, Bridge delivery, collaboration, and program workflows. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
 
 Kiroween requires substantive Kiro use, the root `.kiro` directory, a Kiro write-up, a public open-source GitHub repository, a functioning project link, and a public YouTube demo within the three-minute judging window. The repository documents the Resurrection entry through its Telescript-inspired portable agents. [Kiroween 2026 rules](https://kiroween.devpost.com/rules)

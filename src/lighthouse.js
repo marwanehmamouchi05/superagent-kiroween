@@ -176,6 +176,16 @@ function apply(identity, request, now, owners) {
     }
     return ledgerView(passport, ledger);
   }
+  if (op === 'work-identity') {
+    const expires = trip?.status === 'admitted' ? Math.min(now + 300000, Date.parse(trip.expiresAt)) : now + 300000;
+    if (ledger.released || trip?.status === 'reserved' || expires <= now) {
+      throw new StationError('FENCED', 'the Agent has no current work identity');
+    }
+    return identity.sign({
+      type: 'lighthouse-work-identity', version: 1, agentId, passport: recordDigest(passport),
+      holder: caller, lighthouse: identity.publicKeyB64, expiresAt: new Date(expires).toISOString(),
+    });
+  }
   const motion = { ...data, op };
   if (op === 'visit-open') {
     motion.trip = openTrip(data, caller, passport, trip, now);

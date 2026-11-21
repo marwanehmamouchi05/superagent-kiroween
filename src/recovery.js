@@ -151,9 +151,14 @@ export async function readRecoveryFindings(station, { out } = {}) {
   }
   const { checkpoint, checkpointProof } = readBackup(station, result);
   const file = out === undefined ? undefined : requireOutput(station, out);
-  if (file) exportRecord(file, station.sign({
-    type: 'late-findings', passport: result.passport, authorization: result.authorization, checkpoint: checkpointProof,
-  }));
+  if (file) {
+    const { workPlan, integrity, ...publicCheckpoint } = checkpointProof;
+    exportRecord(file, station.sign({
+      type: 'late-findings', passport: result.passport, authorization: result.authorization,
+      ...(workPlan ? { checkpoint: publicCheckpoint, checkpointDigest: recordDigest(checkpointProof) }
+        : { checkpoint: checkpointProof }),
+    }));
+  }
   return {
     agentId: passport.agentId, missionId: checkpoint.missionId, status: 'reported',
     epoch: result.authorization.payload.epoch, completedSteps: checkpoint.nextStep,

@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { keyFingerprint } from '../src/bridge-crypto.js';
+import { keyFingerprint, verifySignedRecord } from '../src/bridge-crypto.js';
 import { connectBridge } from '../src/bridge-inbox-wire.js';
 import { departOverBridge, inspectBridge, resendOverBridge, resolveBridgeVisit, returnOverBridge } from '../src/bridge-delivery.js';
 import { createLighthouseServer } from '../src/lighthouse.js';
@@ -17,6 +17,8 @@ import { pulseRecovery, readRecoveryFindings, reconcileRecovery, recover, releas
 import { authorizeTravel, synchronizeTravel } from '../src/recovery-travel.js';
 import { openStation } from '../src/station.js';
 import { closeVisa, exportPassport, issueVisa, localTravel, prepareDeparture, prepareReturn, readRecord } from '../src/travel.js';
+import { closeWorkOrder, exportWorkIdentity, inviteWork, runWorkOrder } from '../src/work-orders.js';
+import { collectWorkPlan, startWorkPlan } from '../src/work-plans.js';
 
 function sandbox(t) {
   const parent = fs.realpathSync(os.tmpdir());
@@ -105,6 +107,92 @@ function offerVisit(root, from, to, minutes, name) {
   });
   return { visaFile: visa.visaFile, pin: visa.stationFingerprint };
 }
+
+test('a recovered coordinator collects two specialists’ signed work without the source Station', { timeout: 25000 }, async (t) => {
+  const job = 'studio-governor';
+  const { root, source, backup, plan, remote, elapse } = await lab(t, { job });
+  const librarian = visitor(root, 'studio-library');
+  const guard = visitor(root, 'studio-watch');
+  fs.writeFileSync(path.join(librarian.folder, 'stable-export.txt'), 'The atlas animation export master stable reference.');
+  const eventAt = new Date().toISOString();
+  fs.writeFileSync(path.join(guard.folder, 'security.jsonl'), JSON.stringify({
+    id: 'private-event-id', at: eventAt, type: 'privilege_granted', account: 'private-local-account',
+  }) + '\n');
+  const initial = await source.start({ job, recovery: plan, maxSteps: 0 });
+  await librarian.start({ job: 'librarian', maxSteps: 0 });
+  await guard.start({ job: 'log-guard', maxSteps: 0 });
+  const endpoint = await bridgeFor(t, root, [librarian, guard]);
+  const identityFile = path.join(root, 'coordinator.json');
+  await exportWorkIdentity(source, { out: identityFile });
+  const inputs = [[librarian, { query: 'atlas animation export master stable reference' }], [guard, {
+    since: new Date(Date.parse(eventAt) - 30000).toISOString(), until: new Date(Date.parse(eventAt) + 30000).toISOString(),
+  }]];
+  const orders = [];
+  for (const [worker, input] of inputs) {
+    const invitation = path.join(root, `${worker.stationId}.json`);
+    await inviteWork(worker, { passportFile: identityFile, pin: keyFingerprint(source.publicKey), endpoint, out: invitation, approved: true });
+    orders.push({ invitation, input, pin: keyFingerprint(worker.publicKey) });
+  }
+  const manifest = path.join(root, 'studio-plan.json');
+  fs.writeFileSync(manifest, JSON.stringify({ orders }));
+  const dispatched = await startWorkPlan(source, manifest);
+  assert.equal(dispatched.status, 'pending');
+  assert.equal(dispatched.orders.length, 2);
+  assert.equal((await startWorkPlan(source, manifest)).planId, dispatched.planId);
+  const [lookupOrder, auditOrder] = source.readCheckpoint().workPlan.tasks;
+  const sendToGuard = await connectBridge(endpoint, guard.publicKey);
+  await assert.rejects(sendToGuard({ direction: 'work', workId: auditOrder.id, capsule: lookupOrder.sealed }), { code: 'WORK_ORDER' });
+  assert.equal((await runWorkOrder(librarian)).status, 'complete');
+  const savedFinding = librarian.readCheckpoint().workResult;
+  const localWork = librarian.file(`work-order-${savedFinding.id}.json`);
+  const { finding: cached, ...queued } = librarian.readEnvelope(`work-order-${savedFinding.id}.json`, 'WORK_ORDER', 'test order').payload;
+  fs.writeFileSync(localWork, JSON.stringify(librarian.sign({ ...queued, status: 'queued' })));
+  assert.deepEqual(cached, savedFinding.finding);
+  assert.equal((await runWorkOrder(openStation({ stateDir: librarian.dir, folder: librarian.folder }))).status, 'recorded');
+  assert.deepEqual(librarian.readCheckpoint().workResult, savedFinding);
+
+  guard.setAdmission('unsafe');
+  await assert.rejects(runWorkOrder(guard), { code: 'ADMISSION' });
+  guard.setAdmission('open');
+  const offline = path.join(root, 'offline-coordinator');
+  assert.equal(path.dirname(source.dir), root);
+  assert.equal(fs.realpathSync(source.dir), source.dir);
+  assert.equal(path.dirname(offline), root);
+  fs.renameSync(source.dir, offline);
+  elapse(2001);
+  const recovered = await recover(backup, { ...remote, agentId: initial.agentId });
+  assert.equal(recovered.missionId, initial.missionId);
+  const partial = await collectWorkPlan(backup);
+  assert.equal(partial.planId, dispatched.planId);
+  assert.deepEqual(partial.orders.map(({ status }) => status), ['complete', 'pending']);
+  assert.equal((await runWorkOrder(guard)).status, 'complete');
+  const output = path.join(root, 'studio-findings.json');
+  const complete = await collectWorkPlan(backup, { out: output });
+  assert.equal(complete.status, 'complete');
+  assert.equal(complete.agentId, initial.agentId);
+  assert.equal(complete.missionId, initial.missionId);
+  assert.deepEqual(verifySignedRecord(complete.orders[0].finding, librarian.publicKey).result.matches, ['stable-export.txt']);
+  assert.deepEqual(verifySignedRecord(complete.orders[1].finding, guard.publicKey).result.incidents, [
+    { rule: 'unapproved-privilege', severity: 'high', eventAt },
+  ]);
+  assert.doesNotMatch(fs.readFileSync(output, 'utf8'), /private-local-account|private-event-id|replyKey|sealed/);
+  assert.equal((await runWorkOrder(librarian)).status, 'idle');
+  assert.equal((await runWorkOrder(guard)).status, 'idle');
+  assert.equal((await collectWorkPlan(backup, { out: output })).reportFile, output);
+
+  const restoredIdentity = path.join(root, 'coordinator-standby.json');
+  assert.equal((await exportWorkIdentity(backup, { out: restoredIdentity })).agentId, initial.agentId);
+  const invitation = path.join(root, 'new-invitation.json');
+  const approved = await inviteWork(librarian, {
+    passportFile: restoredIdentity, pin: keyFingerprint(backup.publicKey), endpoint, out: invitation, approved: true,
+  });
+  await closeWorkOrder(librarian, { id: approved.id, approved: true });
+  fs.writeFileSync(manifest, JSON.stringify({ orders: [{ ...orders[0], invitation }] }));
+  const closed = await startWorkPlan(backup, manifest);
+  assert.equal(closed.status, 'finished-with-closures');
+  assert.equal(closed.orders[0].status, 'closed');
+  assert.ok(backup.has(`work-report-${dispatched.planId}.json`));
+});
 
 test('a protected Passport visits three Stations and unwinds each signed return', { timeout: 20000 }, async (t) => {
   const { root, source, backup, plan, remote } = await lab(t);

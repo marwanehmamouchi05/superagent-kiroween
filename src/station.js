@@ -633,7 +633,7 @@ class Station {
 
   writeCheckpoint(cp) {
     const signed = this.signCheckpoint(cp);
-    writeAtomic(this.file('checkpoint.json'), JSON.stringify(signed, null, 2));
+    writeAtomic(this.file('checkpoint.json'), JSON.stringify(signed, null, 2), 0o600);
     return signed;
   }
 
@@ -798,6 +798,8 @@ class Station {
         nextStep: 0,
         complete: false,
         steps: [],
+        ...(existing?.workPlan ? { workPlan: existing.workPlan } : {}),
+        ...(existing?.workResult ? { workResult: existing.workResult } : {}),
         ...(existing ? { history: [
           ...(existing.history ?? []),
           { missionId: existing.missionId, notes: existing.notes, steps: existing.steps },
@@ -830,6 +832,50 @@ class Station {
     return new Gate({ station: this, passport, folderReal: this.folderReal(), missionId: cp.missionId });
   }
 
+  async catalogueSession(passport, cp) {
+    const gate = new Gate({ station: this, passport, folderReal: this.folderReal(), missionId: cp.missionId });
+    const controller = await this.loadController(passport);
+    const find = await loadFileFinder(passport.suitcase, passport.job, this.readSuitcase(passport));
+    return {
+      gate, controller,
+      search(query, needsExport = false) {
+        const { documents, skipped, partial } = gate.run(controller.catalogueRequest()).data;
+        documents.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
+        const matches = find(query, documents.map(({ path, text }) => ({ path, text })));
+        if (needsExport && (partial || !matches.length || matches[0].score === matches[1]?.score)) {
+          throw new StationError('CATALOGUE', 'export requires a single best match from a complete search');
+        }
+        return {
+          matches, scannedFiles: documents.length, skippedFiles: skipped, partial,
+          ...(needsExport ? { digest: documents.find((document) => document.path === matches[0].path).digest } : {}),
+        };
+      },
+    };
+  }
+
+  async readWorkFinding(passport, cp, input) {
+    this.executionGrant(passport);
+    if (passport.job === 'librarian') {
+      const { search } = await this.catalogueSession(passport, cp);
+      const { matches, ...stats } = search(input.query);
+      return { ...stats, matches: matches.map(({ path }) => path) };
+    }
+    if (passport.job === 'log-guard') {
+      const gate = new Gate({ station: this, passport, folderReal: this.folderReal(), missionId: cp.missionId });
+      const controller = await this.loadController(passport);
+      const evaluate = await loadLogDetector(passport.suitcase, passport.job, this.readSuitcase(passport));
+      const { alerts, invalidLines } = evaluate(gate.run(controller.watchRequest()).data);
+      const since = Date.parse(input.since);
+      const until = Date.parse(input.until);
+      const relevant = alerts.filter(({ eventAt }) => Date.parse(eventAt) >= since && Date.parse(eventAt) < until);
+      const incidents = relevant.slice(-20).map(({ rule, severity, eventAt }) => ({
+        rule, severity, eventAt: new Date(eventAt).toISOString(),
+      }));
+      return { incidents, invalidLines, truncated: relevant.length > incidents.length };
+    }
+    throw new StationError('WORK_ORDER', 'this Passport has no delegated read-only job');
+  }
+
   async findFile({ query, out }) {
     const passport = this.loadPassport();
     this.executionGrant(passport);
@@ -839,27 +885,13 @@ class Station {
     const initial = this.requireCheckpoint(passport);
     const managed = passport.recovery ? await connectRecovery(this, passport, initial) : undefined;
     const cp = managed?.checkpoint ?? initial;
-    const folderReal = this.folderReal();
-    const gate = new Gate({ station: this, passport, folderReal, missionId: cp.missionId });
-    const controller = await this.loadController(passport);
-    const find = await loadFileFinder(passport.suitcase, passport.job, this.readSuitcase(passport));
+    const { gate, controller, search: searchCatalogue } = await this.catalogueSession(passport, cp);
     const output = out ? realResolve(out) : undefined;
     if (output && isInside(realResolve(this.dir), output)) {
       throw new StationError('CATALOGUE', 'export requires a new file outside Station state');
     }
     const operation = digestFile(Buffer.from(canonical([query, output ?? null])));
-    const search = () => {
-      const { documents, skipped, partial } = gate.run(controller.catalogueRequest()).data;
-      documents.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
-      const matches = find(query, documents.map(({ path, text }) => ({ path, text })));
-      if (output && (partial || !matches.length || matches[0].score === matches[1]?.score)) {
-        throw new StationError('CATALOGUE', 'export requires a single best match from a complete search');
-      }
-      return {
-        matches, scannedFiles: documents.length, skippedFiles: skipped, partial,
-        ...(output ? { digest: documents.find((document) => document.path === matches[0].path).digest } : {}),
-      };
-    };
+    const search = () => searchCatalogue(query, Boolean(output));
     const writeResult = (result) => {
       const bytes = readCatalogueFile(gate.check({ op: 'read', path: result.matches[0].path }));
       if (digestFile(bytes) !== result.digest) {
@@ -971,6 +1003,7 @@ class Station {
       ...this.summary(cp, status),
       notes: cp.notes,
       admission,
+      ...(cp.workPlan ? { workPlanId: cp.workPlan.id } : {}),
       ...(passport.suitcase ? { suitcase: passport.suitcase.id } : {}),
       ...(passport.recovery ? { lighthouse: passport.recovery.endpoint } : {}),
       ...(visit?.recovered ? { residence: 'standby', recoveryEpoch: visit.epoch } : {}),

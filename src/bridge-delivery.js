@@ -220,8 +220,12 @@ export async function resolveBridgeVisit(station, { endpoint, pin, visaFile, clo
   return reclaimVisit(station, { departure, receiverKey, terms, closure: response.closure, transferId });
 }
 
-async function receiveAtStation(station, { direction, capsule }) {
+async function receiveAtStation(station, { direction, capsule, workId }) {
   if (direction === 'resolve') return resolveInboundVisit(station, capsule);
+  if (direction === 'work') {
+    const { receiveWorkOrder } = await import('./work-orders.js');
+    return receiveWorkOrder(station, { workId, capsule });
+  }
   if (direction === 'model') {
     const { receiveModelChunk } = await import('./settlement.js');
     return receiveModelChunk(station, capsule);
