@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { keyFingerprint } from '../src/bridge-crypto.js';
+import { connectBridge } from '../src/bridge-inbox-wire.js';
+import { departOverBridge, inspectBridge, resendOverBridge, resolveBridgeVisit, returnOverBridge } from '../src/bridge-delivery.js';
 import { createLighthouseServer } from '../src/lighthouse.js';
 import { lighthouseRequest } from '../src/lighthouse-wire.js';
 import { buildRecoveryPlan, prepareStandby } from '../src/recovery-policy.js';
-import { pulseRecovery, recover, releaseRecovery } from '../src/recovery.js';
+import { pulseRecovery, readRecoveryFindings, reconcileRecovery, recover, releaseRecovery } from '../src/recovery.js';
+import { authorizeTravel, synchronizeTravel } from '../src/recovery-travel.js';
 import { openStation } from '../src/station.js';
+import { closeVisa, exportPassport, issueVisa, localTravel, prepareDeparture, prepareReturn, readRecord } from '../src/travel.js';
 
 function sandbox(t) {
   const parent = fs.realpathSync(os.tmpdir());
@@ -55,6 +62,153 @@ async function lab(t, { job, model, ownerPins } = {}) {
   });
   return { root, stateDir, remote, source, backup, plan, elapse: (ms) => { now += ms; }, server: service.server };
 }
+
+function visitor(root, name) {
+  const folder = path.join(root, `${name}-notes`);
+  fs.mkdirSync(folder);
+  for (const note of ['01-first.txt', '02-second.txt', '03-third.txt']) {
+    fs.writeFileSync(path.join(folder, note), `Approved local note at ${name}.`);
+  }
+  return openStation({ stateDir: path.join(root, name), folder });
+}
+
+async function bridgeFor(t, root, stations) {
+  const manifest = path.join(root, 'bridge-stations.json');
+  fs.writeFileSync(manifest, JSON.stringify(stations.map((station) => ({ stateDir: station.dir, folder: station.folder }))));
+  const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+  const child = spawn(process.execPath, [cli, 'bridge-listen', '--stations', manifest, '--port', '0'], { windowsHide: true });
+  const exited = once(child, 'close');
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exited;
+  });
+  let errors = '';
+  child.stderr.on('data', (chunk) => { errors += chunk; });
+  const lines = createInterface({ input: child.stdout });
+  try {
+    const [line] = await once(lines, 'line', { signal: AbortSignal.timeout(10000) });
+    assert.match(line, /^Bridge listening on http:\/\/127\.0\.0\.1:[0-9]+$/);
+    return line.split(' ').at(-1);
+  } catch (error) {
+    throw new Error(`The Bridge did not start. ${errors}`, { cause: error });
+  } finally {
+    lines.close();
+  }
+}
+
+function offerVisit(root, from, to, minutes, name) {
+  const passportFile = path.join(root, `${name}-passport.json`);
+  exportPassport(from, { out: passportFile });
+  const visa = issueVisa(to, {
+    passportFile, pin: keyFingerprint(from.publicKey), minutes, returnOnExpiry: true,
+    out: path.join(root, `${name}-visa.json`),
+  });
+  return { visaFile: visa.visaFile, pin: visa.stationFingerprint };
+}
+
+test('a protected Passport visits three Stations and unwinds each signed return', { timeout: 20000 }, async (t) => {
+  const { root, source, backup, plan, remote } = await lab(t);
+  fs.writeFileSync(path.join(source.folder, '03-third.txt'), 'A third approved note.');
+  const first = visitor(root, 'first-visit');
+  const second = visitor(root, 'second-visit');
+  const third = visitor(root, 'third-visit');
+  const endpoint = await bridgeFor(t, root, [source, first, second, third]);
+  const started = await source.start({ recovery: plan, maxSteps: 0 });
+  const destinations = [first, second, third];
+  for (const [index, target] of destinations.entries()) {
+    const from = index === 0 ? source : destinations[index - 1];
+    const visa = offerVisit(root, from, target, 45 - index * 10, `visit-${index}`);
+    if (index === 1) {
+      const departure = prepareDeparture(from, {
+        record: readRecord(visa.visaFile), pin: visa.pin, bridgeEndpoint: endpoint,
+        recoveryView: await synchronizeTravel(from),
+      });
+      await authorizeTravel(from);
+      const send = await connectBridge(endpoint, target.publicKey);
+      assert.equal((await send({ direction: 'visit', capsule: departure.sealed })).arrivalStatus, 'admitted');
+      assert.equal(inspectBridge(from).handoffStatus, 'awaiting-receipt');
+    } else {
+      assert.equal((await departOverBridge(from, { ...visa, endpoint })).arrivalStatus, 'admitted');
+    }
+    await assert.rejects(from.resume(), { code: 'DEPARTED' });
+    const advanced = await target.resume({ maxSteps: 1 });
+    assert.equal(advanced.agentId, started.agentId);
+    assert.equal(advanced.completedSteps, index + 1);
+    if (index === 1) {
+      assert.equal((await resendOverBridge(from, { endpoint })).arrivalStatus, 'recorded');
+      assert.equal(target.inspect().completedSteps, 2);
+    }
+  }
+  await assert.rejects(recover(backup, { ...remote, agentId: started.agentId }), { code: 'ACTIVE' });
+  for (const [target, prior] of [[third, second], [second, first], [first, source]]) {
+    target.setAdmission('unsafe');
+    if (target === third) {
+      const capsule = prepareReturn(target, {
+        bridgeEndpoint: endpoint, recoveryView: await synchronizeTravel(target, { returning: true }),
+      });
+      await authorizeTravel(target);
+      const send = await connectBridge(endpoint, prior.publicKey);
+      assert.equal((await send({ direction: 'return', capsule })).arrivalStatus, 'restored');
+      assert.equal(inspectBridge(target).handoffStatus, 'awaiting-receipt');
+      assert.equal((await resendOverBridge(target, { endpoint })).arrivalStatus, 'recorded');
+    } else {
+      assert.equal((await returnOverBridge(target, { endpoint })).arrivalStatus, 'restored');
+    }
+    assert.equal(prior.inspect().completedSteps, 3);
+    await assert.rejects(target.resume(), { code: 'DEPARTED' });
+  }
+  assert.equal(localTravel(source).hops.length, 6);
+  assert.equal((await source.resume()).agentId, started.agentId);
+});
+
+test('closing an undelivered onward Visa restores the previous visitor checkpoint', { timeout: 20000 }, async (t) => {
+  const { root, source, plan, remote } = await lab(t);
+  const first = visitor(root, 'parent-visitor');
+  const second = visitor(root, 'closed-visitor');
+  const endpoint = await bridgeFor(t, root, [source, first, second]);
+  const started = await source.start({ recovery: plan, maxSteps: 0 });
+  await departOverBridge(source, { ...offerVisit(root, source, first, 40, 'parent'), endpoint });
+  assert.equal((await first.resume({ maxSteps: 1 })).completedSteps, 1);
+  const onward = offerVisit(root, first, second, 20, 'closure');
+  prepareDeparture(first, {
+    record: readRecord(onward.visaFile), pin: onward.pin, bridgeEndpoint: endpoint,
+    recoveryView: await synchronizeTravel(first),
+  });
+  await authorizeTravel(first);
+  const closureFile = path.join(root, 'closure-proof.json');
+  closeVisa(second, { out: closureFile });
+  assert.equal((await resolveBridgeVisit(first, { closureFile })).status, 'reclaimed');
+  assert.equal((await first.resume({ maxSteps: 1 })).completedSteps, 2);
+  const authority = await lighthouseRequest(first, remote, started.agentId, 'observe');
+  assert.equal(authority.holder, first.publicKeyB64);
+  assert.equal(authority.trip.status, 'admitted');
+  assert.equal(authority.lastTrip.status, 'cancelled');
+  assert.equal(second.has('arrival.json'), false);
+});
+
+test('one Bridge admits two distinct Passports simultaneously and rejects a misrouted capsule', { timeout: 20000 }, async (t) => {
+  const root = sandbox(t);
+  const originA = visitor(root, 'origin-a');
+  const originB = visitor(root, 'origin-b');
+  const guestA = visitor(root, 'guest-a');
+  const guestB = visitor(root, 'guest-b');
+  const identityA = (await originA.start({ maxSteps: 0 })).agentId;
+  const identityB = (await originB.start({ maxSteps: 0 })).agentId;
+  const optionsA = offerVisit(root, originA, guestA, 30, 'flight-a');
+  const optionsB = offerVisit(root, originB, guestB, 30, 'flight-b');
+  const endpoint = await bridgeFor(t, root, [guestA, guestB]);
+  const receipts = await Promise.all([
+    departOverBridge(originA, { ...optionsA, endpoint }),
+    departOverBridge(originB, { ...optionsB, endpoint }),
+  ]);
+  assert.notEqual(identityA, identityB);
+  assert.deepEqual(receipts.map((receipt) => receipt.agentId), [identityA, identityB]);
+  const sendToB = await connectBridge(endpoint, guestB.publicKey);
+  await assert.rejects(sendToB({ direction: 'visit', capsule: originA.departure().payload.sealed }));
+  const continued = await Promise.all([guestA.resume(), guestB.resume()]);
+  assert.deepEqual(continued.map((mission) => mission.agentId), [identityA, identityB]);
+  assert.deepEqual(continued.map((mission) => mission.completedSteps), [3, 3]);
+});
 
 test('the standby restores an encrypted checkpoint and retires the previous Station when it returns', async (t) => {
   const { root, stateDir, remote, source, backup, plan, elapse } = await lab(t);
@@ -137,6 +291,11 @@ test('a late computation cannot commit after the standby claims a newer epoch', 
   await work;
   assert.ok(source.has('unsent-checkpoint.json'));
   assert.ok(!source.has('REPORT.md'));
+  assert.equal(backup.inspect().completedSteps, 0);
+  assert.equal((await reconcileRecovery(source)).status, 'reported');
+  const findings = path.join(path.dirname(backup.dir), 'findings.json');
+  assert.equal((await readRecoveryFindings(backup, { out: findings })).completedSteps, 1);
+  assert.match(fs.readFileSync(findings, 'utf8'), /A late result/);
   assert.equal(backup.inspect().completedSteps, 0);
 });
 

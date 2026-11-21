@@ -6,6 +6,7 @@ import { keyFingerprint, openCapsule, sealCapsule, verifySignedRecord } from './
 import { connectBridge } from './bridge-inbox-wire.js';
 import { recordDigest } from './custody.js';
 import { inspectModelHost, installModel } from './model-package.js';
+import { summarizeWithRuntime } from './model-runtime.js';
 import { jobPolicy } from './job-policy.js';
 import { confirmProgramBinding } from './program-access.js';
 import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
@@ -312,7 +313,7 @@ export async function naturalize(station, { approved }) {
     source: installed.file, directory: modelDirectory(station, 'models'),
     bytes: installed.bytes, digest: installed.digest,
   });
-  await station.model.summarize('Synthetic local readiness check. A Station is ready.');
+  await summarizeWithRuntime(station, passport, 'Synthetic local readiness check. A Station is ready.');
   station.executionGrant(passport);
   const folder = station.folderReal();
   if (folder !== visit.folder) deny('the residence folder differs from the approved visit');

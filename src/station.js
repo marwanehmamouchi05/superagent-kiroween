@@ -11,6 +11,7 @@ import { loadFileFinder, loadGuardTool, loadLogDetector, makeSuitcase, requireAp
 import { digestFile, readCatalogueFile, scanCatalogue } from './file-catalogue.js';
 import { verifyRecoveryPlan } from './recovery-policy.js';
 import { connectRecovery } from './recovery.js';
+import { summarizeWithRuntime } from './model-runtime.js';
 import { setupService } from './server-setup.js';
 import { readAlertLedger, readLogSnapshot, watchLogs } from './log-monitor.js';
 
@@ -1070,7 +1071,7 @@ class Station {
         const content = gate.run(adapter.next({ phase: 'read', index, note })).data;
         let section = controller.buildSection({ index, note, content });
         if (this.model.summarize) {
-          const summary = await this.model.summarize(content);
+          const summary = await summarizeWithRuntime(this, passport, content);
           section += '\n- Model summary: ' + JSON.stringify(summary);
         }
         const appendReq = adapter.next({ phase: 'append', index, section });

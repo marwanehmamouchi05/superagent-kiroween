@@ -29,7 +29,7 @@ export async function synchronizeTravel(station, { returning = false } = {}) {
 }
 
 export async function authorizeTravel(station) {
-  const { passport: record } = localTravel(station);
+  const { passport: record, hops } = localTravel(station);
   const passport = record.payload;
   if (!passport.recovery) return;
   const departure = station.departure()?.payload;
@@ -40,7 +40,8 @@ export async function authorizeTravel(station) {
   const view = await observe();
   const transferId = recordDigest(departure.sealed);
   const { trip } = view;
-  if (departure.returning && trip?.status === 'returned' && trip.returnId === transferId &&
+  const lastTrip = view.lastTrip ?? trip;
+  if (departure.returning && lastTrip?.status === 'returned' && lastTrip.returnId === transferId &&
       view.holder === departure.receiverPublicKey) return;
   if (!departure.returning && ['reserved', 'admitted'].includes(trip?.status) && trip.transferId === transferId &&
       view.holder === departure.receiverPublicKey) return;
@@ -51,9 +52,10 @@ export async function authorizeTravel(station) {
   }
   const checkpoint = checkpointForTravel(station, passport);
   const visa = departure.protectedVisa;
-  const snapshot = sealCheckpoint(station, passport, checkpoint, visa?.payload.receiverEncryptionKey);
+  const visitorBox = departure.returning ? trip?.parent?.receiverBox : visa?.payload.receiverEncryptionKey;
+  const snapshot = sealCheckpoint(station, passport, checkpoint, visitorBox);
   await call(departure.returning ? 'visit-return' : 'visit-open', {
-    epoch, revision, transferId, snapshot, ...(visa ? { visa } : { visaId: departure.visaId }),
+    epoch, revision, transferId, snapshot, ...(visa ? { visa, hops } : { visaId: departure.visaId }),
   });
 }
 
@@ -63,9 +65,10 @@ export async function verifyInboundTravel(station, direction, transferId) {
   const { observe } = callLighthouse(station, record);
   const view = await observe();
   const trip = view.trip;
+  const lastTrip = view.lastTrip ?? trip;
   const match = direction === 'visit'
     ? ['reserved', 'admitted'].includes(trip?.status) && trip.transferId === transferId
-    : trip?.status === 'returned' && trip.returnId === transferId;
+    : lastTrip?.status === 'returned' && lastTrip.returnId === transferId;
   if (!match || view.holder !== station.publicKeyB64) {
     throw new StationError('FENCED', 'the Lighthouse does not authorize this Bridge arrival');
   }
@@ -98,7 +101,8 @@ export async function cancelProtectedVisit(station, departure, closure, transfer
   if (!passport.payload.recovery) return;
   const { call, observe } = callLighthouse(station, passport);
   const view = await observe();
+  const lastTrip = view.lastTrip ?? view.trip;
   if (view.holder === station.publicKeyB64 && (view.epoch === departure.lighthouseTrip?.epoch ||
-      (view.trip?.status === 'cancelled' && view.trip.transferId === transferId))) return;
+      (lastTrip?.status === 'cancelled' && lastTrip.transferId === transferId))) return;
   await call('visit-cancel', { epoch: view.epoch, revision: view.revision, transferId, closure });
 }

@@ -20,6 +20,22 @@ function transfer(ledger, holder, trip, leaseMs, now, snapshot = ledger.snapshot
   return { ...ledger, holder, trip, snapshot, epoch: ledger.epoch + 1, leaseUntil: now + leaseMs };
 }
 
+export function visitDepth(trip) {
+  let depth = 0;
+  for (let hop = trip; hop?.status === 'admitted'; hop = hop.parent) depth++;
+  return depth;
+}
+
+function finishTrip(ledger, details, leaseMs, now, snapshot) {
+  const { parent, ...trip } = ledger.trip;
+  const lastTrip = { ...trip, ...details };
+  return {
+    ...transfer(ledger, trip.senderPublicKey, parent ?? lastTrip, leaseMs, now, snapshot),
+    lastTrip,
+    rollbackSnapshot: null,
+  };
+}
+
 export function advanceLedger(ledger, request, caller, leaseMs, now) {
   if (request.epoch !== ledger.epoch || request.revision !== ledger.revision) {
     throw new StationError('STALE', 'the Lighthouse has a newer checkpoint or authority epoch');
@@ -38,6 +54,7 @@ export function advanceLedger(ledger, request, caller, leaseMs, now) {
       leaseUntil: now + leaseMs,
       ticket: null,
       released: false,
+      rollbackSnapshot: null,
       superseded: { station: ledger.holder, epoch: ledger.epoch, revision: ledger.revision,
         ticket: ledger.ticket, ...(ledger.lastCommit ? { lastCommit: ledger.lastCommit } : {}) },
       ...(ledger.trip ? { trip: { ...ledger.trip, status: 'recovered' } } : {}),
@@ -48,7 +65,7 @@ export function advanceLedger(ledger, request, caller, leaseMs, now) {
     if (trip?.status !== 'reserved' || caller !== trip.senderPublicKey || ledger.holder !== trip.receiverPublicKey) {
       throw new StationError('FENCED', 'this protected visit can no longer be cancelled');
     }
-    return transfer(ledger, caller, { ...trip, status: 'cancelled' }, leaseMs, now);
+    return finishTrip(ledger, { status: 'cancelled' }, leaseMs, now, ledger.rollbackSnapshot ?? ledger.snapshot);
   }
   if (caller !== ledger.holder) throw new StationError('FENCED', 'this Station has lost execution authority');
   if (request.op === 'release') {
@@ -60,24 +77,29 @@ export function advanceLedger(ledger, request, caller, leaseMs, now) {
 
   const renewed = { ...ledger, leaseUntil: now + leaseMs };
   if (request.op === 'visit-open') {
-    if (!ledger.standby || ['reserved', 'admitted'].includes(trip?.status)) {
+    if (!ledger.standby || trip?.status === 'reserved') {
       throw new StationError('RECOVERY', 'a new visit needs an unused recovery standby');
     }
-    return transfer(ledger, request.trip.receiverPublicKey, request.trip, leaseMs, now, request.snapshot);
+    const parent = trip?.status === 'admitted' ? trip : undefined;
+    return {
+      ...transfer(ledger, request.trip.receiverPublicKey, {
+        ...request.trip, ...(parent ? { parent } : {}),
+      }, leaseMs, now, request.snapshot),
+      rollbackSnapshot: parent ? ledger.snapshot : null,
+    };
   }
   if (request.op === 'visit-arrive') {
     if (!['reserved', 'admitted'].includes(trip?.status) || trip.transferId !== request.transferId) {
       throw new StationError('FENCED', 'the Lighthouse has no matching visit to admit');
     }
-    return trip.status === 'admitted' ? ledger : { ...renewed, trip: { ...trip, status: 'admitted' } };
+    return trip.status === 'admitted' ? ledger : { ...renewed, rollbackSnapshot: null, trip: { ...trip, status: 'admitted' } };
   }
   if (trip?.status === 'reserved') throw new StationError('RECOVERY', 'the protected visit has not been admitted');
   if (request.op === 'visit-return') {
     if (trip?.status !== 'admitted' || request.visaId !== trip.visaId) {
       throw new StationError('FENCED', 'the Lighthouse has no matching visit to return');
     }
-    return transfer(ledger, trip.senderPublicKey, { ...trip, status: 'returned', returnId: request.transferId },
-      leaseMs, now, request.snapshot);
+    return finishTrip(ledger, { status: 'returned', returnId: request.transferId }, leaseMs, now, request.snapshot);
   }
   if (['pulse', 'begin'].includes(request.op) && trip?.status === 'admitted' && Date.parse(trip.expiresAt) <= now) {
     throw new StationError('VISA', 'the protected visit has expired');

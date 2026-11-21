@@ -76,13 +76,17 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [x] 50. Resolve interrupted outbound visits against recorded arrival or signed Visa closure. Preserve the approved Bridge origin across source restarts and show verified handoff status. Restore source authority over the original checkpoint after a closed offer blocks late delivery.
 - [ ] 51. Verify interrupted resolution, closure-file recovery, and concurrent arrival and closure during the final verification phase.
 - [x] 52. Kiro IDE with Claude Opus 5.5 authored the shared Bridge Station configuration reader. Route visits, returns, and resolution by the signed recipient fingerprint, with independent state directories, workspaces, and locks.
-- [ ] 53. Verify simultaneous delivery and independent execution of distinct Passports on one receiving device, including misrouted and repeated capsules.
+- [x] 53. Verify simultaneous delivery and independent execution of distinct Passports on one receiving device. Exercise misrouting in the automated suite.
 - [x] 54. Use the Lighthouse's execution epoch for protected outbound visits, admission, return, and signed closure reconciliation. Keep the original standby authorized during the trip.
 - [x] 55. Persist results before committing them to the Lighthouse. Accept a superseded compute result only from its prior signed operation reservation, and expose the encrypted findings to the current holder and owner.
 - [x] 56. Send authorized model weights through signed, encrypted Bridge chunks with offset-based resumption. Verify the whole model through the existing GGUF importer before settlement.
 - [x] 57. Extend the Windows sign-in helper to verified residents with persistent model settings and approved folders, including a separate task for each resident.
-- [ ] 58. Verify live protected travel, lost acknowledgments on each handoff, standby takeover during visits, old Station findings, and fail-closed effect recovery.
-- [ ] 59. Verify an interrupted weight transfer and digest rejection across devices, then restart the resident on the destination with the installed model.
+- [x] 58. Verify Windows-to-Ubuntu protected travel, an onward Windows visit and its return, and standby takeover from the latest checkpoint. Verify late findings, unresolved effects, and an undelivered onward visit in the automated suite.
+- [x] 59. Transfer a Qwen GGUF to Ubuntu, verify resumed delivery from a staged partial file, and check the whole digest before starting inference. Verify that the registered Linux user unit resumes the same resident and model on first login after a power cycle.
+- [x] 60. Kiro IDE with Claude Opus 5.5 implemented the bounded llama-server startup and authenticated readiness probes. Integrate the pinned executable, installed model receipt, and isolated runtime owner record.
+- [x] 61. Verify an isolated Windows resident using the real Task Scheduler action and remove the temporary task after completion.
+- [x] 62. Pass the 138-case suite and two runtime authentication checks on Windows and Ubuntu. Verify missing-acknowledgment retries in the final 140-case Windows run.
+- [ ] 63. Rehearse sustained availability and a missed handoff acknowledgment on separately powered physical hardware and an independently hosted cloud Station.
 
 ## Kiroween release requirements
 

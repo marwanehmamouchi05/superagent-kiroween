@@ -3,6 +3,7 @@ import { openCapsule, sealCapsule, verifySignedRecord } from './bridge-crypto.js
 import { screenController, MAX_CONTROLLER_BYTES } from './airport.js';
 import { jobPolicy } from './job-policy.js';
 import { recordDigest } from './custody.js';
+import { visitDepth } from './lighthouse-ledger.js';
 import { lighthouseRequest, MAX_LIGHTHOUSE_MESSAGE } from './lighthouse-wire.js';
 import { checkStandby, readRecoveryKey, recoveryWire, verifyRecoveryPlan } from './recovery-policy.js';
 import { screenSuitcase } from './suitcase.js';
@@ -194,7 +195,7 @@ export async function connectRecovery(station, passport, initial) {
   const action = (op, data) => call(op, { epoch: view.epoch, revision: view.revision, ...data });
   return {
     checkpoint: local,
-    version: { epoch: view.epoch, revision: view.revision },
+    version: { epoch: view.epoch, revision: view.revision, depth: visitDepth(view.trip) },
     async work(cp, label, kind, perform, { checkpoint: checkpointWork = true } = {}) {
       const id = recordDigest([cp.missionId, cp.nextStep, label]);
       view = await action('begin', { id, kind });

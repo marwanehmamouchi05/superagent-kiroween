@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { keyFingerprint, openCapsule, sealCapsule, verifySignedRecord } from './bridge-crypto.js';
-import { appendCustody, recordDigest, verifyCustody } from './custody.js';
+import { appendCustody, MAX_HOPS, recordDigest, verifyCustody } from './custody.js';
 import { jobPolicy } from './job-policy.js';
 import { MAX_CONTROLLER_BYTES, checkShield, requireApprovedRelease, runtimeShield, screenController } from './airport.js';
 import { FIXTURE_PROFILE } from './model.js';
@@ -84,7 +84,7 @@ export function requireVisa(record, receiverKey, { allowExpired = false, now = D
   const visa = verifySignedRecord(record, receiverKey);
   const expires = Date.parse(visa.expiresAt);
   const policy = jobPolicy(visa.job);
-  if (visa.type !== 'visa' || ![1, 2, 3, 4].includes(visa.version) ||
+  if (visa.type !== 'visa' || ![1, 2, 3, 4, 5].includes(visa.version) ||
       typeof visa.offerId !== 'string' || !UUID.test(visa.offerId) ||
       !Number.isFinite(expires) || (!allowExpired && expires <= now) || !policy ||
       canonical(visa.ops) !== canonical(policy.ops)) {
@@ -92,7 +92,7 @@ export function requireVisa(record, receiverKey, { allowExpired = false, now = D
   }
   if (visa.version >= 2 && (typeof visa.senderPublicKey !== 'string' || typeof visa.head !== 'string' ||
       typeof visa.returnOnExpiry !== 'boolean' ||
-      (visa.returnOnExpiry && visa.senderPublicKey !== visa.homePublicKey))) {
+      (visa.version < 5 && visa.returnOnExpiry && visa.senderPublicKey !== visa.homePublicKey))) {
     throw new StationError('VISA', 'visa has invalid custody or return terms');
   }
   if (visa.settlement !== undefined && (typeof visa.settlement !== 'boolean' || (visa.settlement && !visa.returnOnExpiry))) {
@@ -114,14 +114,15 @@ export function localTravel(station) {
   const visit = station.visit();
   return {
     passport: visit?.passport ?? station.readEnvelope('passport.json', 'IDENTITY', 'home passport'),
-    hops: visit?.hops ?? station.authority()?.hops ?? [],
+    hops: station.authority()?.hops ?? visit?.hops ?? [],
   };
 }
 
-function verifyHandoff(passport, previous, hops, destination, permit) {
+function verifyHandoff(passport, previous, hops, destination, permit, returningFrom) {
   const { holder } = requireCustody(passport, hops);
-  if (!Array.isArray(hops) || hops.length !== previous.length + 1 ||
-      recordDigest(hops.slice(0, -1)) !== recordDigest(previous) ||
+  if (!Array.isArray(hops) || hops.length <= previous.length ||
+      (returningFrom ? hops.at(-2)?.payload.to !== returningFrom : hops.length !== previous.length + 1) ||
+      recordDigest(hops.slice(0, previous.length)) !== recordDigest(previous) ||
       holder !== destination || hops.at(-1).payload.permit !== permit) {
     throw new StationError('CUSTODY', 'handoff does not extend the approved chain');
   }
@@ -163,7 +164,7 @@ export function issueVisa(station, {
     throw new StationError('VISA', 'use a separate Station for the visit');
   }
   const policy = requireApprovedRelease(passport);
-  if (returnOnExpiry && holder !== passport.issuerPublicKey) {
+  if (returnOnExpiry && !passport.recovery && holder !== passport.issuerPublicKey) {
     throw new StationError('VISA', 'only the home Station can arrange a return on expiry');
   }
   if (settlement && (!returnOnExpiry || !station.model.weights)) {
@@ -195,7 +196,7 @@ export function issueVisa(station, {
     const pair = crypto.generateKeyPairSync('x25519');
     visa = station.sign({
       type: 'visa',
-      version: passport.recovery ? 4 : 3,
+      version: passport.recovery ? (holder === passport.issuerPublicKey ? 4 : 5) : 3,
       offerId: crypto.randomUUID(),
       agentId: passport.agentId,
       homePublicKey: passport.issuerPublicKey,
@@ -249,12 +250,15 @@ export function prepareDeparture(station, { record, pin, settlement = false, bri
     throw new StationError('VISA', 'the owner and destination must both approve a settlement trip');
   }
   const passport = station.loadPassport();
-  if (Boolean(passport.recovery) !== (visa.version === 4)) {
+  if (Boolean(passport.recovery) !== (visa.version >= 4)) {
     throw new StationError('RECOVERY', 'the Visa does not match the Passport recovery policy');
   }
   if (passport.recovery) {
     checkProtectedVisit(passport, visa);
     if (!bridgeEndpoint) throw new StationError('RECOVERY', 'use a direct Bridge for a protected visit');
+    if ((visa.version === 5) !== (station.publicKeyB64 !== passport.issuerPublicKey)) {
+      throw new StationError('VISA', 'the protected Visa does not match the current visit');
+    }
   }
   const travel = localTravel(station);
   const { holder, head } = requireCustody(travel.passport, travel.hops);
@@ -283,6 +287,12 @@ export function prepareDeparture(station, { record, pin, settlement = false, bri
   } else {
     if (passport.recovery && !recoveryView) throw new StationError('RECOVERY', 'verify Lighthouse authority before departure');
     station.executionGrant(passport);
+    if (passport.recovery && travel.hops.length + recoveryView.depth + 2 > MAX_HOPS) {
+      throw new StationError('CUSTODY', 'the custody chain needs room for all approved returns');
+    }
+    if (visa.version === 5 && Date.parse(visa.expiresAt) > Date.parse(station.visit()?.expiresAt ?? '')) {
+      throw new StationError('VISA', 'an onward Visa must expire before its parent visit');
+    }
     const checkpoint = checkpointForTravel(station, passport);
     if (visa.version === 1 && checkpoint.complete) throw new StationError('TRANSFER', 'the Visa only admits unfinished work');
     const controller = fs.readFileSync(station.controllerFile(passport.job));
@@ -486,7 +496,7 @@ export function arrive(station, { capsuleFile, capsule, protectedTransfer }) {
   const { transfer, passport, senderKey } = openVisitCapsule(station, inbound, sealed);
   if (passport.recovery) {
     checkProtectedVisit(passport, visa);
-    if (visa.version !== 4 || protectedTransfer !== recordDigest(sealed)) {
+    if (visa.version < 4 || protectedTransfer !== recordDigest(sealed)) {
       throw new StationError('RECOVERY', 'the receiving Bridge must verify this protected transfer');
     }
   }
@@ -545,6 +555,7 @@ export function arrive(station, { capsuleFile, capsule, protectedTransfer }) {
     ...(visa.version >= 2 ? { hops: transfer.hops } : {}),
     ...(visa.shield ? { shield: visa.shield } : {}),
     ...(visa.returnOnExpiry ? { returnKey: transfer.returnKey, permit } : {}),
+    ...(visa.version >= 5 ? { returnPublicKey: visa.senderPublicKey } : {}),
     ...(visa.settlement ? { settlement: true } : {}),
   })), 0o600);
   return station.inspect();
@@ -591,8 +602,9 @@ export function prepareReturn(station, { bridgeEndpoint, recoveryView } = {}) {
     const reason = returnReason(station, visit);
     if (!reason) throw new StationError('VISA', 'return opens when the Visa expires or admission closes');
     if (passport.recovery && !recoveryView) throw new StationError('RECOVERY', 'verify Lighthouse authority before return');
-    const hops = appendCustody(visit.passport, visit.hops, {
-      to: visit.homePublicKey, permit: visit.permit, privateKey: station.privateKey,
+    const receiverPublicKey = visit.returnPublicKey ?? visit.homePublicKey;
+    const hops = appendCustody(visit.passport, localTravel(station).hops, {
+      to: receiverPublicKey, permit: visit.permit, privateKey: station.privateKey,
     });
     sealed = sealCapsule({
       type: 'return',
@@ -603,7 +615,7 @@ export function prepareReturn(station, { bridgeEndpoint, recoveryView } = {}) {
       checkpoint: checkpointForTravel(station, passport),
     }, publicKeyFromWire(visit.returnKey, 'x25519'), station.privateKey);
     writeAtomic(station.file('departure.json'), JSON.stringify(station.sign({
-      type: 'departure', returning: true, visaId: visit.permit, receiverPublicKey: visit.homePublicKey, sealed,
+      type: 'departure', returning: true, visaId: visit.permit, receiverPublicKey, sealed,
       ...(bridgeEndpoint ? { bridgeEndpoint } : {}),
       ...(passport.recovery ? { lighthouseTrip: recoveryView } : {}),
     })), 0o600);
@@ -627,7 +639,7 @@ export function reenter(station, { capsuleFile, capsule, protectedTransfer }) {
   if (passport.recovery && protectedTransfer !== transferId) {
     throw new StationError('RECOVERY', 'the home Bridge must verify the protected return');
   }
-  const home = station.readEnvelope('passport.json', 'IDENTITY', 'home passport');
+  const home = localTravel(station).passport;
   if (transfer?.type !== 'return' || transfer.permit !== trip.visaId ||
       recordDigest(transfer.passport) !== recordDigest(home)) {
     throw new StationError('VISA', 'return does not match the approved trip');
@@ -635,7 +647,8 @@ export function reenter(station, { capsuleFile, capsule, protectedTransfer }) {
   if (!['occupied', 'unsafe'].includes(transfer.reason) && Date.parse(trip.expiresAt) > Date.now()) {
     throw new StationError('VISA', 'the approved return has not opened');
   }
-  verifyHandoff(home, trip.trip.hops, transfer.hops, station.publicKeyB64, trip.visaId);
+  verifyHandoff(home, trip.trip.hops, transfer.hops, station.publicKeyB64, trip.visaId,
+    passport.recovery ? trip.visitor : undefined);
   const checkpoint = verifyCheckpoint(transfer.checkpoint, passport, visitor);
   const before = trip.trip.checkpoint;
   const historyBefore = before.history ?? [];

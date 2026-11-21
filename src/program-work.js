@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { jobPolicy } from './job-policy.js';
 import { interactWithProgram } from './program-access.js';
+import { summarizeWithRuntime } from './model-runtime.js';
 import { connectRecovery } from './recovery.js';
 import { loadProgramPlanner } from './suitcase.js';
 import { StationError, writeAtomic } from './station.js';
@@ -40,7 +41,7 @@ export async function runProgram(station) {
     if (!action) return { ...station.summary(cp, 'waiting-for-program'), program: observed.program, applied: false };
     const useLocalModel = action.kind === 'staff-brief' && Boolean(station.model.weights);
     if (useLocalModel) {
-      const summary = await station.model.summarize(JSON.stringify(action.value));
+      const summary = await summarizeWithRuntime(station, passport, JSON.stringify(action.value));
       action.value.note = summary.trim().slice(0, 500);
     }
     intent = {

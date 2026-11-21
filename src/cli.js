@@ -8,6 +8,7 @@ import {
 } from './bridge-delivery.js';
 import { readBridgeStations } from './bridge-stations.js';
 import { createModel, ModelError } from './model.js';
+import { approveModelRuntime, hasManagedModel, startInstalledModel } from './model-runtime.js';
 import { withStationLock } from './station-lock.js';
 import { arrive, closeVisa, depart, exportPassport, issueVisa, reenter, returnHome, returnReason } from './travel.js';
 import { buildRecoveryPlan, prepareStandby } from './recovery-policy.js';
@@ -49,6 +50,8 @@ Commands:
   model-request   Check the host and request that model over the Bridge
   model-send      Verify the source model and send it directly with --bridge
   model-import    Verify and install received weights from the Station inbox
+  model-runtime-approve   Approve the local llama-server executable and limits
+  model-start     Start or verify the approved local runtime for the installed model
   naturalize      Grant standing Residence and local Citizenship
   birth-offer     Approve a single child for a specific receiving Station
   birth-admit     Register that child after destination approval
@@ -79,6 +82,10 @@ Options:
   --offer <file>     Signed home model offer for this trip
   --request <file>   Signed visitor model request
   --memory-mib <n>   Free-memory requirement for the offered model
+  --runtime <path>   Installed llama-server executable on this Station
+  --runtime-sha256 <sha256>  Approved SHA-256 of the local executable
+  --threads <n>      Managed inference CPU threads from 1 to 4 (default: 1)
+  --context <n>      Managed inference context from 512 to 8192 (default: 2048)
   --approve          Explicit operator approval for naturalization or birth
   --birth-permit <file>  Original owner's signed approval for one child
   --run              Start local execution after a successful arrival
@@ -149,6 +156,10 @@ try {
       offer: { type: 'string' },
       request: { type: 'string' },
       'memory-mib': { type: 'string' },
+      runtime: { type: 'string' },
+      'runtime-sha256': { type: 'string' },
+      threads: { type: 'string' },
+      context: { type: 'string' },
       approve: { type: 'boolean' },
       'birth-permit': { type: 'string' },
     },
@@ -279,6 +290,11 @@ const commands = {
       : sendModel(station, { ...options, endpoint: bridge });
   },
   'model-import': async (station) => (await import('./settlement.js')).importRequestedModel(station),
+  'model-runtime-approve': (station) => approveModelRuntime(station, {
+    approved: parsed.values.approve, executable: parsed.values.runtime, digest: parsed.values['runtime-sha256'],
+    threads: Number(parsed.values.threads ?? 1), context: Number(parsed.values.context ?? 2048),
+  }),
+  'model-start': startInstalledModel,
   naturalize: async (station) => (await import('./settlement.js')).naturalize(station, { approved: parsed.values.approve }),
   'birth-offer': async (station) => (await import('./birth.js')).approveBirth(station, {
     approved: parsed.values.approve, destination: parsed.values.pin, job: parsed.values.job, out: parsed.values.out,
@@ -344,16 +360,21 @@ try {
       }
     }
   }
+  const waitForModel = ['resume', 'monitor', 'program', 'model-start'].includes(command) && parsed.values.wait;
+  let wokeRuntime = false;
   const run = () => withStationLock(stateDir, async () => {
     const station = openStation(stationOptions);
     if (['resume', 'monitor', 'program', 'find'].includes(command) && station.has('unsent-checkpoint.json') &&
         (station.has('retired.json') || station.departure())) {
       await reconcileRecovery(station);
     }
+    if (!wokeRuntime && waitForModel && command !== 'model-start' && station.settlement() && hasManagedModel(station)) {
+      await startInstalledModel(station);
+      wokeRuntime = true;
+    }
     return commands[command](station);
   });
   const keepMonitoring = ['monitor', 'program'].includes(command) && parsed.values.wait;
-  const waitForModel = ['resume', 'monitor', 'program'].includes(command) && parsed.values.wait;
   const waitForVisit = command === 'bridge-resolve' && parsed.values.wait && parsed.values.closure === undefined;
   const waitForBridge = waitForVisit || (parsed.values.wait &&
     (command === 'bridge-send' || (['return', 'model-send'].includes(command) && parsed.values.bridge !== undefined)));

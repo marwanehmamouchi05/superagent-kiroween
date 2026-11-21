@@ -253,9 +253,11 @@ Credentials, uploads, model training, publishing, purchases, recovery on a diffe
 2. WHEN the approved standby claims a newer epoch during a protected visit, THE Lighthouse SHALL fence the source and visitor from further execution and retain the same Passport and latest committed work.
 3. WHEN the old Station reconnects with a result from the superseded compute reservation, THE Lighthouse SHALL retain it as signed findings while preserving the active checkpoint.
 4. WHILE an external effect has an unresolved outcome, THE Lighthouse SHALL keep standby activation paused.
+5. WHEN an active visitor moves onward, THE new Visa SHALL fit within the sending visit and THE Lighthouse SHALL retain the original standby policy through each signed return.
 
 ### Requirement 17 — Model relocation and resident restart
 
 1. WHEN both owners approve settlement and the visitor requests matching weights, THE Bridge SHALL transfer the signed model's bytes and permit retry from the durable receiving offset.
 2. THE destination SHALL verify the complete file before installing it and check local inference before granting Citizenship.
-3. WHEN a standing resident is registered for Windows sign-in, THE Station SHALL resume its approved mission or ongoing job using its saved state and valid grants.
+3. WHEN a standing resident is registered with its operating system, THE Station SHALL resume its approved mission or ongoing job when the user task or service starts.
+4. WHEN a destination owner approves a local inference executable, THE Station SHALL start it using the installed model and authenticate the loopback service for the approved profile.

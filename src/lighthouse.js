@@ -3,8 +3,8 @@ import http from 'node:http';
 import https from 'node:https';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { requireApprovedRelease } from './airport.js';
-import { recordDigest } from './custody.js';
-import { advanceLedger, createLedger } from './lighthouse-ledger.js';
+import { MAX_HOPS, recordDigest, verifyCustody } from './custody.js';
+import { advanceLedger, createLedger, visitDepth } from './lighthouse-ledger.js';
 import { readMessage } from './lighthouse-wire.js';
 import { checkProtectedVisit, FINGERPRINT, verifyRecoveryPlan } from './recovery-policy.js';
 import { requireApprovedSuitcase } from './suitcase.js';
@@ -35,22 +35,52 @@ function verifySnapshot(snapshot, writer, passport, standby, visitorBox) {
   }
 }
 
-function openTrip(visaRecord, transferId, caller, passport, now) {
+function openTrip({ visa: visaRecord, transferId, hops }, caller, record, activeTrip, now) {
+  const passport = record.payload;
   const receiverKey = publicKeyFromWire(visaRecord?.payload?.receiverPublicKey, 'ed25519');
   const visa = requireVisa(visaRecord, receiverKey, { now });
   checkProtectedVisit(passport, visa);
   publicKeyFromWire(visa.receiverEncryptionKey, 'x25519');
-  if (visa.version !== 4 || caller !== visa.senderPublicKey || visa.agentId !== passport.agentId ||
+  const parent = activeTrip?.status === 'admitted' ? activeTrip : undefined;
+  if (visa.version !== (parent ? 5 : 4) || caller !== visa.senderPublicKey || visa.agentId !== passport.agentId ||
       visa.homePublicKey !== passport.issuerPublicKey || visa.controllerDigest !== passport.controllerDigest ||
       visa.job !== passport.job || visa.modelProfile !== passport.modelProfile ||
       canonical(visa.suitcase) !== canonical(passport.suitcase) ||
       !FINGERPRINT.test(transferId ?? '') || Date.parse(visa.expiresAt) > now + 60 * 60000) {
     throw new StationError('VISA', 'the protected departure does not match its signed Visa');
   }
+  if (parent && Date.parse(visa.expiresAt) > Date.parse(parent.expiresAt)) {
+    throw new StationError('VISA', 'an onward Visa must expire before its parent visit');
+  }
+  if (parent || hops !== undefined) {
+    const custody = verifyCustody(record, hops);
+    if (custody.holder !== caller || custody.head !== visa.head || hops.length + visitDepth(parent) + 2 > MAX_HOPS) {
+      throw new StationError('CUSTODY', 'the protected Visa needs matching custody and room for its returns');
+    }
+  }
+  for (let ancestor = parent; ancestor; ancestor = ancestor.parent) {
+    if (ancestor.receiverPublicKey === visa.receiverPublicKey) {
+      throw new StationError('VISA', 'an earlier visit requires an explicit return');
+    }
+  }
   return {
     status: 'reserved', transferId, visaId: recordDigest(visaRecord), expiresAt: visa.expiresAt,
     senderPublicKey: caller, receiverPublicKey: visa.receiverPublicKey, receiverBox: visa.receiverEncryptionKey,
   };
+}
+
+function ledgerView(passport, { rollbackSnapshot, ...ledger }) {
+  return { passport, ...ledger };
+}
+
+function canObserve(ledger, passport, caller) {
+  if ([ledger.holder, ledger.standby, passport.issuerPublicKey, ledger.lastTrip?.receiverPublicKey].includes(caller)) {
+    return true;
+  }
+  for (let trip = ledger.trip; trip; trip = trip.parent) {
+    if ([trip.senderPublicKey, trip.receiverPublicKey].includes(caller)) return true;
+  }
+  return false;
 }
 
 function save(identity, filename, record) {
@@ -133,22 +163,22 @@ function apply(identity, request, now, owners) {
     const report = identity.readEnvelope(lateFile(agentId, ledger.superseded), 'RECOVERY', 'late findings');
     return { status: 'reported', passport, ...verifySignedRecord(report, identity.publicKey) };
   }
-  if (op === 'observe' && [ledger.holder, ledger.standby, p.issuerPublicKey, trip?.receiverPublicKey].includes(caller)) {
-    return { passport, ...ledger };
+  if (op === 'observe' && canObserve(ledger, p, caller)) {
+    return ledgerView(passport, ledger);
   }
   if (caller !== ledger.holder && (op !== 'claim' || caller !== ledger.standby) &&
-      (op !== 'visit-cancel' || caller !== p.issuerPublicKey)) {
+      (op !== 'visit-cancel' || caller !== trip?.senderPublicKey)) {
     throw new StationError('FENCED', 'this Station no longer holds authority for this agent');
   }
   if (op === 'enroll') {
     if (caller !== ledger.holder || recordDigest(data.passport) !== recordDigest(passport)) {
       throw new StationError('FENCED', 'the existing enrollment has different authority');
     }
-    return { passport, ...ledger };
+    return ledgerView(passport, ledger);
   }
   const motion = { ...data, op };
   if (op === 'visit-open') {
-    motion.trip = openTrip(data.visa, data.transferId, caller, p, now);
+    motion.trip = openTrip(data, caller, passport, trip, now);
     verifySnapshot(data.snapshot, caller, p, standby, motion.trip.receiverBox);
   }
   if (op === 'visit-cancel') {
@@ -157,7 +187,7 @@ function apply(identity, request, now, owners) {
   }
   if (op === 'visit-return') {
     if (!FINGERPRINT.test(data.transferId ?? '')) throw new StationError('TRANSFER', 'invalid protected return ID');
-    verifySnapshot(data.snapshot, caller, p, standby);
+    verifySnapshot(data.snapshot, caller, p, standby, trip?.parent?.receiverBox);
   }
   if (op === 'commit') {
     verifySnapshot(data.snapshot, caller, p, standby, trip?.status === 'admitted' ? trip.receiverBox : undefined);
@@ -171,9 +201,9 @@ function apply(identity, request, now, owners) {
       epoch: next.epoch, revision: next.revision, id: next.ticket.id, kind: next.ticket.kind,
       ...(trip?.status === 'admitted' ? { visitorBox: trip.receiverBox } : {}),
     });
-    return { passport, ...next, authorization };
+    return { ...ledgerView(passport, next), authorization };
   }
-  return { passport, ...next };
+  return ledgerView(passport, next);
 }
 
 export function createLighthouseServer({ stateDir, tls, now = Date.now, ownerPins = [] }) {

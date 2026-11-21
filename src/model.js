@@ -49,15 +49,15 @@ export function createModel({
   if (!local) headers.Authorization = 'Bearer ' + key;
   return {
     profile,
-    ...(local ? { weights, name } : {}),
-    async summarize(note) {
+    ...(local ? { weights, name, endpoint: endpoint.href } : {}),
+    async summarize(note, { localApiKey } = {}) {
       let response;
       try {
         response = await fetchImpl(endpoint, {
           method: 'POST',
           redirect: 'error',
           signal: AbortSignal.timeout(20000),
-          headers,
+          headers: local && localApiKey ? { ...headers, Authorization: 'Bearer ' + localApiKey } : headers,
           body: JSON.stringify({
             model: name,
             messages: [

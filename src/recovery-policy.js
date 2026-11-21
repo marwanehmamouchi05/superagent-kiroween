@@ -124,7 +124,7 @@ export function verifyRecoveryPlan(passport) {
 
 export function checkProtectedVisit(passport, { senderPublicKey, receiverPublicKey, returnOnExpiry, settlement }) {
   const standby = verifyRecoveryPlan(passport);
-  if (!standby || senderPublicKey !== passport.issuerPublicKey || receiverPublicKey === standby.receiver ||
+  if (!standby || receiverPublicKey === standby.receiver || receiverPublicKey === passport.issuerPublicKey ||
       receiverPublicKey === senderPublicKey || !returnOnExpiry || settlement) {
     throw new StationError('RECOVERY', 'a protected visit needs an owner-approved return and a separate recovery standby');
   }

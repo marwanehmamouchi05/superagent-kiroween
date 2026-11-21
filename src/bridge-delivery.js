@@ -97,7 +97,7 @@ export async function returnOverBridge(station, { endpoint, pin }) {
   if (!station.departure() && !returnReason(station, visit)) {
     throw new StationError('VISA', 'return opens when the Visa expires or admission closes');
   }
-  const receiverKey = publicKeyFromWire(visit.homePublicKey, 'ed25519');
+  const receiverKey = publicKeyFromWire(visit.returnPublicKey ?? visit.homePublicKey, 'ed25519');
   if (pin !== undefined) requirePin(receiverKey, pin);
   const agentId = station.loadPassport().agentId;
   const bridgeEndpoint = endpointUrl(endpoint, 'Bridge');
@@ -114,7 +114,7 @@ function savedRecipient(station, departure, visaFile) {
     if (visit?.permit !== departure.visaId) {
       throw new StationError('VISA', 'the saved departure has no matching return permission');
     }
-    return publicKeyFromWire(visit.homePublicKey, 'ed25519');
+    return publicKeyFromWire(visit.returnPublicKey ?? visit.homePublicKey, 'ed25519');
   }
   const saved = departure.receiverPublicKey ?? departure.visitor;
   if (saved) return publicKeyFromWire(saved, 'ed25519');
