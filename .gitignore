@@ -1,0 +1,4 @@
+node_modules/
+*.tmp
+fixtures/project-notes/REPORT.md
+fixtures/visitor-notes/REPORT.md

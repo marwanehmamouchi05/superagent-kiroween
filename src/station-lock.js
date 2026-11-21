@@ -1,0 +1,37 @@
+import crypto from 'node:crypto';
+import net from 'node:net';
+import { realResolve, StationError } from './station.js';
+
+// Bind a local OS resource for the lifetime of each CLI command. The OS
+// releases it on process exit, including an interrupted run.
+export async function withStationLock(stateDir, operation) {
+  if (!stateDir) {
+    throw new StationError('CONFIG', 'state directory required: pass --state-dir or set SUPERAGENT_STATE_DIR');
+  }
+  let resolved;
+  try {
+    resolved = realResolve(stateDir);
+  } catch {
+    throw new StationError('CONFIG', 'state directory cannot be resolved');
+  }
+  const win = process.platform === 'win32';
+  const digest = crypto.createHash('sha256').update(win ? resolved.toLowerCase() : resolved).digest();
+  const address = win
+    ? { path: '\\\\.\\pipe\\superagent-' + digest.toString('hex') }
+    : { host: '127.0.0.1', port: 49152 + (digest.readUInt16BE(0) % 16384) };
+  const server = net.createServer((socket) => socket.destroy());
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen({ ...address, exclusive: true }, resolve);
+    });
+  } catch (error) {
+    const code = error.code === 'EADDRINUSE' ? 'BUSY' : 'LOCK';
+    throw new StationError(code, 'could not acquire the local Station lock');
+  }
+  try {
+    return await operation();
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}

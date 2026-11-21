@@ -1,0 +1,3 @@
+Destination risk assessment
+The rehearsal needs a second network connection available as a backup.
+All items in these notes are synthetic.

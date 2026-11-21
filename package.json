@@ -1,0 +1,14 @@
+{
+  "name": "superagent-station",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SuperAgent for Kiroween: local resident Station (first slice)",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test",
+    "station": "node src/cli.js"
+  }
+}

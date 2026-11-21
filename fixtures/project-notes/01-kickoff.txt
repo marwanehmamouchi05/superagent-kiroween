@@ -1,0 +1,3 @@
+Project Lantern kickoff
+Synthetic note. The team agreed on a three-phase plan for the demo project.
+Owner: Alex Example. Goal: a short status report.
