@@ -62,7 +62,15 @@ Run `bridge-listen` for an existing Station with its approved `--folder` and mod
 
 After exchanging the Passport and Visa, the source runs `depart --visa <file> --pin <receiver-fingerprint> --bridge <origin>`. The sender verifies the receiver's Station signature before preparing the departure. The receiver applies its existing Visa, Airport, and custody checks, then signs a receipt for the persisted arrival. Run `resume` or the approved job command on the receiving Station to start work.
 
-For an approved home return, use `return --bridge <home-origin>`. The visitor verifies the home Station from its signed arrival record. If a connection drops after departure, `bridge-send --bridge <origin>` retries the saved capsule. Add `--wait` to the return or retry command to wait for the receiving Bridge to come back. A recorded delivery can be acknowledged again, and the sender stores the verified receipt. Older departures without a saved receiver key can supply the original `--visa` on retry.
+For an approved home return, use `return --bridge <home-origin>`. The visitor verifies the home Station from its signed arrival record. A new direct departure saves the verified Bridge origin with the sealed capsule. After a connection drop or restart, `bridge-send` can retry that capsule using the saved origin. Supply `--bridge <origin>` if the address changed or the departure used a capsule file. Add `--wait` to return or retry when the receiving Bridge is temporarily unavailable. A recorded delivery can be acknowledged again, and the sender stores the verified receipt. Older departures without a saved receiver key can supply the original `--visa`.
+
+### Resolve an interrupted visit
+
+The source's `inspect` shows the capsule's transfer ID and whether the Station has a verified delivery receipt or has reclaimed a closed visit. Run `bridge-resolve` with the saved Bridge origin or supply `--bridge <receiver-origin>` to ask for the outcome without delivering the capsule again. An already-recorded arrival yields a receipt and keeps the source suspended. An unused offer can close when its Visa expires. Add `--wait` to wait for the receiving Bridge and a final outcome.
+
+The receiving Station records the closure before it signs the response, so later copies of the capsule cannot use that Visa. The source checks the receiver's closure against the exact Visa, Passport, and Station keys before restoring its original authority. It keeps the same checkpoint. Run the usual `resume` or approved job command to continue.
+
+The receiving owner can also run `visa-close --folder <approved-folder> --out <closure-file>` to close an unused offer early. Carry that record to the source and run `bridge-resolve --closure <closure-file>`. An older departure without a saved receiver key can supply its original `--visa`. A source that lacks a receipt or a signed closure stays suspended while the receiving Station is unavailable.
 
 ## Resume a resident at Windows sign-in
 

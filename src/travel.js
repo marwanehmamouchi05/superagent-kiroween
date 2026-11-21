@@ -9,6 +9,7 @@ import { FIXTURE_PROFILE } from './model.js';
 import { approveProgramBinding, confirmProgramBinding, validProgramBinding } from './program-access.js';
 import { extendsAlertHistory, readAlertLedger, validAlertHistory } from './log-monitor.js';
 import { requireApprovedSuitcase, screenSuitcase } from './suitcase.js';
+import { readVisitClosure } from './visit-closure.js';
 import {
   canonical,
   publicKeyFromWire,
@@ -78,13 +79,13 @@ function requireCustody(record, hops) {
   return custody;
 }
 
-function requireVisa(record, receiverKey) {
+function requireVisa(record, receiverKey, { allowExpired = false } = {}) {
   const visa = verifySignedRecord(record, receiverKey);
   const expires = Date.parse(visa.expiresAt);
   const policy = jobPolicy(visa.job);
   if (visa.type !== 'visa' || ![1, 2, 3].includes(visa.version) ||
       typeof visa.offerId !== 'string' || !UUID.test(visa.offerId) ||
-      !Number.isFinite(expires) || expires <= Date.now() || !policy ||
+      !Number.isFinite(expires) || (!allowExpired && expires <= Date.now()) || !policy ||
       canonical(visa.ops) !== canonical(policy.ops)) {
     throw new StationError('VISA', 'visa is invalid or expired');
   }
@@ -108,7 +109,7 @@ function requireVisa(record, receiverKey) {
   return visa;
 }
 
-function localTravel(station) {
+export function localTravel(station) {
   const visit = station.visit();
   return {
     passport: visit?.passport ?? station.readEnvelope('passport.json', 'IDENTITY', 'home passport'),
@@ -177,6 +178,9 @@ export function issueVisa(station, {
   let visa;
   if (station.has('offer.json')) {
     const offer = verifySignedRecord(station.readEnvelope('offer.json', 'VISA', 'offer'), station.publicKey);
+    if (offer.type === 'closed-offer') {
+      throw new StationError('VISA_CLOSED', 'this Station has closed its reserved Visa');
+    }
     const terms = requireVisa(offer.visa, station.publicKey);
     if (offer.type !== 'offer' || offer.folder !== folder || recordDigest(offer.passport) !== recordDigest(record) ||
         recordDigest(offer.hops ?? []) !== recordDigest(hops) || Boolean(terms.returnOnExpiry) !== returnOnExpiry) {
@@ -238,8 +242,8 @@ export function departureDestination(record, pin) {
   return { receiverKey, receiverFingerprint, visa };
 }
 
-export function prepareDeparture(station, { record, pin, settlement = false }) {
-  const { receiverFingerprint, visa } = departureDestination(record, pin);
+export function prepareDeparture(station, { record, pin, settlement = false, bridgeEndpoint }) {
+  const { receiverKey, receiverFingerprint, visa } = departureDestination(record, pin);
   if (Boolean(visa.settlement) !== settlement) {
     throw new StationError('VISA', 'the owner and destination must both approve a settlement trip');
   }
@@ -256,6 +260,11 @@ export function prepareDeparture(station, { record, pin, settlement = false }) {
     throw new StationError('VISA', 'this visa does not authorize this agent and destination');
   }
   const visaId = recordDigest(record);
+  if (readVisitClosure(station, receiverKey, {
+    visaId, agentId: passport.agentId, senderPublicKey: holder, receiverPublicKey: visa.receiverPublicKey,
+  })) {
+    throw new StationError('VISA_CLOSED', 'the approved destination closed this Visa');
+  }
   let sealed;
   const departure = station.departure();
   if (departure) {
@@ -292,6 +301,7 @@ export function prepareDeparture(station, { record, pin, settlement = false }) {
       visaId,
       receiverPublicKey: visa.receiverPublicKey,
       sealed,
+      ...(bridgeEndpoint ? { bridgeEndpoint } : {}),
       ...(pair ? {
         returnPrivateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }),
         visitor: visa.receiverPublicKey,
@@ -360,18 +370,100 @@ function verifySteps(mission, target) {
   }
 }
 
+function receivingOffer(station, { allowExpired = false } = {}) {
+  const offer = verifySignedRecord(station.readEnvelope('offer.json', 'VISA', 'offer'), station.publicKey);
+  if (offer.type === 'closed-offer' && !allowExpired) {
+    throw new StationError('VISA_CLOSED', 'the destination closed this Visa');
+  }
+  const visa = requireVisa(offer.visa, station.publicKey, { allowExpired });
+  if (!['offer', 'closed-offer'].includes(offer.type) ||
+      station.folderReal() !== offer.folder || visa.receiverPublicKey !== station.publicKeyB64) {
+    throw new StationError('VISA', 'the offer does not match this Station and folder');
+  }
+  const terms = {
+    visaId: recordDigest(offer.visa),
+    agentId: visa.agentId,
+    senderPublicKey: visa.senderPublicKey ?? visa.homePublicKey,
+    receiverPublicKey: visa.receiverPublicKey,
+  };
+  return { offer, visa, terms };
+}
+
+function openVisitCapsule(station, { offer, visa, terms }, sealed) {
+  const senderKey = publicKeyFromWire(visa.senderPublicKey ?? visa.homePublicKey, 'ed25519');
+  const receiverKey = crypto.createPrivateKey(fs.readFileSync(station.file('visit-key.pem')));
+  const transfer = openCapsule(sealed, receiverKey, senderKey);
+  const { passport } = requireCustody(transfer?.passport, transfer?.hops);
+  if (transfer.type !== 'travel' || transfer.visaId !== terms.visaId ||
+      recordDigest(transfer.passport) !== recordDigest(offer.passport) ||
+      passport.agentId !== visa.agentId || passport.issuerPublicKey !== visa.homePublicKey || passport.job !== visa.job ||
+      canonical(passport.suitcase) !== canonical(visa.suitcase) ||
+      passport.controllerDigest !== visa.controllerDigest || typeof transfer.controller !== 'string') {
+    throw new StationError('VISA', 'capsule does not match the approved visit');
+  }
+  if (visa.version >= 2) {
+    verifyHandoff(transfer.passport, offer.hops, transfer.hops, station.publicKeyB64, terms.visaId);
+  }
+  if (visa.returnOnExpiry) publicKeyFromWire(transfer.returnKey, 'x25519');
+  return { transfer, passport, senderKey };
+}
+
+function closeVisitOffer(station, { offer, terms }, reason) {
+  if (station.visit() || station.has('passport.json')) {
+    throw new StationError('VISA', 'a Station cannot close a Visa after the agent arrives');
+  }
+  if (offer.type === 'closed-offer') return offer.closure;
+  const closure = station.sign({
+    type: 'visit-closure', version: 1, ...terms, reason, closedAt: new Date().toISOString(),
+  });
+  // Replace the signed offer before replying. Every admission checks the offer type.
+  writeAtomic(station.file('offer.json'), JSON.stringify(station.sign({
+    ...offer, type: 'closed-offer', closure,
+  })), 0o600);
+  return closure;
+}
+
+export function closeVisa(station, { out } = {}) {
+  const filename = out === undefined ? undefined : requireOutput(station, out);
+  const inbound = receivingOffer(station, { allowExpired: true });
+  const closure = closeVisitOffer(station, inbound, 'operator');
+  if (filename) exportRecord(filename, closure);
+  return {
+    agentId: inbound.terms.agentId,
+    visaId: inbound.terms.visaId,
+    status: 'closed',
+    ...(filename ? { closureFile: filename } : {}),
+  };
+}
+
+export function resolveInboundVisit(station, capsule) {
+  const inbound = receivingOffer(station, { allowExpired: true });
+  const { offer, visa, terms: { agentId } } = inbound;
+  const current = station.visit();
+  if (current) {
+    if (current.transferId !== recordDigest(capsule) ||
+        recordDigest(current.passport) !== recordDigest(offer.passport)) {
+      throw new StationError('VISA', 'a different visit already occupies this Station');
+    }
+    return { agentId, arrivalStatus: 'recorded' };
+  }
+  openVisitCapsule(station, inbound, capsule);
+  if (offer.type === 'offer' && Date.parse(visa.expiresAt) > Date.now()) {
+    return { agentId, arrivalStatus: 'pending' };
+  }
+  const closure = closeVisitOffer(station, inbound, 'expired');
+  return { agentId, arrivalStatus: 'closed', closure };
+}
+
 export function arrive(station, { capsuleFile, capsule }) {
   station.assertNotDeparted();
   if (station.has('passport.json')) throw new StationError('VISA', 'a resident already occupies this Station');
-  const offer = verifySignedRecord(station.readEnvelope('offer.json', 'VISA', 'offer'), station.publicKey);
-  const visa = requireVisa(offer.visa, station.publicKey);
+  const inbound = receivingOffer(station);
+  const { offer, visa, terms: { visaId: permit } } = inbound;
   if (visa.shield) checkShield(visa.shield);
   const admission = station.admissionStatus();
   if (admission !== 'open' && !visa.returnOnExpiry) {
     throw new StationError('ADMISSION', 'destination is ' + admission + ' and there is no approved return route');
-  }
-  if (offer.type !== 'offer' || station.folderReal() !== offer.folder || visa.receiverPublicKey !== station.publicKeyB64) {
-    throw new StationError('VISA', 'the offer does not match this Station and folder');
   }
   let programUnavailable = false;
   try {
@@ -380,24 +472,9 @@ export function arrive(station, { capsuleFile, capsule }) {
     if (error.code !== 'PROGRAM' || !visa.returnOnExpiry || !visa.program) throw error;
     programUnavailable = true;
   }
-  const senderKey = publicKeyFromWire(visa.senderPublicKey ?? visa.homePublicKey, 'ed25519');
-  const receiverKey = crypto.createPrivateKey(fs.readFileSync(station.file('visit-key.pem')));
   const sealed = capsule ?? readRecord(capsuleFile);
-  const transfer = openCapsule(sealed, receiverKey, senderKey);
-  const { passport } = requireCustody(transfer?.passport, transfer?.hops);
+  const { transfer, passport, senderKey } = openVisitCapsule(station, inbound, sealed);
   station.assertModel(passport);
-  if (transfer.type !== 'travel' || transfer.visaId !== recordDigest(offer.visa) ||
-      recordDigest(transfer.passport) !== recordDigest(offer.passport) ||
-      passport.agentId !== visa.agentId || passport.issuerPublicKey !== visa.homePublicKey || passport.job !== visa.job ||
-      canonical(passport.suitcase) !== canonical(visa.suitcase) ||
-      passport.controllerDigest !== visa.controllerDigest || typeof transfer.controller !== 'string') {
-    throw new StationError('VISA', 'capsule does not match the approved visit');
-  }
-  const permit = recordDigest(offer.visa);
-  if (visa.version >= 2) {
-    verifyHandoff(transfer.passport, offer.hops, transfer.hops, station.publicKeyB64, permit);
-  }
-  if (visa.returnOnExpiry) publicKeyFromWire(transfer.returnKey, 'x25519');
   let bytes;
   let screening;
   try {
@@ -478,7 +555,7 @@ export function returnHome(station, { out }) {
   return { ...station.inspect(), capsuleFile: filename };
 }
 
-export function prepareReturn(station) {
+export function prepareReturn(station, { bridgeEndpoint } = {}) {
   const visit = station.visit();
   if (!visit?.returnKey || !visit.permit || station.settlement()) {
     throw new StationError('VISA', 'no return is approved for this visitor');
@@ -507,6 +584,7 @@ export function prepareReturn(station) {
     }, publicKeyFromWire(visit.returnKey, 'x25519'), station.privateKey);
     writeAtomic(station.file('departure.json'), JSON.stringify(station.sign({
       type: 'departure', returning: true, visaId: visit.permit, receiverPublicKey: visit.homePublicKey, sealed,
+      ...(bridgeEndpoint ? { bridgeEndpoint } : {}),
     })), 0o600);
   }
   return sealed;

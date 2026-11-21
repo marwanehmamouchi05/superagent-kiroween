@@ -73,3 +73,5 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 
 - [x] 48. Add an authenticated Bridge inbox and direct visit and return transport. Preserve the prepared capsule across connection failures and record the signed receiver acknowledgment.
 - [ ] 49. Verify direct delivery and duplicate receipts across physical devices during the final verification phase.
+- [x] 50. Resolve interrupted outbound visits against recorded arrival or signed Visa closure. Preserve the approved Bridge origin across source restarts and show verified handoff status. Restore source authority over the original checkpoint after a closed offer blocks late delivery.
+- [ ] 51. Verify interrupted resolution, closure-file recovery, and concurrent arrival and closure during the final verification phase.

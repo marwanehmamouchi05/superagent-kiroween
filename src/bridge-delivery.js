@@ -3,20 +3,26 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { connectBridge, createBridgeInboxServer } from './bridge-inbox-wire.js';
-import { recordDigest } from './custody.js';
+import { recordDigest, verifyCustody } from './custody.js';
+import { endpointUrl } from './recovery-policy.js';
 import { openStation, publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
+import { readVisitClosure, rememberVisitClosure } from './visit-closure.js';
 import {
-  arrive, departureDestination, prepareDeparture, prepareReturn, readRecord, reenter, requirePin, returnReason,
+  arrive, departureDestination, localTravel, prepareDeparture, prepareReturn, readRecord, reenter, requirePin,
+  resolveInboundVisit, returnReason,
 } from './travel.js';
 
 const RECEIPT_FILE = 'bridge-delivery.json';
 
-async function deliver(station, send, receiverKey, agentId, direction, capsule) {
-  const receipt = await send({ direction, capsule });
+function requireAgent(receipt, agentId) {
   if (receipt.agentId !== agentId) {
     throw new StationError('TRUST', 'Bridge receipt names a different Passport');
   }
+}
+
+function recordDelivery(station, receiverKey, agentId, direction, receipt) {
+  requireAgent(receipt, agentId);
   const delivered = {
     agentId,
     status: 'delivered',
@@ -31,23 +37,50 @@ async function deliver(station, send, receiverKey, agentId, direction, capsule) 
   return delivered;
 }
 
-function recordedDelivery(station, agentId, direction, capsule, receiverKey) {
+async function deliver(station, send, receiverKey, agentId, direction, capsule) {
+  const receipt = await send({ direction, capsule });
+  return recordDelivery(station, receiverKey, agentId, direction, receipt);
+}
+
+function recordedDelivery(station, agentId, direction, transferId, receiverKey) {
   if (!station.has(RECEIPT_FILE)) return;
   const record = station.readEnvelope(RECEIPT_FILE, 'TRANSFER', 'Bridge delivery receipt');
   if (!station.verifies(record) || record.payload.type !== 'bridge-delivery') {
     throw new StationError('TRANSFER', 'invalid signed Bridge delivery receipt');
   }
   const { type, ...delivery } = record.payload;
-  if (delivery.transferId === recordDigest(capsule) && delivery.direction === direction &&
-      delivery.agentId === agentId && delivery.receiverFingerprint === keyFingerprint(receiverKey) &&
-      delivery.status === 'delivered') return delivery;
+  if (delivery.transferId === transferId && delivery.direction === direction && delivery.agentId === agentId &&
+      delivery.status === 'delivered' && (!receiverKey || delivery.receiverFingerprint === keyFingerprint(receiverKey))) {
+    return delivery;
+  }
+}
+
+export function inspectBridge(station) {
+  const view = station.inspect();
+  const departure = station.departure()?.payload;
+  if (departure?.sealed) {
+    const transferId = recordDigest(departure.sealed);
+    const direction = departure.returning ? 'return' : 'visit';
+    const receipt = recordedDelivery(station, view.agentId, direction, transferId);
+    return {
+      ...view, transferId, direction,
+      handoffStatus: receipt ? 'delivered' : 'awaiting-receipt',
+      ...(departure.bridgeEndpoint ? { bridgeEndpoint: departure.bridgeEndpoint } : {}),
+      ...(receipt ? { receiverFingerprint: receipt.receiverFingerprint, arrivalStatus: receipt.arrivalStatus } : {}),
+    };
+  }
+  const authority = station.authority();
+  return authority?.closedVisaId
+    ? { ...view, handoffStatus: 'reclaimed', transferId: authority.closedTransferId, visaId: authority.closedVisaId }
+    : view;
 }
 
 export async function departOverBridge(station, { endpoint, visaFile, pin, settlement }) {
   const record = readRecord(visaFile);
   const { receiverKey } = departureDestination(record, pin);
-  const send = await connectBridge(endpoint, receiverKey);
-  const departure = prepareDeparture(station, { record, pin, settlement });
+  const bridgeEndpoint = endpointUrl(endpoint, 'Bridge');
+  const send = await connectBridge(bridgeEndpoint, receiverKey);
+  const departure = prepareDeparture(station, { record, pin, settlement, bridgeEndpoint });
   return deliver(station, send, receiverKey, departure.agentId, 'visit', departure.sealed);
 }
 
@@ -62,8 +95,9 @@ export async function returnOverBridge(station, { endpoint, pin }) {
   const receiverKey = publicKeyFromWire(visit.homePublicKey, 'ed25519');
   if (pin !== undefined) requirePin(receiverKey, pin);
   const agentId = station.loadPassport().agentId;
-  const send = await connectBridge(endpoint, receiverKey);
-  return deliver(station, send, receiverKey, agentId, 'return', prepareReturn(station));
+  const bridgeEndpoint = endpointUrl(endpoint, 'Bridge');
+  const send = await connectBridge(bridgeEndpoint, receiverKey);
+  return deliver(station, send, receiverKey, agentId, 'return', prepareReturn(station, { bridgeEndpoint }));
 }
 
 function savedRecipient(station, departure, visaFile) {
@@ -96,13 +130,88 @@ export async function resendOverBridge(station, { endpoint, pin, visaFile }) {
   if (pin !== undefined) requirePin(receiverKey, pin);
   const agentId = station.loadPassport().agentId;
   const direction = departure.returning ? 'return' : 'visit';
-  const recorded = recordedDelivery(station, agentId, direction, departure.sealed, receiverKey);
+  const recorded = recordedDelivery(station, agentId, direction, recordDigest(departure.sealed), receiverKey);
   if (recorded) return recorded;
-  const send = await connectBridge(endpoint, receiverKey);
+  const send = await connectBridge(endpoint ?? departure.bridgeEndpoint, receiverKey);
   return deliver(station, send, receiverKey, agentId, direction, departure.sealed);
 }
 
+function reclaimVisit(station, { departure, receiverKey, terms, closure, transferId }) {
+  const { passport, hops } = localTravel(station);
+  if (station.has('retired.json') || verifyCustody(passport, hops).holder !== station.publicKeyB64) {
+    throw new StationError('CUSTODY', 'this Station cannot restore the original custody');
+  }
+  const checkpoint = station.requireCheckpoint(station.loadPassport());
+  const proof = rememberVisitClosure(station, closure, receiverKey, terms);
+  // Keep the checkpoint in place. The closure is saved before consuming this exact departure.
+  writeAtomic(station.file('authority.json'), JSON.stringify(station.sign({
+    ...station.authority(),
+    type: 'authority',
+    consumesDeparture: recordDigest(departure),
+    hops,
+    closedVisaId: terms.visaId,
+    closedTransferId: transferId,
+    closureDigest: recordDigest(proof),
+  })), 0o600);
+  return {
+    agentId: terms.agentId, missionId: checkpoint.missionId,
+    visaId: terms.visaId, transferId, status: 'reclaimed',
+  };
+}
+
+export async function resolveBridgeVisit(station, { endpoint, pin, visaFile, closureFile }) {
+  if (endpoint !== undefined && closureFile !== undefined) {
+    throw new StationError('CONFIG', 'choose a Bridge origin or a signed closure file');
+  }
+  const departure = station.departure();
+  if (!departure) {
+    const authority = station.authority();
+    if (authority?.closedVisaId) {
+      const { agentId, missionId } = station.inspect();
+      return {
+        agentId, missionId, visaId: authority.closedVisaId,
+        transferId: authority.closedTransferId, status: 'reclaimed',
+      };
+    }
+  }
+  const saved = departure?.payload;
+  if (!saved?.sealed || saved.returning) {
+    throw new StationError('TRANSFER', 'this Station has no outbound visit to resolve');
+  }
+  const receiverKey = savedRecipient(station, saved, visaFile);
+  if (pin !== undefined) requirePin(receiverKey, pin);
+  const agentId = station.loadPassport().agentId;
+  const transferId = recordDigest(saved.sealed);
+  const terms = {
+    visaId: saved.visaId, agentId, senderPublicKey: station.publicKeyB64,
+    receiverPublicKey: receiverKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+  };
+  const delivered = recordedDelivery(station, agentId, 'visit', transferId, receiverKey);
+  if (delivered) return delivered;
+
+  const closure = closureFile === undefined
+    ? readVisitClosure(station, receiverKey, terms)
+    : readRecord(closureFile);
+  if (closure !== undefined) {
+    return reclaimVisit(station, { departure, receiverKey, terms, closure, transferId });
+  }
+  const origin = endpoint ?? saved.bridgeEndpoint;
+  if (origin === undefined) {
+    throw new StationError('CONFIG', 'provide the receiving Bridge origin or a signed closure file');
+  }
+  const send = await connectBridge(origin, receiverKey);
+  const response = await send({ direction: 'resolve', capsule: saved.sealed });
+  requireAgent(response, agentId);
+  if (response.arrivalStatus === 'recorded') return recordDelivery(station, receiverKey, agentId, 'visit', response);
+  if (response.arrivalStatus === 'pending') return { agentId, transferId, status: 'pending' };
+  if (response.arrivalStatus !== 'closed' || !response.closure) {
+    throw new StationError('TRANSFER', 'the Bridge did not return a valid visit outcome');
+  }
+  return reclaimVisit(station, { departure, receiverKey, terms, closure: response.closure, transferId });
+}
+
 function receiveAtStation(station, { direction, capsule }) {
+  if (direction === 'resolve') return resolveInboundVisit(station, capsule);
   const transferId = recordDigest(capsule);
   if (direction === 'visit') {
     const visit = station.visit();

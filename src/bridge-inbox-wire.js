@@ -11,7 +11,7 @@ import { recordDigest } from './custody.js';
 import { endpointUrl } from './recovery-policy.js';
 import { StationError } from './station.js';
 
-const DIRECTIONS = new Set(['visit', 'return']);
+const DIRECTIONS = new Set(['visit', 'return', 'resolve']);
 const NONCE_RE = /^[0-9a-f]{64}$/;
 const CODE_RE = /^[A-Z0-9_]{1,40}$/;
 
@@ -120,7 +120,7 @@ export async function connectBridge(endpoint, receiverKey) {
 
   return async function send({ direction, capsule } = {}) {
     if (!DIRECTIONS.has(direction)) {
-      throw new StationError('TRANSFER', 'direction must be visit or return');
+      throw new StationError('TRANSFER', 'choose a visit, return, or resolution');
     }
     if (!isCapsuleEnvelope(capsule)) {
       throw new StationError('TRANSFER', 'provide a sealed capsule to deliver');
@@ -146,8 +146,9 @@ export async function connectBridge(endpoint, receiverKey) {
       const code = typeof payload.code === 'string' && CODE_RE.test(payload.code) ? payload.code : 'TRANSFER';
       throw new StationError(code, 'the Bridge rejected the transfer');
     }
+    const receiptType = direction === 'resolve' ? 'bridge-resolution' : 'bridge-receipt';
     if (
-      payload.type !== 'bridge-receipt' ||
+      payload.type !== receiptType ||
       typeof payload.agentId !== 'string' ||
       typeof payload.arrivalStatus !== 'string'
     ) {
@@ -245,13 +246,14 @@ export function createBridgeInboxServer({ tls, sign, receive } = {}) {
         return reject('TRANSFER');
       }
       return signed({
-        type: 'bridge-receipt',
+        type: direction === 'resolve' ? 'bridge-resolution' : 'bridge-receipt',
         version: 1,
         nonce,
         direction,
         transferId,
         agentId: outcome.agentId,
         arrivalStatus: outcome.arrivalStatus,
+        ...(direction === 'resolve' && outcome.closure ? { closure: outcome.closure } : {}),
       });
     } catch {
       if (!res.headersSent) unsigned(500, 'the Bridge could not handle the request');
