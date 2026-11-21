@@ -4,6 +4,8 @@ import path from 'node:path';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { recordDigest } from './custody.js';
 import { inspectModelHost, installModel } from './model-package.js';
+import { jobPolicy } from './job-policy.js';
+import { confirmProgramBinding } from './program-access.js';
 import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { exportRecord, readRecord, requireOutput } from './travel.js';
 
@@ -164,10 +166,12 @@ export async function naturalize(station, { approved }) {
   station.executionGrant(passport);
   const folder = station.folderReal();
   if (folder !== visit.folder) deny('the residence folder differs from the approved visit');
+  confirmProgramBinding(folder, jobPolicy(passport.job).program, visit.program);
   station.ensureGrant('residence-grant.json', 'residence', passport, 'RESIDENCE', {});
   station.ensureGrant('governor-grant.json', 'governor', passport, 'GOVERNOR', {
     folder, ops: visit.ops,
     ...(passport.suitcase ? { suitcase: passport.suitcase } : {}),
+    ...(visit.program ? { program: visit.program } : {}),
   });
   writeAtomic(station.file('citizenship.json'), JSON.stringify(station.sign({
     type: 'citizenship', agentId: passport.agentId, missionId: checkpoint.missionId,

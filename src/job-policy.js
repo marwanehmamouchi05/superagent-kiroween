@@ -27,6 +27,14 @@ const logGuard = Object.freeze({
   ops: Object.freeze(['log-snapshot']),
   suitcase: 'log-watch',
 });
+const programJob = Object.freeze({
+  controller: fileURLToPath(new URL('../controller/program.js', import.meta.url)),
+  digest: 'f3d13dde261855b347ccf0a575738c68fd799837fee2810fe5d80f9a98f1b675',
+  ops: Object.freeze(['program']),
+  suitcase: 'program-kit',
+  program: 'framehouse',
+});
+const programJobs = new Set(['interface-designer', 'game-rival', 'studio-governor']);
 
 const fieldJobs = {
   delivery: Object.freeze({ op: 'create', path: 'First SuperAgent Journey.txt' }),
@@ -40,6 +48,7 @@ export function jobPolicy(job) {
   if (job === 'librarian') return librarian;
   if (job === 'server-setup') return serverSetup;
   if (job === 'log-guard') return logGuard;
+  if (programJobs.has(job)) return programJob;
   if (!Object.hasOwn(fieldJobs, job)) return undefined;
   const target = fieldJobs[job];
   return { controller: fieldController, digest: fieldDigest, target, ops: [target.op] };

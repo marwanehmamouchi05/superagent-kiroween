@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Framehouse Studio</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/workbench.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="wordmark" href="#studio"><span class="frame" aria-hidden="true"></span>Framehouse</a>
+    <nav aria-label="Workspace">
+      <a href="#studio" aria-current="page">Studio</a>
+      <a href="#game">Relay Run</a>
+    </nav>
+    <span class="connection" id="connection">Connecting</span>
+  </header>
+  <main>
+    <section id="studio">
+      <header class="view-header">
+        <div>
+          <p class="subhead">Production workspace</p>
+          <h1 id="workbench-title">Production queue</h1>
+          <p id="workbench-summary">Loading studio work.</p>
+        </div>
+        <span class="agent-label" id="layout-author" hidden>Arranged by SuperAgent</span>
+      </header>
+      <div id="boards" class="boards"></div>
+    </section>
+    <section id="game" hidden>
+      <header class="view-header game-heading">
+        <div>
+          <p class="subhead">Studio playtest</p>
+          <h1>Relay Run</h1>
+          <p>Get the courier to the exit before the rival reaches it.</p>
+        </div>
+      </header>
+      <div class="playtest">
+        <div id="game-board" class="game-board" aria-label="Relay Run game board"></div>
+        <aside class="game-panel">
+          <div>
+            <h2>Choose a rival</h2>
+            <div class="mode-picker">
+              <button type="button" data-mode="classic">Classic</button>
+              <button type="button" data-mode="superagent">SuperAgent</button>
+            </div>
+          </div>
+          <p id="game-turn" class="game-turn" aria-live="polite"></p>
+          <div class="legend"><span class="courier">Courier</span><span class="rival">Rival</span><span class="exit">Exit</span></div>
+          <p id="game-count" class="quiet"></p>
+          <button id="restart" type="button" class="restart">Restart playtest</button>
+          <p id="game-error" class="error" role="status"></p>
+        </aside>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

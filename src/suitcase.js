@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { canonical, StationError } from './station.js';
+import { jobPolicy } from './job-policy.js';
 
 const MAX_FILE_BYTES = 32 * 1024;
 const releases = new Map([
@@ -28,6 +29,12 @@ const releases = new Map([
     files: ['detect.mjs', 'policy.json'],
     digest: '07691bb490436e9356680c3aba831fa5c99cf4c8afadcf381814d81d85e20cae',
   }],
+  ['program-kit', {
+    jobs: ['interface-designer', 'game-rival', 'studio-governor'],
+    version: 1,
+    files: ['plan.mjs', 'policy.json'],
+    digest: 'bcd18113f89d1259b29efd9bed22d323fea2ce5f045588bb016a4fc6c0cf4484',
+  }],
 ]);
 
 export function suitcaseDigest(bundle) {
@@ -35,9 +42,9 @@ export function suitcaseDigest(bundle) {
 }
 
 export function requireApprovedSuitcase(descriptor, job) {
-  if (descriptor === undefined && !['librarian', 'server-setup', 'log-guard'].includes(job)) return;
+  if (descriptor === undefined && !jobPolicy(job)?.suitcase) return;
   const release = releases.get(descriptor?.id);
-  if (!release || release.job !== job || descriptor.version !== release.version ||
+  if (!acceptsJob(release, job) || descriptor.version !== release.version ||
       descriptor.digest !== release.digest || Object.keys(descriptor).length !== 3) {
     throw new StationError('SUITCASE', 'the suitcase is outside the approved release or job');
   }
@@ -46,7 +53,7 @@ export function requireApprovedSuitcase(descriptor, job) {
 
 export function makeSuitcase(id, job) {
   const release = releases.get(id);
-  if (!release || release.job !== job) throw new StationError('SUITCASE', 'choose a suitcase approved for the job');
+  if (!acceptsJob(release, job)) throw new StationError('SUITCASE', 'choose a suitcase approved for the job');
   const entries = release.files.map((name) => {
     const file = new URL('../suitcases/' + id + '/' + name, import.meta.url);
     const content = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
@@ -56,6 +63,10 @@ export function makeSuitcase(id, job) {
   const bundle = { id, version: release.version, entries };
   screenSuitcase(descriptor, job, bundle);
   return { descriptor, bundle };
+}
+
+function acceptsJob(release, job) {
+  return Boolean(release && (release.jobs ? release.jobs.includes(job) : release.job === job));
 }
 
 export function screenSuitcase(descriptor, job, bundle) {
@@ -116,4 +127,9 @@ export async function loadFileFinder(descriptor, job, bundle) {
 export async function loadLogDetector(descriptor, job, bundle) {
   const { execute, policy } = await loadTool(descriptor, job, bundle, 'evaluateLogs');
   return (snapshot) => execute(snapshot, policy);
+}
+
+export async function loadProgramPlanner(descriptor, job, bundle) {
+  const { execute, policy } = await loadTool(descriptor, job, bundle, 'planProgram');
+  return (role, snapshot) => execute(role, snapshot, policy);
 }

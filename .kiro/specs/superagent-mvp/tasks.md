@@ -58,3 +58,13 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [x] 38. Kiro IDE implemented the carried log detector, audit policy, and 12 focused tests. The Station reads only the approved audit logs, emits signed incident reports, and retains their history through travel.
 - [x] 39. Correlate a login sequence across log rotation and identify two unapproved events with the Ubuntu network detached. The guard reported all four in 21–101 ms with zero false positives and zero model calls. An identical Windows snapshot detector reported all four after reconnection in 24.6–25.7 seconds. Individual-record rules caught two. The same agent returned the four reports after its Visa expired.
 - [x] 40. Verify continuous monitoring across two watch windows. Run all 104 automated checks on both Windows and Ubuntu.
+
+## Program integration
+
+- [x] 41. Kiro IDE implemented the portable layout, game rival, and studio planners, then revised the rival to intercept the courier. The integration preserves the scripted route for both opponents.
+- [x] 42. Bind program authority to the signed Visa or Governor grant and to the registered destination instance. Reject unrelated roles and authenticate each local program action.
+- [x] 43. Verify named-program travel from Windows to Ubuntu without a preinstalled suitcase. With the guest link detached, verify the live layout, six-move capture versus eight-move escape, and the studio report and recovery.
+- [x] 44. Verify that a studio citizen can issue a staff brief with its local profile after Visa expiry in the automated settlement test.
+- [x] 45. Verify the same studio resident and its saved program grant across a real guest reboot. With the network detached, the resident used the installed verified Qwen weights to report the export queue outage and recovery without operator commands between events.
+- [x] 46. Check the live workbench layout in the browser at desktop and phone widths. Run 139 automated checks on each of Windows and Ubuntu.
+- [x] 47. Verify that a service setup visitor can restart the service after a guest reboot under the same active Visa, with the same installed bytes and service response.

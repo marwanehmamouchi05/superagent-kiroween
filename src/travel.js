@@ -6,6 +6,7 @@ import { appendCustody, recordDigest, verifyCustody } from './custody.js';
 import { jobPolicy } from './job-policy.js';
 import { MAX_CONTROLLER_BYTES, checkShield, requireApprovedRelease, runtimeShield, screenController } from './airport.js';
 import { FIXTURE_PROFILE } from './model.js';
+import { approveProgramBinding, confirmProgramBinding, validProgramBinding } from './program-access.js';
 import { extendsAlertHistory, readAlertLedger, validAlertHistory } from './log-monitor.js';
 import { requireApprovedSuitcase, screenSuitcase } from './suitcase.js';
 import {
@@ -101,6 +102,9 @@ function requireVisa(record, receiverKey) {
     throw new StationError('VISA', 'visa has an invalid destination Shield');
   }
   requireApprovedSuitcase(visa.suitcase, visa.job);
+  if (!validProgramBinding(visa.program, policy.program)) {
+    throw new StationError('VISA', 'the Visa must name the approved program instance');
+  }
   return visa;
 }
 
@@ -134,7 +138,7 @@ export function exportPassport(station, { out }) {
 }
 
 export function issueVisa(station, {
-  passportFile, pin, out, minutes = 30, returnOnExpiry = false, settlement = false, suitcase,
+  passportFile, pin, out, minutes = 30, returnOnExpiry = false, settlement = false, suitcase, program,
 }) {
   const filename = requireOutput(station, out);
   const admission = station.admissionStatus();
@@ -168,6 +172,7 @@ export function issueVisa(station, {
   }
   const folder = station.folderReal();
   if (!fs.statSync(folder).isDirectory()) throw new StationError('VISA', 'approve an existing folder');
+  const binding = approveProgramBinding(folder, policy.program, program);
 
   let visa;
   if (station.has('offer.json')) {
@@ -177,7 +182,9 @@ export function issueVisa(station, {
         recordDigest(offer.hops ?? []) !== recordDigest(hops) || Boolean(terms.returnOnExpiry) !== returnOnExpiry) {
       throw new StationError('VISA', 'the Station already reserved a different visit');
     }
-    if (Boolean(terms.settlement) !== settlement) throw new StationError('VISA', 'existing Visa has different settlement terms');
+    if (Boolean(terms.settlement) !== settlement || canonical(terms.program) !== canonical(binding)) {
+      throw new StationError('VISA', 'existing Visa has different settlement or program terms');
+    }
     visa = offer.visa;
   } else {
     const pair = crypto.generateKeyPairSync('x25519');
@@ -192,6 +199,7 @@ export function issueVisa(station, {
       controllerDigest: passport.controllerDigest,
       ...(passport.job === undefined ? {} : { job: passport.job }),
       ...(passport.suitcase ? { suitcase: passport.suitcase } : {}),
+      ...(binding ? { program: binding } : {}),
       modelProfile: passport.modelProfile ?? FIXTURE_PROFILE,
       receiverPublicKey: station.publicKeyB64,
       receiverEncryptionKey: pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
@@ -353,6 +361,13 @@ export function arrive(station, { capsuleFile }) {
   if (offer.type !== 'offer' || station.folderReal() !== offer.folder || visa.receiverPublicKey !== station.publicKeyB64) {
     throw new StationError('VISA', 'the offer does not match this Station and folder');
   }
+  let programUnavailable = false;
+  try {
+    confirmProgramBinding(offer.folder, jobPolicy(visa.job).program, visa.program);
+  } catch (error) {
+    if (error.code !== 'PROGRAM' || !visa.returnOnExpiry || !visa.program) throw error;
+    programUnavailable = true;
+  }
   const senderKey = publicKeyFromWire(visa.senderPublicKey ?? visa.homePublicKey, 'ed25519');
   const receiverKey = crypto.createPrivateKey(fs.readFileSync(station.file('visit-key.pem')));
   const sealed = readRecord(capsuleFile);
@@ -418,6 +433,8 @@ export function arrive(station, { capsuleFile }) {
     folder: offer.folder,
     ops: visa.ops,
     ...(visa.suitcase ? { suitcase: visa.suitcase } : {}),
+    ...(visa.program ? { program: visa.program } : {}),
+    ...(programUnavailable ? { programUnavailable: true } : {}),
     transferId,
     screening,
     ...(visa.version >= 2 ? { hops: transfer.hops } : {}),
@@ -431,6 +448,15 @@ export function arrive(station, { capsuleFile }) {
 export function returnReason(station, visit) {
   if (Date.parse(visit.expiresAt) <= Date.now()) return 'expired';
   const admission = station.admissionStatus();
+  if (admission === 'open' && visit.program) {
+    if (visit.programUnavailable) return 'unsafe';
+    try {
+      confirmProgramBinding(visit.folder, jobPolicy(visit.passport.payload.job).program, visit.program);
+    } catch (error) {
+      if (error.code !== 'PROGRAM') throw error;
+      return 'unsafe';
+    }
+  }
   return admission === 'open' ? undefined : admission;
 }
 

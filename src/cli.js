@@ -8,6 +8,8 @@ import { withStationLock } from './station-lock.js';
 import { arrive, depart, exportPassport, issueVisa, reenter, returnHome, returnReason } from './travel.js';
 import { buildRecoveryPlan, prepareStandby } from './recovery-policy.js';
 import { pulseRecovery, recover, releaseRecovery } from './recovery.js';
+import { grantResidentProgram } from './program-access.js';
+import { runProgram } from './program-work.js';
 
 const USAGE = `Usage: node src/cli.js <command> [options]
 
@@ -17,6 +19,8 @@ Commands:
   inspect   Print agent ID, controller digest, and checkpoint progress
   find      Search the librarian's approved folders for a file by its contents
   monitor   Report incidents from the log guard's approved audit logs
+  program   Work inside the application named by the Station grant
+  program-approve   Approve a local application for a resident job
   identity  Print or create a Station identity for owner approval
   standby   Approve this Station as a recovery destination for one owner
   recover   Restore the latest Bridge checkpoint to the approved standby
@@ -49,7 +53,7 @@ Options:
   --pin <sha256>      Other Station's verified public-key fingerprint
   --minutes <n>      Visa duration from 1 to 60 minutes (default: 30)
   --return-on-expiry  Approve return to the home Station when the Visa expires
-  --wait             Wait for return or takeover, renew a lease, or keep monitoring logs
+  --wait             Wait for return or takeover, renew a lease, or keep watching
   --status <policy>   Set the Station to open, occupied, or unsafe
   --settlement       Approve a model settlement trip (both Visa and departure)
   --asset <file>     Owner-approved source GGUF for a model offer or dispatch
@@ -59,8 +63,9 @@ Options:
   --approve          Explicit operator approval for naturalization or birth
   --birth-permit <file>  Original owner's signed approval for one child
   --run              Start local execution after a successful arrival
-  --job <name>       Start a report, field job, librarian, log-guard, or server-setup job
+  --job <name>       Start a scoped report, field, or program job
   --suitcase <name>  Pack or explicitly admit a published tool release
+  --program <name>  Approve a named program on a Visa or resident grant
   --query <text>     Describe the file to find (find)
   --seconds <n>     Log monitoring duration from 1 to 600 seconds
   --poll-ms <n>     Log monitoring interval from 50 to 5000 milliseconds
@@ -102,6 +107,7 @@ try {
       run: { type: 'boolean' },
       job: { type: 'string' },
       suitcase: { type: 'string' },
+      program: { type: 'string' },
       query: { type: 'string' },
       seconds: { type: 'string' },
       'poll-ms': { type: 'string' },
@@ -144,6 +150,10 @@ const commands = {
     pollMs: Number(parsed.values['poll-ms'] ?? 100),
     notify: (report) => process.stdout.write('alert: ' + JSON.stringify(report) + '\n'),
   }),
+  program: runProgram,
+  'program-approve': (station) => grantResidentProgram(station, {
+    program: parsed.values.program, approved: parsed.values.approve,
+  }),
   identity: (station) => ({ stationId: station.stationId, stationFingerprint: keyFingerprint(station.publicKey) }),
   standby: (station) => prepareStandby(station, {
     pin: parsed.values.pin, job: parsed.values.job, out: parsed.values.out,
@@ -166,6 +176,7 @@ const commands = {
     returnOnExpiry: parsed.values['return-on-expiry'],
     settlement: parsed.values.settlement,
     suitcase: parsed.values.suitcase,
+    program: parsed.values.program,
   }),
   depart: (station) => depart(station, {
     visaFile: parsed.values.visa, pin: parsed.values.pin, out: parsed.values.out, settlement: parsed.values.settlement,
@@ -248,7 +259,7 @@ try {
   const run = () => withStationLock(stateDir, () => {
     return commands[command](openStation(stationOptions));
   });
-  const keepMonitoring = command === 'monitor' && parsed.values.wait;
+  const keepMonitoring = ['monitor', 'program'].includes(command) && parsed.values.wait;
   for (;;) {
     let result;
     try {
@@ -260,8 +271,10 @@ try {
       await delay(500);
       continue;
     }
-    for (const [key, value] of Object.entries(result)) {
-      process.stdout.write(`${key}: ${Array.isArray(value) ? value.join(', ') : value}\n`);
+    if (!keepMonitoring || command !== 'program' || result.applied) {
+      for (const [key, value] of Object.entries(result)) {
+        process.stdout.write(`${key}: ${Array.isArray(value) ? value.join(', ') : value}\n`);
+      }
     }
     if (!keepMonitoring) break;
     await delay(100); // Release the local Station lock between monitoring windows.

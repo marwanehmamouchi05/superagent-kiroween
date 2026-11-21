@@ -484,6 +484,7 @@ class Station {
       throw new StationError('ADMISSION', 'the Station has paused the agent because it is ' + admission);
     }
     if (guest && !settled) {
+      if (visit.programUnavailable) throw new StationError('PROGRAM', 'the approved program became unavailable before arrival');
       if (visit.passport.payload.agentId !== passport.agentId || Date.parse(visit.expiresAt) <= Date.now()) {
         throw new StationError('VISA', 'visa expired or issued for another agent');
       }
@@ -695,6 +696,12 @@ class Station {
     const bytes = readController(this.controllerFile(passport.job));
     screenController(bytes, passport);
     const mod = await import('data:text/javascript;base64,' + bytes.toString('base64'));
+    if (jobPolicy(passport.job).program) {
+      if (typeof mod.nextAction !== 'function' || typeof mod.receipt !== 'function') {
+        throw new StationError('IDENTITY', 'program controller is incompatible');
+      }
+      return mod;
+    }
     if (passport.job === 'log-guard') {
       if (typeof mod.watchRequest !== 'function' || typeof mod.receipt !== 'function') {
         throw new StationError('IDENTITY', 'log guard controller is incompatible');
@@ -775,6 +782,7 @@ class Station {
         : identity.job === 'librarian' ? ['lookup.txt']
         : identity.job === 'server-setup' ? ['setup.txt']
         : identity.job === 'log-guard' ? ['security.jsonl.txt']
+        : policy.program ? ['program.txt']
         : gate.run({ op: 'list', path: '.' }).data.filter((n) => n.endsWith('.txt'));
       if (notes.length < 1 || notes.length > MAX_NOTES) {
         throw new StationError('VALIDATION', `fixture folder must hold 1 to ${MAX_NOTES} .txt notes`);
@@ -955,7 +963,8 @@ class Station {
     const settled = this.settlement();
     const status = this.has('retired.json') ? 'retired' : this.departure() ? 'departed'
       : visit && !visit.recovered && !settled && Date.parse(visit.expiresAt) <= Date.now() ? 'expired'
-      : admission === 'unsafe' || (visit && !visit.recovered && !settled && admission === 'occupied') ? 'paused'
+      : admission === 'unsafe' || (visit && !visit.recovered && !settled &&
+          (admission === 'occupied' || visit.programUnavailable)) ? 'paused'
       : cp.complete ? 'complete' : 'in-progress';
     return {
       ...this.summary(cp, status),
@@ -967,10 +976,12 @@ class Station {
       ...(settled ? { residence: 'standing', citizenshipStation: settled.stationId } : {}),
       ...(visit?.shield ? { platform: visit.shield.platform, architecture: visit.shield.architecture } : {}),
       ...(visit?.screening ? { airportScreening: visit.screening.policy } : {}),
+      ...(visit?.program ? { program: visit.program.id, programInstance: visit.program.instance } : {}),
     };
   }
 
   async run(startCp, { gate, controller, passport, managed }, maxSteps) {
+    if (jobPolicy(passport.job).program) return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-program');
     if (startCp.job === 'librarian') {
       return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-query');
     }

@@ -100,6 +100,9 @@ The Passport binds the published suitcase fingerprint, and the destination expli
 | `librarian` | `file-finder` | Search an approved folder and its subfolders for text files |
 | `server-setup` | `service-setup` | Install and verify the carried Field Notes service in an approved folder |
 | `log-guard` | `log-watch` | Correlate approved audit files and emit signed incident alerts |
+| `interface-designer` | `program-kit` | Reorganize the Framehouse studio workbench |
+| `game-rival` | `program-kit` | Control the rival in an approved Relay Run playtest |
+| `studio-governor` | `program-kit` | Supervise studio services and post staff briefs |
 
 Select a job with `start --job <job> --suitcase <release>`, and include `--suitcase <release>` on the destination's `visa` command. The guard can still use its built-in baseline with no suitcase. The librarian, server setup, and log guard jobs pack their respective releases by default.
 
@@ -141,6 +144,32 @@ The full encrypted return capsule was 4,324 bytes and restored the same Passport
 
 Use `node scripts/stream-security-fixture.mjs <empty-log-folder> fixtures/security-watch/incident-plan.json` to replay the fixture. Run `node scripts/compare-security-watch.mjs baseline <evidence-folder>` as soon as the remote collector receives the two logs and save its JSON as `remote-report.json`. The `compare` mode checks the signed ledger against the destination Visa, the live and repeat output, the interruption interval, the snapshot hashes, and the labels.
 
+## Work inside a named program
+
+Framehouse is a runnable studio workbench with an original game, Relay Run. Each SuperAgent program job can act in one approved instance of that application. The target remains bound to the signed Visa or Governor grant. The suitcase carries the planner, while the destination exposes the specific state and actions that planner can use.
+
+```powershell
+node examples/framehouse/server.js --folder $programFolder
+```
+
+Open the printed loopback address. To try a resident interface designer, use a separate Station state directory and the same program folder.
+
+```powershell
+node src/cli.js start --job interface-designer --state-dir $state --folder $programFolder
+node src/cli.js program-approve --program framehouse --approve --state-dir $state --folder $programFolder
+node src/cli.js program --state-dir $state --folder $programFolder
+```
+
+For a visitor, the receiving owner adds `--program framehouse --suitcase program-kit` to `visa` and approves the Framehouse folder. The same Passport carries the authorized planner to the target. The application authenticates local requests, checks the job and the expected program revision, and recognizes retries of completed actions. If the approved instance changed before arrival, a visitor with a return route can go home with its checkpoint.
+
+- The interface designer moves awaiting reviews to the top, rearranges the entire panel order, and switches to larger review cards and rows. The live browser shows the new layout without a reload.
+- For Relay Run, approve `game-rival`, choose **SuperAgent** in the game, then run `program --wait`. The game asks the travelling planner to take legal rival turns. An absent rival falls back to the classic patrol after four seconds.
+- The `studio-governor` reads the workbench status, review archive, and export queue. Run `program --wait` to publish a structured staff brief on changes and clear recovered exceptions. A Station with the approved local model can add an on-device note. The model settlement flow verifies the weights and checks the running local model before the host issues Citizenship and standing Residence. The program grant follows that transition.
+
+In the Ubuntu rehearsal, three agents arrived from Windows on separate Visas with their program planners in their suitcases. While the network was detached, the designer reordered the active workspace, the game rival caught the same scripted courier in six moves that escaped the classic patrol in eight, and the studio governor recorded an export-queue outage and recovery. The application and game integrations in this release are Framehouse and Relay Run.
+
+On the model-capable guest, a studio resident used the existing verified Qwen 3 0.6B weights. After a guest reboot and restart of the app and model runtime, the same resident kept its earlier brief. With its network detached, it watched the studio and published an export-queue outage and recovery using two local model calls. The Windows and Ubuntu suites each passed 139 checks, including the studio Citizenship transition with a test inference endpoint.
+
 ## Recover on an approved standby
 
 The Lighthouse holds the active Station's lease, an authority epoch, and encrypted Lifeboat checkpoints. Each completed step is saved to the Lighthouse before the Station continues. The standby receives the same Passport, controller, mission history, and suitcase. When it claims a newer epoch, the prior Station loses permission to run. A file operation whose result is uncertain keeps the agent paused so that a surviving Station can finish or reconcile that operation.
@@ -161,12 +190,12 @@ A missing Lighthouse pauses new protected work. A recovery policy approves one s
 - A librarian carried its executable search tool and policy into a runtime that lacked them. With the guest network detached, it found and returned two exact files from a six-document synthetic corpus and excluded a link outside the approved library.
 - The HTTPS Lighthouse restored the same Windows report agent on Ubuntu with its original state directory unavailable. It resumed from the one saved step and retired the old Station when it returned.
 - In the combined failure case, Windows completed a first lookup. With the Windows state unavailable and access to the guest's HTTPS endpoint cut, the standby recovered its Passport, first receipt, and suitcase over the guest's local Lighthouse. It found and returned a new file from its own library while its network was still detached.
-- A fresh Ubuntu VM bootstrapped with Node and the Station accepted the server setup suitcase. With its network detached, the agent refused an occupied port, installed the service once the port was free, verified its content and health, and used the same service process on retry.
+- A fresh Ubuntu VM bootstrapped with Node and the Station accepted the server setup suitcase. With its network detached, the agent refused an occupied port, installed the service once the port was free, verified its content and health, and used the same service process on retry. A separate reboot rehearsal verified that the same visitor could restart the service from its unchanged installed files while its Visa remained valid.
 
 The lab used one physical computer and headless Ubuntu guests. The recovery tests simulated the loss of an individual Station. A cloud Station running on independent hardware and a full physical-device-loss test remain to be verified.
 
 ## How Kiro was used
 
-Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and tests, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, and log-watch detector and policy. Kiro wrote focused tests for those components. Codex integrated the Station and Lighthouse workflows and verified the lab journeys. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
+Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and tests, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, log detector, and Framehouse planners. Kiro wrote the rival's interception strategy and focused tests for those components. Codex integrated the Station, Lighthouse, and program workflows and verified the lab journeys. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
 
 Kiroween requires substantive Kiro use, the root `.kiro` directory, a Kiro write-up, a public open-source GitHub repository, a functioning project link, and a public YouTube demo within the three-minute judging window. The repository documents the Resurrection entry through its Telescript-inspired portable agents. [Kiroween 2026 rules](https://kiroween.devpost.com/rules)
