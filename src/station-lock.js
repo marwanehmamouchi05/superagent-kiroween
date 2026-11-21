@@ -16,8 +16,10 @@ export async function withStationLock(stateDir, operation) {
   }
   const win = process.platform === 'win32';
   const digest = crypto.createHash('sha256').update(win ? resolved.toLowerCase() : resolved).digest();
+  const name = 'superagent-' + digest.toString('hex');
   const address = win
-    ? { path: '\\\\.\\pipe\\superagent-' + digest.toString('hex') }
+    ? { path: '\\\\.\\pipe\\' + name }
+    : process.platform === 'linux' ? { path: '\0' + name }
     : { host: '127.0.0.1', port: 49152 + (digest.readUInt16BE(0) % 16384) };
   const server = net.createServer((socket) => socket.destroy());
   try {

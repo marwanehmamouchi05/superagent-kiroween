@@ -36,8 +36,8 @@ function run(command, stateDir, folder, ...options) {
 function success(result) {
   assert.equal(result.status, 0, result.stderr);
   return Object.fromEntries(result.stdout.trim().split(/\r?\n/).map((line) => {
-    const colon = line.indexOf(': ');
-    return [line.slice(0, colon), line.slice(colon + 2)];
+    const colon = line.indexOf(':');
+    return [line.slice(0, colon), line.slice(colon + 1).trimStart()];
   }));
 }
 
@@ -449,4 +449,138 @@ test('completed mission history follows a resident on a later trip', async (t) =
   const [archived] = guest.readCheckpoint().history;
   assert.equal(archived.missionId, previous.missionId);
   assert.equal(archived.steps[0].note, '01-notes.txt');
+});
+
+test('a carried tool and its policy run on a Station with no local suitcase release', (t) => {
+  const root = sandbox(t);
+  const release = fileURLToPath(new URL('../', import.meta.url));
+  const guestApp = path.join(root, 'guest-app');
+  fs.mkdirSync(guestApp);
+  for (const item of ['package.json', 'src', 'controller']) {
+    fs.cpSync(path.join(release, item), path.join(guestApp, item), { recursive: true });
+  }
+  const source = path.join(root, 'source');
+  const guest = path.join(root, 'guest');
+  const folder = path.join(root, 'approved');
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, 'approved-config.txt'), 'backup=disabled\n');
+  const passportFile = path.join(root, 'passport.json');
+  const visaFile = path.join(root, 'visa.json');
+  const capsule = path.join(root, 'capsule.json');
+  const badCapsule = path.join(root, 'modified.json');
+  const guestRun = (command, ...options) => spawnSync(process.execPath, [
+    path.join(guestApp, 'src', 'cli.js'), command, '--state-dir', guest, '--folder', folder, ...options,
+  ], { encoding: 'utf8' });
+
+  const born = success(run('start', source, folder, '--job', 'guard', '--suitcase', 'guard-audit', '--max-steps', '0'));
+  const passport = success(run('passport', source, folder, '--out', passportFile));
+  const approval = ['--passport', passportFile, '--pin', passport.stationFingerprint, '--out', visaFile];
+  denied(guestRun('visa', ...approval), 'SUITCASE');
+  const visa = success(guestRun('visa', ...approval, '--suitcase', 'guard-audit'));
+  success(run('depart', source, folder, '--visa', visaFile, '--pin', visa.stationFingerprint, '--out', capsule));
+
+  const primary = openStation({ stateDir: source, folder, create: false });
+  const receiver = crypto.createPrivateKey(fs.readFileSync(path.join(guest, 'visit-key.pem')));
+  const parsed = openCapsule(JSON.parse(fs.readFileSync(capsule, 'utf8')), receiver, primary.publicKey);
+  parsed.suitcase.entries[1].content = Buffer.from('{"version":1,"required":{"backup":"disabled"}}').toString('base64');
+  fs.writeFileSync(badCapsule, JSON.stringify(sealCapsule(parsed, crypto.createPublicKey(receiver), primary.privateKey)));
+  denied(guestRun('arrive', '--capsule', badCapsule), 'SUITCASE');
+  assert.ok(!fs.existsSync(path.join(guest, 'arrival.json')));
+  assert.ok(!fs.existsSync(path.join(guestApp, 'suitcases')));
+  const arrived = success(guestRun('arrive', '--capsule', capsule));
+  assert.equal(arrived.agentId, born.agentId);
+  assert.equal(arrived.suitcase, 'guard-audit');
+  const result = success(guestRun('resume'));
+  assert.equal(result.receipt, 'Suitcase Guard alert. required setting differs: backup');
+  assert.equal(fs.readFileSync(path.join(folder, 'approved-config.txt'), 'utf8'), 'backup=disabled\n');
+});
+
+test('the travelling librarian finds and returns the actual file from a nested approved folder', (t) => {
+  const root = sandbox(t);
+  const source = path.join(root, 'source');
+  const guest = path.join(root, 'guest');
+  const docs = path.join(root, 'documents');
+  const outsiders = path.join(root, 'other-files');
+  fs.mkdirSync(path.join(docs, 'projects'), { recursive: true });
+  fs.mkdirSync(outsiders);
+  const contents = 'The copper lantern supplier paid a thirty percent deposit.\n';
+  fs.writeFileSync(path.join(docs, 'projects', 'brief-03.md'), contents);
+  fs.writeFileSync(path.join(docs, 'decoy.txt'), 'The copper lantern supplier will be paid after inspection.');
+  fs.writeFileSync(path.join(docs, 'budget.csv'), 'material,deposit\nsteel,thirty percent\n');
+  fs.writeFileSync(path.join(outsiders, 'elsewhere.txt'), 'Purple octagonal sundial experiment');
+  fs.symlinkSync(outsiders, path.join(docs, 'outside-library'), process.platform === 'win32' ? 'junction' : 'dir');
+  const passportFile = path.join(root, 'passport.json');
+  const visaFile = path.join(root, 'visa.json');
+  const capsule = path.join(root, 'capsule.json');
+  const returned = path.join(root, 'returned.md');
+
+  const initial = success(run('start', source, docs, '--job', 'librarian', '--suitcase', 'file-finder'));
+  const passport = success(run('passport', source, docs, '--out', passportFile));
+  const visa = success(run('visa', guest, docs, '--passport', passportFile, '--pin',
+    passport.stationFingerprint, '--suitcase', 'file-finder', '--out', visaFile));
+  success(run('depart', source, docs, '--visa', visaFile, '--pin', visa.stationFingerprint, '--out', capsule));
+  success(run('arrive', guest, docs, '--capsule', capsule));
+  const found = success(run('find', guest, docs, '--query',
+    'Find the file where the copper lantern supplier paid a thirty percent deposit', '--out', returned));
+  assert.equal(found.agentId, initial.agentId);
+  assert.equal(found.missionId, initial.missionId);
+  assert.equal(found.scannedFiles, '3');
+  assert.match(found.matches, /^projects\/brief-03\.md/);
+  assert.equal(fs.readFileSync(returned, 'utf8'), contents);
+  const elsewhere = success(run('find', guest, docs, '--query', 'purple octagonal sundial experiment'));
+  assert.equal(elsewhere.matches, '');
+  assert.equal(elsewhere.pastMissions, '1');
+});
+
+test('a log guard returns signed alerts and earlier monitoring receipts to its original Station', async (t) => {
+  const root = sandbox(t);
+  const source = path.join(root, 'source-logs');
+  const destination = path.join(root, 'destination-logs');
+  fs.mkdirSync(source);
+  fs.mkdirSync(destination);
+  const home = openStation({ stateDir: path.join(root, 'source'), folder: source });
+  const guest = openStation({ stateDir: path.join(root, 'destination'), folder: destination });
+  const passportFile = path.join(root, 'passport.json');
+  const visaFile = path.join(root, 'visa.json');
+  const capsuleFile = path.join(root, 'capsule.json');
+  const returnFile = path.join(root, 'return.json');
+  const entry = (id, type) => JSON.stringify({ id, type, at: new Date().toISOString() }) + '\n';
+  const events = path.join(destination, 'security.jsonl');
+
+  const started = await home.start({ job: 'log-guard', maxSteps: 0 });
+  fs.writeFileSync(path.join(source, 'security.jsonl'), entry('source-1', 'privilege_granted'));
+  const local = await home.monitorLogs({ seconds: 1, pollMs: 100 });
+  assert.equal(local.newlyReported, 1);
+  const passport = exportPassport(home, { out: passportFile });
+  const visa = issueVisa(guest, {
+    passportFile, pin: passport.stationFingerprint, out: visaFile, suitcase: 'log-watch', returnOnExpiry: true,
+  });
+  depart(home, { visaFile, pin: visa.stationFingerprint, out: capsuleFile });
+  assert.equal(arrive(guest, { capsuleFile }).agentId, started.agentId);
+  assert.throws(() => guest.openGate().run({ op: 'read', path: 'security.jsonl' }), { code: 'GOVERNOR' });
+
+  const reports = [];
+  const watch = () => guest.monitorLogs({ seconds: 1, pollMs: 100, notify: (report) => reports.push(report) });
+  fs.writeFileSync(events, entry('visit-1', 'integrity_changed') + '{"unfinished":');
+  const first = await watch();
+  assert.equal(first.newlyReported, 1);
+  assert.equal(first.invalidLines, 0);
+  fs.writeFileSync(events, entry('visit-1', 'integrity_changed') + entry('visit-2', 'privilege_granted'));
+  const second = await watch();
+  assert.equal(second.newlyReported, 1);
+  assert.equal(second.securityAlerts, 3);
+  assert.deepEqual(reports.map((report) => report.eventId), ['visit-1', 'visit-2']);
+  assert.ok(reports.every((report) => report.stationId === guest.stationId));
+
+  guest.setAdmission('unsafe');
+  returnHome(guest, { out: returnFile });
+  const returned = reenter(home, { capsuleFile: returnFile });
+  assert.equal(returned.agentId, started.agentId);
+  assert.equal(returned.missionId, second.missionId);
+  assert.equal(returned.pastMissions, 2);
+  const repeated = await home.monitorLogs({ seconds: 1, pollMs: 100 });
+  assert.equal(repeated.newlyReported, 0);
+  assert.equal(repeated.securityAlerts, 3);
+  assert.equal(repeated.missionId, second.missionId);
+  assert.deepEqual(home.readCheckpoint().alerts.map((report) => report.eventId), ['source-1', 'visit-1', 'visit-2']);
 });

@@ -45,3 +45,16 @@ Kiro authored the original spec, local Station, and capsule cryptography with te
 - [x] 28. Kiro IDE implemented one-child owner permits bound to a specific parent, mission, destination, job, and expiry. Station tests verified destination approval, a single inactive child identity, and ordinary Visa denial.
 - [x] 29. Verify completed mission history survives a later trip.
 - [ ] 30. Verify an independent cloud Station and off-device recovery after hardware loss.
+
+## Full build acceptance tests
+
+- [x] 31. Kiro IDE implemented the Guard audit tool, file-finder tool, and Field Notes service in three release suitcases, with focused tests.
+- [x] 32. Verify signed suitcase admission and rejection of altered tool policy inside a sender-signed capsule.
+- [x] 33. Verify that an offline Ubuntu librarian runs the transferred search tool and returns the matching files from its approved folder.
+- [x] 34. Verify that a Lighthouse stores encrypted checkpoints, grants a single execution epoch, pauses on ambiguous effects, and retires the old Station after takeover.
+- [x] 35. Verify a Windows-to-Ubuntu HTTPS standby recovery when the source checkpoint directory is unavailable.
+- [x] 36. Verify the combined case where the librarian recovers its original lookup and suitcase, then finds and exports a new file while the guest's external network is unavailable.
+- [x] 37. Verify an offline setup agent configures a fresh Ubuntu service, rejects an occupied port without writing service files, and verifies the same running service on retry.
+- [x] 38. Kiro IDE implemented the carried log detector, audit policy, and 12 focused tests. The Station reads only the approved audit logs, emits signed incident reports, and retains their history through travel.
+- [x] 39. Correlate a login sequence across log rotation and identify two unapproved events with the Ubuntu network detached. The guard reported all four in 21–101 ms with zero false positives and zero model calls. An identical Windows snapshot detector reported all four after reconnection in 24.6–25.7 seconds. Individual-record rules caught two. The same agent returned the four reports after its Visa expired.
+- [x] 40. Verify continuous monitoring across two watch windows. Run all 104 automated checks on both Windows and Ubuntu.

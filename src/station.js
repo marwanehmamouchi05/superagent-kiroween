@@ -7,6 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { FIXTURE_MODEL, FIXTURE_PROFILE } from './model.js';
 import { jobPolicy } from './job-policy.js';
 import { checkShield, screenController } from './airport.js';
+import { loadFileFinder, loadGuardTool, loadLogDetector, makeSuitcase, requireApprovedSuitcase, screenSuitcase } from './suitcase.js';
+import { digestFile, readCatalogueFile, scanCatalogue } from './file-catalogue.js';
+import { verifyRecoveryPlan } from './recovery-policy.js';
+import { connectRecovery } from './recovery.js';
+import { setupService } from './server-setup.js';
+import { readAlertLedger, readLogSnapshot, watchLogs } from './log-monitor.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_FOLDER = path.join(REPO_ROOT, 'fixtures', 'project-notes');
@@ -131,16 +137,21 @@ const stepMarker = (missionId, index) => `<!-- mission:${missionId} step:${index
 // ---------- gated file operations ----------
 
 class Gate {
-  constructor({ station, passport, folderReal, missionId }) {
+  constructor({ station, passport, folderReal, missionId, preparing = false }) {
     this.station = station;
     this.passport = passport;
     this.folderReal = folderReal;
     this.missionId = missionId;
+    this.preparing = preparing;
   }
 
   run(req) {
     try {
       const real = this.check(req);
+      if (this.passport.recovery && ['append', 'create', 'replace'].includes(req.op) &&
+          this.station.recoveryWork?.kind !== 'effect') {
+        throw new StationError('RECOVERY', 'a file change requires a Lighthouse effect reservation');
+      }
       return this.exec(req, real);
     } catch (e) {
       if (e instanceof StationError && DENIAL_CODES.has(e.code)) this.recordDenial(req, e);
@@ -170,7 +181,7 @@ class Gate {
     if (req.op === 'birth') {
       throw new StationError('BIRTH', 'creating a child requires independent owner and destination approval');
     }
-    if (!['list', 'read', 'append', 'create', 'replace'].includes(req.op)) {
+    if (!['list', 'read', 'append', 'create', 'replace', 'catalogue', 'provision', 'log-snapshot'].includes(req.op)) {
       throw new StationError('VALIDATION', `unknown operation: ${req.op.slice(0, 20)}`);
     }
     if (typeof req.path !== 'string' || req.path === '' || req.path.includes('\0')) {
@@ -181,6 +192,10 @@ class Gate {
     }
     if (req.op === 'replace' && (typeof req.previous !== 'string' || req.previous.length > MAX_TEXT)) {
       throw new StationError('VALIDATION', 'invalid tool request schema: expected content');
+    }
+    if (this.passport.recovery && !this.station.recoveryWork &&
+        !(this.preparing && req.op === 'list' && req.path === '.')) {
+      throw new StationError('RECOVERY', 'this operation needs current Lighthouse authorization');
     }
     // The owning Station checks residence and governance or the approved visit.
     const grant = this.station.executionGrant(this.passport);
@@ -216,6 +231,15 @@ class Gate {
 
   exec(req, real) {
     try {
+      if (req.op === 'provision') throw new StationError('SETUP', 'installation is mediated by the Station');
+      if (req.op === 'log-snapshot') {
+        if (req.path !== '.') throw new StationError('OUT_OF_SCOPE', 'monitoring uses the approved log folder');
+        return { data: readLogSnapshot(real, (name) => this.check({ op: 'log-snapshot', path: name })) };
+      }
+      if (req.op === 'catalogue') {
+        if (req.path !== '.') throw new StationError('OUT_OF_SCOPE', 'search uses the approved library root');
+        return { data: scanCatalogue((item) => this.check({ op: 'catalogue', path: item })) };
+      }
       if (req.op === 'list') {
         const names = fs
           .readdirSync(real, { withFileTypes: true })
@@ -381,7 +405,7 @@ class Station {
   }
 
   assertNotDeparted() {
-    if (this.departure()) {
+    if (this.departure() || this.has('retired.json')) {
       throw new StationError('DEPARTED', 'this Station handed off execution authority');
     }
   }
@@ -451,29 +475,37 @@ class Station {
     this.assertModel(passport);
     const admission = this.admissionStatus();
     const visit = this.visit();
+    const guest = visit && !visit.recovered;
     const settled = this.settlement();
     if (settled && (settled.agentId !== passport.agentId || settled.modelProfile !== this.model.profile)) {
       throw new StationError('RESIDENCE', 'citizenship does not match this agent and model');
     }
-    if (admission === 'unsafe' || (visit && !settled && admission === 'occupied')) {
+    if (admission === 'unsafe' || (guest && !settled && admission === 'occupied')) {
       throw new StationError('ADMISSION', 'the Station has paused the agent because it is ' + admission);
     }
-    if (visit && !settled) {
+    if (guest && !settled) {
       if (visit.passport.payload.agentId !== passport.agentId || Date.parse(visit.expiresAt) <= Date.now()) {
         throw new StationError('VISA', 'visa expired or issued for another agent');
       }
       if (visit.shield) checkShield(visit.shield);
+      if (canonical(visit.suitcase) !== canonical(passport.suitcase)) {
+        throw new StationError('SUITCASE', 'the Visa does not authorize this suitcase');
+      }
       return visit;
     }
     this.loadGrant('residence-grant.json', 'residence', passport, 'RESIDENCE');
     const governor = this.loadGrant('governor-grant.json', 'governor', passport, 'GOVERNOR');
     if (!Array.isArray(governor.ops)) throw new StationError('GOVERNOR', 'invalid Governor operations');
+    if (canonical(governor.suitcase) !== canonical(passport.suitcase)) {
+      throw new StationError('SUITCASE', 'the Governor grant does not authorize this suitcase');
+    }
     return governor;
   }
 
   controllerFile(job) {
     if (this.has('arrival.json')) return this.file('visiting-controller.mjs');
-    return jobPolicy(job)?.target ? jobPolicy(job).controller : this.controllerPath;
+    const policy = jobPolicy(job);
+    return (policy?.target || policy?.suitcase) ? policy.controller : this.controllerPath;
   }
 
   assertModel(passport) {
@@ -484,8 +516,10 @@ class Station {
 
   // --- passport ---
 
-  createPassport(job, { agentId = crypto.randomUUID(), lineage } = {}) {
+  createPassport(job, { agentId = crypto.randomUUID(), lineage, suitcase, recovery } = {}) {
     if (!UUID_RE.test(agentId)) throw new StationError('IDENTITY', 'invalid agent identifier');
+    const suitcaseId = suitcase ?? jobPolicy(job)?.suitcase;
+    const cargo = suitcaseId === undefined ? undefined : makeSuitcase(suitcaseId, job);
     const passport = this.sign({
       type: 'passport',
       agentId,
@@ -494,8 +528,12 @@ class Station {
       modelProfile: this.model.profile,
       ...(job === undefined ? {} : { job }),
       ...(lineage ? { lineage } : {}),
+      ...(cargo ? { suitcase: cargo.descriptor } : {}),
+      ...(recovery ? { recovery } : {}),
       issuedAt: new Date().toISOString(),
     });
+    verifyRecoveryPlan(passport.payload);
+    if (cargo) writeAtomic(this.file('suitcase.json'), JSON.stringify(cargo.bundle), 0o600);
     writeAtomic(this.file('passport.json'), JSON.stringify(passport, null, 2));
     return passport.payload;
   }
@@ -525,10 +563,26 @@ class Station {
     if (!UUID_RE.test(p.agentId)) {
       throw new StationError('IDENTITY', 'identity verification failed: agentId');
     }
+    requireApprovedSuitcase(p.suitcase, p.job);
+    verifyRecoveryPlan(p);
     if (controllerDigest(this.controllerFile(p.job)) !== p.controllerDigest) {
       throw new StationError('IDENTITY', 'identity verification failed: controllerDigest');
     }
     return p;
+  }
+
+  readSuitcase(passport) {
+    if (!passport.suitcase) return undefined;
+    let bundle;
+    try {
+      const file = this.file('suitcase.json');
+      if (fs.statSync(file).size > 128 * 1024) throw new Error('size');
+      bundle = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      throw new StationError('SUITCASE', 'the approved suitcase is unavailable');
+    }
+    screenSuitcase(passport.suitcase, passport.job, bundle);
+    return bundle;
   }
 
   // --- grants ---
@@ -570,9 +624,13 @@ class Station {
 
   // --- checkpoint ---
 
-  writeCheckpoint(cp) {
+  signCheckpoint(cp) {
     const { integrity: _ignored, ...body } = cp;
-    const signed = { ...body, integrity: this.sign(body).signature };
+    return { ...body, integrity: this.sign(body).signature };
+  }
+
+  writeCheckpoint(cp) {
+    const signed = this.signCheckpoint(cp);
     writeAtomic(this.file('checkpoint.json'), JSON.stringify(signed, null, 2));
     return signed;
   }
@@ -627,6 +685,7 @@ class Station {
       pastMissions: cp.history?.length ?? 0,
       complete: cp.complete,
       ...(cp.job === undefined ? {} : { job: cp.job, receipt: cp.steps.at(-1)?.section ?? '' }),
+      ...(cp.job === 'log-guard' ? { securityAlerts: cp.alerts?.length ?? 0 } : {}),
     };
   }
 
@@ -636,6 +695,24 @@ class Station {
     const bytes = readController(this.controllerFile(passport.job));
     screenController(bytes, passport);
     const mod = await import('data:text/javascript;base64,' + bytes.toString('base64'));
+    if (passport.job === 'log-guard') {
+      if (typeof mod.watchRequest !== 'function' || typeof mod.receipt !== 'function') {
+        throw new StationError('IDENTITY', 'log guard controller is incompatible');
+      }
+      return mod;
+    }
+    if (passport.job === 'server-setup') {
+      if (typeof mod.setupRequest !== 'function' || typeof mod.receipt !== 'function') {
+        throw new StationError('IDENTITY', 'server setup controller is incompatible');
+      }
+      return mod;
+    }
+    if (passport.job === 'librarian') {
+      if (typeof mod.catalogueRequest !== 'function' || typeof mod.receipt !== 'function') {
+        throw new StationError('IDENTITY', 'librarian controller is incompatible');
+      }
+      return mod;
+    }
     if (jobPolicy(passport.job).target) {
       if (typeof mod.requests !== 'function' || typeof mod.receipt !== 'function') {
         throw new StationError('IDENTITY', 'field job controller is incompatible');
@@ -648,19 +725,29 @@ class Station {
     return mod;
   }
 
-  async start({ maxSteps, job } = {}) {
+  async start({ maxSteps, job, suitcase, recovery } = {}) {
     this.assertNotDeparted();
     const settled = this.settlement();
-    if (!settled && (this.has('arrival.json') || this.has('offer.json'))) {
+    const recovered = this.visit()?.recovered;
+    if ((!settled && !recovered && (this.has('arrival.json') || this.has('offer.json'))) ||
+        (this.has('standby.json') && !recovered)) {
       throw new StationError('VISA', 'this Station is reserved for a visiting mission');
     }
-    const hadPassport = Boolean(settled) || this.has('passport.json');
+    const hadPassport = Boolean(settled || recovered) || this.has('passport.json');
     const passport = hadPassport ? this.loadPassport() : null;
     if (!jobPolicy(job) || (passport && job !== undefined && passport.job !== job)) {
       throw new StationError('CONFIG', 'choose a supported job matching the existing passport');
     }
+    if (passport && suitcase !== undefined && suitcase !== passport.suitcase?.id) {
+      throw new StationError('SUITCASE', 'the existing Passport binds a different suitcase');
+    }
+    if (passport && recovery !== undefined && canonical(recovery) !== canonical(passport.recovery)) {
+      throw new StationError('RECOVERY', 'the existing Passport binds a different recovery policy');
+    }
     if (passport) this.assertModel(passport);
-    const existing = hadPassport ? this.readCheckpoint() : undefined;
+    let existing = hadPassport ? this.readCheckpoint() : undefined;
+    let managed = existing && passport.recovery ? await connectRecovery(this, passport, existing) : undefined;
+    if (managed) existing = managed.checkpoint;
     if (existing) {
       if (existing.agentId !== passport.agentId || existing.controllerDigest !== passport.controllerDigest) {
         throw new StationError('IDENTITY', 'identity verification failed: checkpoint does not match passport');
@@ -671,38 +758,48 @@ class Station {
     }
 
     const folderReal = this.folderReal();
-    const identity = passport ?? this.createPassport(job);
+    const identity = passport ?? this.createPassport(job, { suitcase, recovery });
     const policy = jobPolicy(identity.job);
     this.ensureGrant('residence-grant.json', 'residence', identity, 'RESIDENCE', {});
     this.ensureGrant('governor-grant.json', 'governor', identity, 'GOVERNOR', {
       folder: folderReal,
       ops: policy.ops,
+      ...(identity.suitcase ? { suitcase: identity.suitcase } : {}),
     });
 
     const controller = await this.loadController(identity);
     const missionId = crypto.randomUUID();
-    const gate = new Gate({ station: this, passport: identity, folderReal, missionId });
-    const notes = policy.target ? [policy.target.path]
-      : gate.run({ op: 'list', path: '.' }).data.filter((n) => n.endsWith('.txt'));
-    if (notes.length < 1 || notes.length > MAX_NOTES) {
-      throw new StationError('VALIDATION', `fixture folder must hold 1 to ${MAX_NOTES} .txt notes`);
-    }
-    const cp = this.writeCheckpoint({
-      version: 1,
-      agentId: identity.agentId,
-      controllerDigest: identity.controllerDigest,
-      missionId,
-      ...(identity.job === undefined ? {} : { job: identity.job }),
-      notes,
-      nextStep: 0,
-      complete: false,
-      steps: [],
-      ...(existing ? { history: [
-        ...(existing.history ?? []),
-        { missionId: existing.missionId, notes: existing.notes, steps: existing.steps },
-      ] } : {}),
-    });
-    return this.run(cp, { gate, controller }, maxSteps);
+    const gate = new Gate({ station: this, passport: identity, folderReal, missionId, preparing: !existing });
+    const createMission = () => {
+      const notes = policy.target ? [policy.target.path]
+        : identity.job === 'librarian' ? ['lookup.txt']
+        : identity.job === 'server-setup' ? ['setup.txt']
+        : identity.job === 'log-guard' ? ['security.jsonl.txt']
+        : gate.run({ op: 'list', path: '.' }).data.filter((n) => n.endsWith('.txt'));
+      if (notes.length < 1 || notes.length > MAX_NOTES) {
+        throw new StationError('VALIDATION', `fixture folder must hold 1 to ${MAX_NOTES} .txt notes`);
+      }
+      return {
+        version: 1,
+        agentId: identity.agentId,
+        controllerDigest: identity.controllerDigest,
+        missionId,
+        ...(identity.job === undefined ? {} : { job: identity.job }),
+        notes,
+        nextStep: 0,
+        complete: false,
+        steps: [],
+        ...(existing ? { history: [
+          ...(existing.history ?? []),
+          { missionId: existing.missionId, notes: existing.notes, steps: existing.steps },
+        ] } : {}),
+      };
+    };
+    const cp = managed
+      ? await managed.work(existing, 'new-mission', 'compute', createMission)
+      : this.writeCheckpoint(createMission());
+    if (!managed && identity.recovery) managed = await connectRecovery(this, identity, cp);
+    return this.run(cp, { gate, controller, passport: identity, managed }, maxSteps);
   }
 
   async resume({ maxSteps } = {}) {
@@ -713,7 +810,8 @@ class Station {
     const folderReal = this.folderReal();
     const controller = await this.loadController(passport);
     const gate = new Gate({ station: this, passport, folderReal, missionId: cp.missionId });
-    return this.run(cp, { gate, controller }, maxSteps);
+    const managed = passport.recovery ? await connectRecovery(this, passport, cp) : undefined;
+    return this.run(managed?.checkpoint ?? cp, { gate, controller, passport, managed }, maxSteps);
   }
 
   // Returns the gated file-operation layer for the current mission.
@@ -723,36 +821,205 @@ class Station {
     return new Gate({ station: this, passport, folderReal: this.folderReal(), missionId: cp.missionId });
   }
 
+  async findFile({ query, out }) {
+    const passport = this.loadPassport();
+    this.executionGrant(passport);
+    if (passport.job !== 'librarian' || typeof query !== 'string' || !query.trim() || query.length > 512) {
+      throw new StationError('CATALOGUE', 'provide a search query of up to 512 characters to a librarian');
+    }
+    const initial = this.requireCheckpoint(passport);
+    const managed = passport.recovery ? await connectRecovery(this, passport, initial) : undefined;
+    const cp = managed?.checkpoint ?? initial;
+    const folderReal = this.folderReal();
+    const gate = new Gate({ station: this, passport, folderReal, missionId: cp.missionId });
+    const controller = await this.loadController(passport);
+    const find = await loadFileFinder(passport.suitcase, passport.job, this.readSuitcase(passport));
+    const output = out ? realResolve(out) : undefined;
+    if (output && isInside(realResolve(this.dir), output)) {
+      throw new StationError('CATALOGUE', 'export requires a new file outside Station state');
+    }
+    const operation = digestFile(Buffer.from(canonical([query, output ?? null])));
+    const search = () => {
+      const { documents, skipped, partial } = gate.run(controller.catalogueRequest()).data;
+      documents.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
+      const matches = find(query, documents.map(({ path, text }) => ({ path, text })));
+      if (output && (partial || !matches.length || matches[0].score === matches[1]?.score)) {
+        throw new StationError('CATALOGUE', 'export requires a single best match from a complete search');
+      }
+      return {
+        matches, scannedFiles: documents.length, skippedFiles: skipped, partial,
+        ...(output ? { digest: documents.find((document) => document.path === matches[0].path).digest } : {}),
+      };
+    };
+    const writeResult = (result) => {
+      const bytes = readCatalogueFile(gate.check({ op: 'read', path: result.matches[0].path }));
+      if (digestFile(bytes) !== result.digest) {
+        throw new StationError('CATALOGUE', 'the matching file changed after the search');
+      }
+      // An interrupted export can be retried under this exact operation ID.
+      if (managed && fs.existsSync(output) && !fs.lstatSync(output).isSymbolicLink() &&
+          digestFile(readCatalogueFile(output)) === result.digest) {
+        return;
+      }
+      writeAtomic(output, bytes, 0o644, { exclusive: true });
+    };
+    const checkpoint = (result) => ({
+      ...cp,
+      ...(cp.complete ? {
+        missionId: crypto.randomUUID(),
+        history: [...(cp.history ?? []), { missionId: cp.missionId, notes: cp.notes, steps: cp.steps }],
+      } : {}),
+      nextStep: 1,
+      complete: true,
+      steps: [{ index: 0, note: cp.notes[0], section: controller.receipt(result.matches).slice(0, 4096) }],
+    });
+
+    let result;
+    let saved;
+    if (!managed) {
+      result = search();
+      if (output) writeResult(result);
+      saved = this.writeCheckpoint(checkpoint(result));
+    } else if (!output) {
+      saved = await managed.work(cp, operation, 'compute', () => {
+        result = search();
+        return checkpoint(result);
+      });
+    } else {
+      const prior = digestFile(Buffer.from(canonical(cp)));
+      if (this.has('export-intent.json')) {
+        const record = this.readEnvelope('export-intent.json', 'CATALOGUE', 'export intent');
+        if (!this.verifies(record)) throw new StationError('CATALOGUE', 'invalid signed export intent');
+        if (record.payload.prior === prior && record.payload.operation === operation) result = record.payload.result;
+      }
+      if (!result) {
+        result = await managed.work(cp, operation, 'compute', search, { checkpoint: false });
+        writeAtomic(this.file('export-intent.json'), JSON.stringify(this.sign({ prior, operation, result })), 0o600);
+      }
+      saved = await managed.work(cp, operation, 'effect', () => {
+        writeResult(result);
+        return checkpoint(result);
+      });
+    }
+    return {
+      ...this.summary(saved, 'complete'),
+      scannedFiles: result.scannedFiles,
+      skippedFiles: result.skippedFiles,
+      partial: result.partial,
+      matches: result.matches.map((item) => item.path),
+      ...(output ? { file: output } : {}),
+    };
+  }
+
+  async monitorLogs({ seconds = 20, pollMs = 100, notify } = {}) {
+    const passport = this.loadPassport();
+    this.executionGrant(passport);
+    if (passport.job !== 'log-guard') throw new StationError('LOG_WATCH', 'use the approved log guard job');
+    const initial = this.requireCheckpoint(passport);
+    const managed = passport.recovery ? await connectRecovery(this, passport, initial) : undefined;
+    const cp = managed?.checkpoint ?? initial;
+    const controller = await this.loadController(passport);
+    const gate = new Gate({ station: this, passport, folderReal: this.folderReal(), missionId: cp.missionId });
+    const evaluate = await loadLogDetector(passport.suitcase, passport.job, this.readSuitcase(passport));
+    const read = () => gate.run(controller.watchRequest()).data;
+    const stats = await watchLogs({
+      station: this, passport, evaluate, seconds, pollMs, notify,
+      read: managed ? () => managed.work(cp, 'read-logs', 'compute', read, { checkpoint: false }) : read,
+    });
+    const alerts = readAlertLedger(this, passport);
+    if (cp.complete && alerts.length === (cp.alerts?.length ?? 0)) {
+      return { ...this.summary(cp, 'complete'), ...stats };
+    }
+    const change = () => ({
+      ...cp,
+      ...(cp.complete ? {
+        missionId: crypto.randomUUID(),
+        history: [...(cp.history ?? []), { missionId: cp.missionId, notes: cp.notes, steps: cp.steps }],
+      } : {}),
+      nextStep: 1,
+      complete: true,
+      steps: [{ index: 0, note: cp.notes[0], section: controller.receipt(stats.totalAlerts) }],
+      alerts,
+    });
+    const saved = managed
+      ? await managed.work(cp, 'save-alerts', 'compute', change)
+      : this.writeCheckpoint(change());
+    return { ...this.summary(saved, 'complete'), ...stats };
+  }
+
   inspect() {
     const passport = this.loadPassport();
     const cp = this.requireCheckpoint(passport);
     const visit = this.visit();
     const admission = this.admissionStatus();
     const settled = this.settlement();
-    const status = this.departure() ? 'departed'
-      : visit && !settled && Date.parse(visit.expiresAt) <= Date.now() ? 'expired'
-      : admission === 'unsafe' || (visit && !settled && admission === 'occupied') ? 'paused'
+    const status = this.has('retired.json') ? 'retired' : this.departure() ? 'departed'
+      : visit && !visit.recovered && !settled && Date.parse(visit.expiresAt) <= Date.now() ? 'expired'
+      : admission === 'unsafe' || (visit && !visit.recovered && !settled && admission === 'occupied') ? 'paused'
       : cp.complete ? 'complete' : 'in-progress';
     return {
       ...this.summary(cp, status),
       notes: cp.notes,
       admission,
+      ...(passport.suitcase ? { suitcase: passport.suitcase.id } : {}),
+      ...(passport.recovery ? { lighthouse: passport.recovery.endpoint } : {}),
+      ...(visit?.recovered ? { residence: 'standby', recoveryEpoch: visit.epoch } : {}),
       ...(settled ? { residence: 'standing', citizenshipStation: settled.stationId } : {}),
       ...(visit?.shield ? { platform: visit.shield.platform, architecture: visit.shield.architecture } : {}),
       ...(visit?.screening ? { airportScreening: visit.screening.policy } : {}),
     };
   }
 
-  async run(startCp, { gate, controller }, maxSteps) {
+  async run(startCp, { gate, controller, passport, managed }, maxSteps) {
+    if (startCp.job === 'librarian') {
+      return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-query');
+    }
+    if (startCp.job === 'log-guard') {
+      return this.summary(startCp, startCp.complete ? 'complete' : 'awaiting-monitor');
+    }
+    const commit = async (cp, name, kind, work) =>
+      managed ? managed.work(cp, name, kind, work) : this.writeCheckpoint(await work());
+    if (startCp.job === 'server-setup') {
+      if (maxSteps === 0 || (startCp.complete && !this.has('service-plan.json'))) {
+        return this.summary(startCp, startCp.complete ? 'complete' : 'in-progress');
+      }
+      const verify = async () => {
+        const approved = gate.check(controller.setupRequest());
+        if (approved !== gate.folderReal) throw new StationError('OUT_OF_SCOPE', 'installation requires the approved root');
+        return setupService(this, passport, approved);
+      };
+      if (startCp.complete) {
+        if (managed) await managed.work(startCp, 'verify-service', 'effect', verify, { checkpoint: false });
+        else await verify();
+        return this.summary(startCp, 'complete');
+      }
+      this.executionGrant(passport);
+      const cp = await commit(startCp, 'setup-service', 'effect', async () => {
+        const result = await verify();
+        return {
+          ...startCp, nextStep: 1, complete: true,
+          steps: [{ index: 0, note: startCp.notes[0], section: controller.receipt(result) }],
+        };
+      });
+      return this.summary(cp, 'complete');
+    }
     if (jobPolicy(startCp.job).target) {
       if (startCp.complete || maxSteps === 0) return this.summary(startCp, startCp.complete ? 'complete' : 'in-progress');
       const request = controller.requests(startCp.job, { ...startCp, stationId: this.stationId });
-      const result = gate.run(request);
-      const cp = this.writeCheckpoint({
-        ...startCp,
-        steps: [{ index: 0, note: request.path, section: controller.receipt(startCp.job, request, result) }],
-        nextStep: 1,
-        complete: true,
+      const tool = passport.suitcase
+        ? await loadGuardTool(passport.suitcase, passport.job, this.readSuitcase(passport))
+        : undefined;
+      const cp = await commit(startCp, 'field-job', request.op === 'read' ? 'compute' : 'effect', () => {
+        const result = gate.run(request);
+        return {
+          ...startCp,
+          steps: [{
+            index: 0, note: request.path,
+            section: tool ? tool(result.data) : controller.receipt(startCp.job, request, result),
+          }],
+          nextStep: 1,
+          complete: true,
+        };
       });
       return this.summary(cp, 'complete');
     }
@@ -768,37 +1035,44 @@ class Station {
       }
     };
 
-    // Rebuild any saved section that is missing from the report.
-    for (const step of cp.steps) {
-      const marker = stepMarker(cp.missionId, step.index);
-      if (!readReport().split(/\r?\n/).includes(marker)) {
-        gate.run({ op: 'append', path: report, data: `${marker}\n${step.section}\n` });
-      }
-    }
+    // The report is an idempotent projection of the committed history.
+    const project = async () => {
+      if (!cp.steps.length) return;
+      const materialize = () => {
+        const seen = new Set(readReport().split(/\r?\n/));
+        for (const step of cp.steps) {
+          const marker = stepMarker(cp.missionId, step.index);
+          if (!seen.has(marker)) gate.run({ op: 'append', path: report, data: `${marker}\n${step.section}\n` });
+        }
+      };
+      if (managed) await managed.work(cp, 'project-report', 'effect', materialize, { checkpoint: false });
+      else materialize();
+    };
+    await project();
 
     let done = 0;
     while (cp.nextStep < cp.notes.length) {
       if (maxSteps !== undefined && done >= maxSteps) break;
       const index = cp.nextStep;
       const note = cp.notes[index];
-      const content = gate.run(adapter.next({ phase: 'read', index, note })).data;
-      let section = controller.buildSection({ index, note, content });
-      if (this.model.summarize) {
-        const summary = await this.model.summarize(content);
-        section += '\n- Model summary: ' + JSON.stringify(summary);
-      }
-      const appendReq = adapter.next({ phase: 'append', index, section });
-      const marker = stepMarker(cp.missionId, index);
-      const markedRequest = { ...appendReq, data: `${marker}\n${appendReq.data}\n` };
-      gate.check(markedRequest);
-      // Commit results first so report reconstruction never repeats inference.
-      cp = this.writeCheckpoint({
-        ...cp,
-        steps: [...cp.steps, { index, note, section: appendReq.data }],
-        nextStep: index + 1,
-        complete: index + 1 === cp.notes.length,
+      cp = await commit(cp, 'summarize', 'compute', async () => {
+        const content = gate.run(adapter.next({ phase: 'read', index, note })).data;
+        let section = controller.buildSection({ index, note, content });
+        if (this.model.summarize) {
+          const summary = await this.model.summarize(content);
+          section += '\n- Model summary: ' + JSON.stringify(summary);
+        }
+        const appendReq = adapter.next({ phase: 'append', index, section });
+        const marker = stepMarker(cp.missionId, index);
+        gate.check({ ...appendReq, data: `${marker}\n${appendReq.data}\n` });
+        return {
+          ...cp,
+          steps: [...cp.steps, { index, note, section: appendReq.data }],
+          nextStep: index + 1,
+          complete: index + 1 === cp.notes.length,
+        };
       });
-      if (!readReport().split(/\r?\n/).includes(marker)) gate.run(markedRequest);
+      await project();
       done += 1;
     }
     return this.summary(cp, cp.complete ? 'complete' : 'in-progress');

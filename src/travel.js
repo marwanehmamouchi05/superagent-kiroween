@@ -6,6 +6,8 @@ import { appendCustody, recordDigest, verifyCustody } from './custody.js';
 import { jobPolicy } from './job-policy.js';
 import { MAX_CONTROLLER_BYTES, checkShield, requireApprovedRelease, runtimeShield, screenController } from './airport.js';
 import { FIXTURE_PROFILE } from './model.js';
+import { extendsAlertHistory, readAlertLedger, validAlertHistory } from './log-monitor.js';
+import { requireApprovedSuitcase, screenSuitcase } from './suitcase.js';
 import {
   canonical,
   publicKeyFromWire,
@@ -71,6 +73,7 @@ function requireCustody(record, hops) {
       !jobPolicy(passport.job)) {
     throw new StationError('IDENTITY', 'invalid passport payload');
   }
+  requireApprovedSuitcase(passport.suitcase, passport.job);
   return custody;
 }
 
@@ -97,6 +100,7 @@ function requireVisa(record, receiverKey) {
       visa.shield.minimumNode !== 24)) {
     throw new StationError('VISA', 'visa has an invalid destination Shield');
   }
+  requireApprovedSuitcase(visa.suitcase, visa.job);
   return visa;
 }
 
@@ -129,7 +133,9 @@ export function exportPassport(station, { out }) {
   return { agentId: passport.agentId, stationFingerprint: keyFingerprint(station.publicKey), passportFile: filename };
 }
 
-export function issueVisa(station, { passportFile, pin, out, minutes = 30, returnOnExpiry = false, settlement = false }) {
+export function issueVisa(station, {
+  passportFile, pin, out, minutes = 30, returnOnExpiry = false, settlement = false, suitcase,
+}) {
   const filename = requireOutput(station, out);
   const admission = station.admissionStatus();
   if (admission !== 'open') throw new StationError('ADMISSION', 'destination is ' + admission);
@@ -137,11 +143,17 @@ export function issueVisa(station, { passportFile, pin, out, minutes = 30, retur
   const record = bundle?.passport ?? bundle;
   const hops = bundle?.hops ?? [];
   const { passport, holder, head } = requireCustody(record, hops);
+  if (passport.recovery) {
+    throw new StationError('RECOVERY', 'Lighthouse-bound agents use the owner-approved standby route');
+  }
+  if (suitcase !== passport.suitcase?.id) {
+    throw new StationError('SUITCASE', 'explicitly approve the suitcase named in the Passport');
+  }
   const senderKey = publicKeyFromWire(holder, 'ed25519');
   const senderFingerprint = requirePin(senderKey, pin);
   station.assertModel(passport);
   if (senderFingerprint === keyFingerprint(station.publicKey) || station.has('passport.json') ||
-      station.has('arrival.json') || station.has('departure.json') || station.has('checkpoint.json')) {
+      station.has('arrival.json') || station.has('departure.json') || station.has('checkpoint.json') || station.has('standby.json')) {
     throw new StationError('VISA', 'use a separate Station for the visit');
   }
   const policy = requireApprovedRelease(passport);
@@ -179,6 +191,7 @@ export function issueVisa(station, { passportFile, pin, out, minutes = 30, retur
       head,
       controllerDigest: passport.controllerDigest,
       ...(passport.job === undefined ? {} : { job: passport.job }),
+      ...(passport.suitcase ? { suitcase: passport.suitcase } : {}),
       modelProfile: passport.modelProfile ?? FIXTURE_PROFILE,
       receiverPublicKey: station.publicKeyB64,
       receiverEncryptionKey: pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
@@ -211,10 +224,12 @@ export function depart(station, { visaFile, pin, out, settlement = false }) {
     throw new StationError('VISA', 'the owner and destination must both approve a settlement trip');
   }
   const passport = station.loadPassport();
+  if (passport.recovery) throw new StationError('RECOVERY', 'use the owner-approved Lighthouse route');
   const travel = localTravel(station);
   const { holder, head } = requireCustody(travel.passport, travel.hops);
   if (holder !== station.publicKeyB64 || receiverFingerprint === keyFingerprint(station.publicKey) ||
       visa.agentId !== passport.agentId || visa.job !== passport.job ||
+      canonical(visa.suitcase) !== canonical(passport.suitcase) ||
       visa.homePublicKey !== passport.issuerPublicKey || visa.controllerDigest !== passport.controllerDigest ||
       (visa.senderPublicKey ?? visa.homePublicKey) !== holder || (visa.version >= 2 && visa.head !== head) ||
       visa.modelProfile !== (passport.modelProfile ?? FIXTURE_PROFILE)) {
@@ -231,10 +246,11 @@ export function depart(station, { visaFile, pin, out, settlement = false }) {
     sealed = saved.sealed;
   } else {
     station.executionGrant(passport);
-    const checkpoint = station.requireCheckpoint(passport);
+    const checkpoint = checkpointForTravel(station, passport);
     if (visa.version === 1 && checkpoint.complete) throw new StationError('TRANSFER', 'the Visa only admits unfinished work');
     const controller = fs.readFileSync(station.controllerFile(passport.job));
     screenController(controller, passport);
+    const suitcase = station.readSuitcase(passport);
     const hops = appendCustody(travel.passport, travel.hops, {
       to: visa.receiverPublicKey, permit: visaId, privateKey: station.privateKey,
     });
@@ -248,6 +264,7 @@ export function depart(station, { visaFile, pin, out, settlement = false }) {
       ...(returnKey ? { returnKey } : {}),
       checkpoint,
       controller: controller.toString('base64'),
+      ...(suitcase ? { suitcase } : {}),
     }, publicKeyFromWire(visa.receiverEncryptionKey, 'x25519'), station.privateKey);
     // The signed capsule can only leave after the source has durably stopped.
     writeAtomic(station.file('departure.json'), JSON.stringify(station.sign({
@@ -266,7 +283,14 @@ export function depart(station, { visaFile, pin, out, settlement = false }) {
   return { agentId: passport.agentId, status: 'departed', receiverFingerprint, capsuleFile: filename };
 }
 
-function verifyCheckpoint(checkpoint, passport, senderKey, { incomplete = false } = {}) {
+function checkpointForTravel(station, passport) {
+  const checkpoint = station.requireCheckpoint(passport);
+  return passport.job === 'log-guard'
+    ? station.signCheckpoint({ ...checkpoint, alerts: readAlertLedger(station, passport) })
+    : checkpoint;
+}
+
+export function verifyCheckpoint(checkpoint, passport, senderKey, { incomplete = false } = {}) {
   if (!checkpoint || typeof checkpoint !== 'object') {
     throw new StationError('CHECKPOINT', 'invalid transferred checkpoint');
   }
@@ -283,6 +307,9 @@ function verifyCheckpoint(checkpoint, passport, senderKey, { incomplete = false 
     throw new StationError('CHECKPOINT', 'checkpoint identity or progress is inconsistent');
   }
   verifySteps(body, target);
+  if (body.alerts !== undefined && (body.job !== 'log-guard' || !validAlertHistory(body.alerts))) {
+    throw new StationError('CHECKPOINT', 'invalid security alert history');
+  }
   if (body.history !== undefined) {
     if (!Array.isArray(body.history)) throw new StationError('CHECKPOINT', 'invalid mission history');
     const missionIds = new Set([body.missionId]);
@@ -335,6 +362,7 @@ export function arrive(station, { capsuleFile }) {
   if (transfer.type !== 'travel' || transfer.visaId !== recordDigest(offer.visa) ||
       recordDigest(transfer.passport) !== recordDigest(offer.passport) ||
       passport.agentId !== visa.agentId || passport.issuerPublicKey !== visa.homePublicKey || passport.job !== visa.job ||
+      canonical(passport.suitcase) !== canonical(visa.suitcase) ||
       passport.controllerDigest !== visa.controllerDigest || typeof transfer.controller !== 'string') {
     throw new StationError('VISA', 'capsule does not match the approved visit');
   }
@@ -354,6 +382,7 @@ export function arrive(station, { capsuleFile }) {
       throw new StationError('IDENTITY', 'Airport denied an invalid controller encoding');
     }
     screening = screenController(bytes, passport);
+    screenSuitcase(passport.suitcase, passport.job, transfer.suitcase);
   } catch (error) {
     if (error instanceof StationError) {
       try {
@@ -377,6 +406,7 @@ export function arrive(station, { capsuleFile }) {
   }
 
   writeAtomic(station.file('visiting-controller.mjs'), bytes, 0o600);
+  if (transfer.suitcase) writeAtomic(station.file('suitcase.json'), JSON.stringify(transfer.suitcase), 0o600);
   station.writeCheckpoint(checkpoint);
   // Arrival is the final atomic activation record. Prior writes can be retried.
   writeAtomic(station.file('arrival.json'), JSON.stringify(station.sign({
@@ -387,6 +417,7 @@ export function arrive(station, { capsuleFile }) {
     homePublicKey: visa.homePublicKey,
     folder: offer.folder,
     ops: visa.ops,
+    ...(visa.suitcase ? { suitcase: visa.suitcase } : {}),
     transferId,
     screening,
     ...(visa.version >= 2 ? { hops: transfer.hops } : {}),
@@ -429,7 +460,7 @@ export function returnHome(station, { out }) {
       permit: visit.permit,
       passport: visit.passport,
       hops,
-      checkpoint: station.requireCheckpoint(passport),
+      checkpoint: checkpointForTravel(station, passport),
     }, publicKeyFromWire(visit.returnKey, 'x25519'), station.privateKey);
     writeAtomic(station.file('departure.json'), JSON.stringify(station.sign({
       type: 'departure', returning: true, visaId: visit.permit, sealed,
@@ -463,9 +494,14 @@ export function reenter(station, { capsuleFile }) {
   verifyHandoff(home, trip.trip.hops, transfer.hops, station.publicKeyB64, trip.visaId);
   const checkpoint = verifyCheckpoint(transfer.checkpoint, passport, visitor);
   const before = trip.trip.checkpoint;
-  if (checkpoint.missionId !== before.missionId || canonical(checkpoint.notes) !== canonical(before.notes) ||
-      canonical(checkpoint.history ?? []) !== canonical(before.history ?? []) ||
-      checkpoint.nextStep < before.nextStep || canonical(checkpoint.steps.slice(0, before.nextStep)) !== canonical(before.steps)) {
+  const historyBefore = before.history ?? [];
+  const historyAfter = checkpoint.history ?? [];
+  const continued = historyAfter[historyBefore.length] ?? checkpoint;
+  if (canonical(historyAfter.slice(0, historyBefore.length)) !== canonical(historyBefore) ||
+      continued.missionId !== before.missionId || canonical(continued.notes) !== canonical(before.notes) ||
+      continued.steps.length < before.steps.length ||
+      canonical(continued.steps.slice(0, before.steps.length)) !== canonical(before.steps) ||
+      !extendsAlertHistory(checkpoint.alerts ?? [], before.alerts ?? [])) {
     throw new StationError('CHECKPOINT', 'return would replace previous mission history');
   }
   station.writeCheckpoint(checkpoint);

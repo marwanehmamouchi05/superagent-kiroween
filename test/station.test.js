@@ -75,7 +75,8 @@ test('restore: separate CLI processes keep agent ID, digest, and prior work', (t
 
 test('restore: completed work rebuilds a missing report without repeating sections', (t) => {
   const { stateDir, folder } = sandbox(t);
-  assert.equal(cli(['start'], stateDir, folder).status, 0);
+  const started = cli(['start'], stateDir, folder);
+  assert.equal(started.status, 0, started.stderr);
   const report = path.join(folder, 'REPORT.md');
   const before = fs.readFileSync(report, 'utf8');
   assert.equal(cli(['resume'], stateDir, folder).status, 0);

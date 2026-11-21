@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "noiseCount": 180,
+  "actions": [
+    { "afterMs": 100, "event": { "id": "routine-restart", "type": "service_restart", "ticket": "LAB-CHG-42" } },
+    { "afterMs": 100, "event": { "id": "approved-role", "type": "privilege_granted", "account": "svc-calendar", "ticket": "LAB-CHG-42" } },
+    { "afterMs": 100, "event": { "id": "solo-failure", "type": "auth_failed", "account": "svc-archive", "source": "lab-source-two" } },
+    { "afterMs": 200, "event": { "id": "related-1", "type": "auth_failed", "account": "svc-archive", "source": "lab-source-one" } },
+    { "afterMs": 200, "event": { "id": "related-2", "type": "auth_failed", "account": "svc-archive", "source": "lab-source-one" } },
+    { "afterMs": 200, "rotate": true },
+    { "afterMs": 200, "event": { "id": "related-3", "type": "auth_failed", "account": "svc-archive", "source": "lab-source-one" } },
+    { "afterMs": 300, "event": { "id": "related-success", "type": "auth_succeeded", "account": "svc-archive", "source": "lab-source-one" } },
+    { "afterMs": 250, "event": { "id": "unapproved-role", "type": "privilege_granted", "account": "svc-archive" } },
+    { "afterMs": 250, "event": { "id": "unexpected-config", "type": "integrity_changed", "ticket": "LAB-CHG-UNKNOWN" } },
+    { "afterMs": 250, "duplicate": "unapproved-role" },
+    { "afterMs": 100, "malformed": true }
+  ],
+  "expectedAlerts": [
+    "auth-burst:related-3",
+    "access-after-burst:related-success",
+    "unapproved-privilege:unapproved-role",
+    "unexpected-integrity:unexpected-config"
+  ],
+  "expectedInvalidLines": 1
+}

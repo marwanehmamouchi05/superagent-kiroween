@@ -10,7 +10,7 @@ The reference implementation runs on Node.js 24. Its demo works with synthetic f
 npm test
 ```
 
-The tests cover unavailable source state, signed multi-hop custody, return after Visa expiry, a changed admission decision, and model settlement. The Airport also rejects modified controller bytes inside an otherwise valid, sender-signed encrypted capsule.
+The tests cover unavailable source state, signed multi-hop custody, return after Visa expiry, a changed admission decision, model settlement, carried tools, and a saved checkpoint restored through the Lighthouse. The Airport rejects modified controller and suitcase bytes inside otherwise valid, sender-signed encrypted capsules.
 
 ## Run the two-device demo
 
@@ -90,17 +90,83 @@ Both Stations explicitly approve `--settlement` during Visa issuance and departu
 
 The Bridge operator transports the approved file to the path printed by `model-request`. The destination's `model-import` verifies and installs the model. Start the configured local inference runtime using the verified file. After inference succeeds, the destination owner can issue standing Residence and local Citizenship through `naturalize --approve`. The agent keeps its original Passport and mission history. An unsuccessful visit can use its fallback return.
 
+## Carry a suitcase
+
+The Passport binds the published suitcase fingerprint, and the destination explicitly approves that release when it issues the Visa. The encrypted capsule carries the executable tool and its policy files. The Airport screens those bytes and the Station mediates all local filesystem operations. Installed Station code contains the approval fingerprints so the destination can validate a release it has never installed.
+
+| Job | Suitcase | Approved capability |
+| --- | --- | --- |
+| `guard` | `guard-audit` | Read one configuration file and compare it with the carried policy |
+| `librarian` | `file-finder` | Search an approved folder and its subfolders for text files |
+| `server-setup` | `service-setup` | Install and verify the carried Field Notes service in an approved folder |
+| `log-guard` | `log-watch` | Correlate approved audit files and emit signed incident alerts |
+
+Select a job with `start --job <job> --suitcase <release>`, and include `--suitcase <release>` on the destination's `visa` command. The guard can still use its built-in baseline with no suitcase. The librarian, server setup, and log guard jobs pack their respective releases by default.
+
+Ask a resident or admitted librarian for a document by its contents.
+
+```powershell
+node src/cli.js find --state-dir $state --folder $approvedFolder --query "Which file says backup rotation runs every Wednesday?"
+node src/cli.js find --state-dir $state --folder $approvedFolder --query "Which file says backup rotation runs every Wednesday?" --out $newOutputPath
+```
+
+The librarian searches text, Markdown, CSV, TSV, JSON, and log files. A search examines up to 500 documents, with a 256 KiB limit per file. It skips directory links, keeps results inside the approved library, and reports when a search stops at a resource limit. Export requires a unique best match and preserves existing files. The search runs without inference.
+
+For a fresh server, bootstrap Node.js and the Station runtime, then approve a dedicated installation folder. Admit the `server-setup` visitor and run `arrive --run` or `resume`. It installs the two verified service files, checks the expected instance and release over loopback port 28476, and reuses a healthy instance on retry. An occupied port blocks installation before any service files are written.
+
+## Supervise server audit logs
+
+Prepare the visitor with `start --job log-guard --suitcase log-watch`. The destination approves `--suitcase log-watch` and its own log directory when issuing the Visa. The Visitor reads newline-delimited audit events from `security.jsonl` and `security.1.jsonl` in that directory. The pinned rules correlate authentication failures and a subsequent login across rotation, flag privilege or integrity events without an approved change ticket, and deduplicate event IDs. Each log file is bounded at 256 KiB and the signed alert history at 512 entries.
+
+```powershell
+node src/cli.js monitor --state-dir $state --folder $approvedLogs --seconds 12 --poll-ms 100
+node src/cli.js monitor --state-dir $state --folder $approvedLogs --wait
+```
+
+The guard emits each alert to standard output as soon as it records it. It saves a signed report locally, carries the alert history in its checkpoint, and preserves it through an authorized return. A visitor can keep watching locally during a network outage while its Visa and the destination's admission remain valid. An off-site recipient receives the report when the link permits delivery. The current input contract is normalized audit JSONL as shown in the test fixture.
+
+### Offline security lab
+
+The [labeled fixture](fixtures/security-watch/incident-plan.json) adds 180 routine health events, approved maintenance, an unrelated failure, log rotation, a duplicate, and a malformed row. Its four expected alerts were fixed before replay. The Ubuntu Station arrived with the monitoring code carried from Windows. The lab detached the guest link and ran eight unsuccessful remote collection attempts. The remote collector ran the same detector on the first snapshots it could retrieve after reconnecting.
+
+| Measure | Local SuperAgent | Remote snapshot collector |
+| --- | ---: | ---: |
+| Alerts during the outage | 4 of 4 | 0 of 4 |
+| Alerts after catch-up, false alerts | 4 of 4, 0 false | 4 of 4, 0 false |
+| Event-to-report delay | 21–101 ms | 24.6–25.7 s |
+| Data to bring the findings off the server | 1,461-byte signed report | 21,261 bytes of raw logs |
+| Model calls | 0 | 0 |
+
+The full encrypted return capsule was 4,324 bytes and restored the same Passport and four reports after the Visa expired. Running the same rules on individual log records caught two alerts and missed both correlated authentication incidents. The local watcher used 276.9 ms of process CPU over the 12-second test. The measurements describe this controlled outage and compare application payload size. Human review, service pricing, and long-running production workloads are outside these measurements.
+
+Use `node scripts/stream-security-fixture.mjs <empty-log-folder> fixtures/security-watch/incident-plan.json` to replay the fixture. Run `node scripts/compare-security-watch.mjs baseline <evidence-folder>` as soon as the remote collector receives the two logs and save its JSON as `remote-report.json`. The `compare` mode checks the signed ledger against the destination Visa, the live and repeat output, the interruption interval, the snapshot hashes, and the labels.
+
+## Recover on an approved standby
+
+The Lighthouse holds the active Station's lease, an authority epoch, and encrypted Lifeboat checkpoints. Each completed step is saved to the Lighthouse before the Station continues. The standby receives the same Passport, controller, mission history, and suitcase. When it claims a newer epoch, the prior Station loses permission to run. A file operation whose result is uncertain keeps the agent paused so that a surviving Station can finish or reconcile that operation.
+
+1. Run `identity --state-dir <source>` and verify the owner's Station fingerprint. On a separate, approved Station, run `standby --state-dir <backup> --folder <approved-folder> --pin <owner-fingerprint> --out <standby-file>`. Match the source's job and approved inference configuration on both Stations.
+2. Start `node src/lighthouse-cli.js --state-dir <coordinator-state>` for a loopback test. For an independent Lighthouse, bind with `--host`, serve HTTPS using `--cert` and `--key`, and provide the permitted `--owner-pin` fingerprints. Preserve the coordinator's state directory and identity key.
+3. Add `--lighthouse <origin> --lighthouse-pin <fingerprint> --standby <standby-file> --standby-pin <fingerprint>` on the source's first `start`. Use `pulse --wait` in a foreground process to keep the active resident's lease while it is idle.
+4. On the standby, run `recover --wait --lighthouse <origin> --lighthouse-pin <fingerprint> --agent-id <id> --state-dir <backup> --folder <approved-folder>`. Add `--run` to resume immediately. A planned move to this same standby can use `release` on the source to stop it without waiting for its lease.
+
+A missing Lighthouse pauses new protected work. A recovery policy approves one standby. Planned Visa trips and Lighthouse standby moves are separate paths in the current release. Ordinary Visa trips can move through multiple Stations using signed custody.
+
 ## Lab evidence
 
 - The Ubuntu 24.04 VirtualBox guest sent a visitor to the Windows Desktop. The visitor wrote the approved text file, returned the receipt after its one-minute Visa expired, and lost its work permissions on Windows.
 - A Windows resident transferred one completed Qwen report step to Ubuntu. The guest finished the report using the transferred controller and its own matching Qwen weights while its network link was down. The Windows model was stopped and the source state was moved out of reach. The same agent returned to the original Station when the guest was marked unsafe.
 - Four additional Windows-to-Ubuntu visits verified the Guard's clean and changed fixtures, the theme configuration edit, and an executable change to the approved sample code.
 - A settlement visitor requested its approved Qwen weights after arrival, verified and installed them, and received standing Residence and Citizenship. It ran after its Visa expired. After an actual guest reboot and restart of the local inference runtime, the same resident completed another mission.
+- A librarian carried its executable search tool and policy into a runtime that lacked them. With the guest network detached, it found and returned two exact files from a six-document synthetic corpus and excluded a link outside the approved library.
+- The HTTPS Lighthouse restored the same Windows report agent on Ubuntu with its original state directory unavailable. It resumed from the one saved step and retired the old Station when it returned.
+- In the combined failure case, Windows completed a first lookup. With the Windows state unavailable and access to the guest's HTTPS endpoint cut, the standby recovered its Passport, first receipt, and suitcase over the guest's local Lighthouse. It found and returned a new file from its own library while its network was still detached.
+- A fresh Ubuntu VM bootstrapped with Node and the Station accepted the server setup suitcase. With its network detached, the agent refused an occupied port, installed the service once the port was free, verified its content and health, and used the same service process on retry.
 
-The lab used one physical computer and a headless guest. The current Bridge exchanges explicitly selected files. The independent cloud Station and cross-device hardware-loss recovery remain future deployment work.
+The lab used one physical computer and headless Ubuntu guests. The recovery tests simulated the loss of an individual Station. A cloud Station running on independent hardware and a full physical-device-loss test remain to be verified.
 
 ## How Kiro was used
 
-Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and tests, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations and their focused tests. Codex integrated those pieces into the Station, ran the tests, and verified the live lab journeys. The [task list](.kiro/specs/superagent-mvp/tasks.md) records their acceptance evidence.
+Kiro IDE authored the [initial feature spec](.kiro/specs/superagent-mvp), the first Station, controller, CLI, and local tests, the Bridge cryptography and tests, and the Windows sign-in helper. In the expanded build, Kiro wrote the signed custody, model-package, and birth-permit implementations, plus the portable Guard tool, file finder, Field Notes service, and log-watch detector and policy. Kiro wrote focused tests for those components. Codex integrated the Station and Lighthouse workflows and verified the lab journeys. The [task list](.kiro/specs/superagent-mvp/tasks.md) records the acceptance evidence.
 
 Kiroween requires substantive Kiro use, the root `.kiro` directory, a Kiro write-up, a public open-source GitHub repository, a functioning project link, and a public YouTube demo within the three-minute judging window. The repository documents the Resurrection entry through its Telescript-inspired portable agents. [Kiroween 2026 rules](https://kiroween.devpost.com/rules)

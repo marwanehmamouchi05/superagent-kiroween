@@ -2,10 +2,12 @@
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openStation, StationError, DEFAULT_FOLDER } from './station.js';
-import { BridgeCryptoError } from './bridge-crypto.js';
+import { BridgeCryptoError, keyFingerprint } from './bridge-crypto.js';
 import { createModel, ModelError } from './model.js';
 import { withStationLock } from './station-lock.js';
 import { arrive, depart, exportPassport, issueVisa, reenter, returnHome, returnReason } from './travel.js';
+import { buildRecoveryPlan, prepareStandby } from './recovery-policy.js';
+import { pulseRecovery, recover, releaseRecovery } from './recovery.js';
 
 const USAGE = `Usage: node src/cli.js <command> [options]
 
@@ -13,6 +15,13 @@ Commands:
   start     Start a project report or a scoped field job
   resume    Continue the mission from the saved checkpoint
   inspect   Print agent ID, controller digest, and checkpoint progress
+  find      Search the librarian's approved folders for a file by its contents
+  monitor   Report incidents from the log guard's approved audit logs
+  identity  Print or create a Station identity for owner approval
+  standby   Approve this Station as a recovery destination for one owner
+  recover   Restore the latest Bridge checkpoint to the approved standby
+  release   Authorize an immediate move to the approved standby
+  pulse     Renew a resident's Lighthouse lease
   passport  Export the resident's public passport with --out
   visa      Approve a visit with --passport, --pin, --folder, and --out
   depart    Suspend the resident and seal its capsule with --visa, --pin, and --out
@@ -40,7 +49,7 @@ Options:
   --pin <sha256>      Other Station's verified public-key fingerprint
   --minutes <n>      Visa duration from 1 to 60 minutes (default: 30)
   --return-on-expiry  Approve return to the home Station when the Visa expires
-  --wait             Wait for expiry or closed admission before returning
+  --wait             Wait for return or takeover, renew a lease, or keep monitoring logs
   --status <policy>   Set the Station to open, occupied, or unsafe
   --settlement       Approve a model settlement trip (both Visa and departure)
   --asset <file>     Owner-approved source GGUF for a model offer or dispatch
@@ -50,7 +59,17 @@ Options:
   --approve          Explicit operator approval for naturalization or birth
   --birth-permit <file>  Original owner's signed approval for one child
   --run              Start local execution after a successful arrival
-  --job <name>       Start a report, delivery, guard, appearance, or code job
+  --job <name>       Start a report, field job, librarian, log-guard, or server-setup job
+  --suitcase <name>  Pack or explicitly admit a published tool release
+  --query <text>     Describe the file to find (find)
+  --seconds <n>     Log monitoring duration from 1 to 600 seconds
+  --poll-ms <n>     Log monitoring interval from 50 to 5000 milliseconds
+  --lighthouse <url>   Public HTTPS or loopback HTTP Lighthouse origin
+  --lighthouse-pin <sha256>  Verified Lighthouse fingerprint
+  --standby <file>   Signed standby offer for a recoverable start
+  --standby-pin <sha256>   Verified standby Station fingerprint
+  --lease-seconds <n>     Idle recovery lease from 2 to 120 seconds (default: 30)
+  --agent-id <uuid>       Agent to restore at the approved standby
   --local-model      Use the configured loopback model for synthetic notes
   --remote-model     Use a configured remote HTTPS model for synthetic notes
   --cloud            Alias for --remote-model
@@ -82,6 +101,16 @@ try {
       wait: { type: 'boolean' },
       run: { type: 'boolean' },
       job: { type: 'string' },
+      suitcase: { type: 'string' },
+      query: { type: 'string' },
+      seconds: { type: 'string' },
+      'poll-ms': { type: 'string' },
+      lighthouse: { type: 'string' },
+      'lighthouse-pin': { type: 'string' },
+      standby: { type: 'string' },
+      'standby-pin': { type: 'string' },
+      'lease-seconds': { type: 'string' },
+      'agent-id': { type: 'string' },
       status: { type: 'string' },
       settlement: { type: 'boolean' },
       asset: { type: 'string' },
@@ -98,9 +127,36 @@ try {
 
 const [command] = parsed.positionals;
 const commands = {
-  start: (station) => station.start({ maxSteps, job: parsed.values.job }),
+  start: (station) => {
+    const values = parsed.values;
+    const recovery = values.lighthouse ? buildRecoveryPlan(station, {
+      endpoint: values.lighthouse, pin: values['lighthouse-pin'],
+      standbyFile: values.standby, standbyPin: values['standby-pin'],
+      leaseMs: Number(values['lease-seconds'] ?? 30) * 1000, job: values.job,
+    }) : undefined;
+    return station.start({ maxSteps, job: values.job, suitcase: values.suitcase, recovery });
+  },
   resume: (station) => station.resume({ maxSteps }),
   inspect: (station) => station.inspect(),
+  find: (station) => station.findFile({ query: parsed.values.query, out: parsed.values.out }),
+  monitor: (station) => station.monitorLogs({
+    seconds: Number(parsed.values.seconds ?? 20),
+    pollMs: Number(parsed.values['poll-ms'] ?? 100),
+    notify: (report) => process.stdout.write('alert: ' + JSON.stringify(report) + '\n'),
+  }),
+  identity: (station) => ({ stationId: station.stationId, stationFingerprint: keyFingerprint(station.publicKey) }),
+  standby: (station) => prepareStandby(station, {
+    pin: parsed.values.pin, job: parsed.values.job, out: parsed.values.out,
+  }),
+  recover: async (station) => {
+    const restored = await recover(station, {
+      endpoint: parsed.values.lighthouse, pin: parsed.values['lighthouse-pin'], agentId: parsed.values['agent-id'],
+    });
+    if (parsed.values.run) await station.resume({ maxSteps });
+    return parsed.values.run ? station.inspect() : restored;
+  },
+  pulse: (station) => pulseRecovery(station),
+  release: (station) => releaseRecovery(station),
   passport: (station) => exportPassport(station, { out: parsed.values.out }),
   visa: (station) => issueVisa(station, {
     passportFile: parsed.values.passport,
@@ -109,6 +165,7 @@ const commands = {
     minutes: parsed.values.minutes === undefined ? undefined : Number(parsed.values.minutes),
     returnOnExpiry: parsed.values['return-on-expiry'],
     settlement: parsed.values.settlement,
+    suitcase: parsed.values.suitcase,
   }),
   depart: (station) => depart(station, {
     visaFile: parsed.values.visa, pin: parsed.values.pin, out: parsed.values.out, settlement: parsed.values.settlement,
@@ -152,7 +209,7 @@ if (parsed.values['max-steps'] !== undefined) {
 }
 
 try {
-  if (['visa', 'arrive'].includes(command) && !parsed.values.folder) {
+  if (['visa', 'arrive', 'standby', 'recover'].includes(command) && !parsed.values.folder) {
     throw new StationError('CONFIG', 'specify the approved folder with --folder');
   }
   const stateDir = parsed.values['state-dir'] || process.env.SUPERAGENT_STATE_DIR;
@@ -163,7 +220,8 @@ try {
       enabled: parsed.values.cloud || parsed.values['remote-model'],
       local: parsed.values['local-model'],
     }),
-    create: command === 'start' || command === 'visa' || (command === 'admission' && parsed.values.status !== undefined),
+    create: ['start', 'visa', 'identity', 'standby'].includes(command) ||
+      (command === 'admission' && parsed.values.status !== undefined),
   };
   if (command === 'return' && parsed.values.wait) {
     const station = await withStationLock(stateDir, () => openStation(stationOptions));
@@ -174,11 +232,39 @@ try {
       if (remaining > 0) await delay(Math.min(remaining, 1000));
     }
   }
-  const result = await withStationLock(stateDir, () => {
+  if (command === 'pulse' && parsed.values.wait) {
+    const station = openStation(stationOptions);
+    const initial = await pulseRecovery(station);
+    process.stdout.write(`Keeping the Lighthouse lease for ${initial.agentId}.\n`);
+    for (;;) {
+      await delay(Math.max(500, Math.floor(initial.leaseMs / 3)));
+      try {
+        await pulseRecovery(station);
+      } catch (error) {
+        if (!['LIGHTHOUSE_OFFLINE', 'STALE'].includes(error.code)) throw error;
+      }
+    }
+  }
+  const run = () => withStationLock(stateDir, () => {
     return commands[command](openStation(stationOptions));
   });
-  for (const [key, value] of Object.entries(result)) {
-    process.stdout.write(`${key}: ${Array.isArray(value) ? value.join(', ') : value}\n`);
+  const keepMonitoring = command === 'monitor' && parsed.values.wait;
+  for (;;) {
+    let result;
+    try {
+      result = await run();
+    } catch (error) {
+      const waitingForRecovery = command === 'recover' && parsed.values.wait &&
+        ['ACTIVE', 'STALE', 'LIGHTHOUSE_OFFLINE'].includes(error.code);
+      if (!waitingForRecovery && !(keepMonitoring && error.code === 'BUSY')) throw error;
+      await delay(500);
+      continue;
+    }
+    for (const [key, value] of Object.entries(result)) {
+      process.stdout.write(`${key}: ${Array.isArray(value) ? value.join(', ') : value}\n`);
+    }
+    if (!keepMonitoring) break;
+    await delay(100); // Release the local Station lock between monitoring windows.
   }
 } catch (e) {
   if (e instanceof StationError || e instanceof BridgeCryptoError || e instanceof ModelError) {

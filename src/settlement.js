@@ -165,7 +165,10 @@ export async function naturalize(station, { approved }) {
   const folder = station.folderReal();
   if (folder !== visit.folder) deny('the residence folder differs from the approved visit');
   station.ensureGrant('residence-grant.json', 'residence', passport, 'RESIDENCE', {});
-  station.ensureGrant('governor-grant.json', 'governor', passport, 'GOVERNOR', { folder, ops: visit.ops });
+  station.ensureGrant('governor-grant.json', 'governor', passport, 'GOVERNOR', {
+    folder, ops: visit.ops,
+    ...(passport.suitcase ? { suitcase: passport.suitcase } : {}),
+  });
   writeAtomic(station.file('citizenship.json'), JSON.stringify(station.sign({
     type: 'citizenship', agentId: passport.agentId, missionId: checkpoint.missionId,
     stationId: station.stationId, issuer: station.publicKeyB64,
