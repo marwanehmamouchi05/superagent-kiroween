@@ -4,13 +4,14 @@ import { screenController, MAX_CONTROLLER_BYTES } from './airport.js';
 import { jobPolicy } from './job-policy.js';
 import { recordDigest } from './custody.js';
 import { visitDepth } from './lighthouse-ledger.js';
-import { lighthouseRequest, MAX_LIGHTHOUSE_MESSAGE } from './lighthouse-wire.js';
+import { authorityView, lighthouseRequest, MAX_LIGHTHOUSE_MESSAGE } from './lighthouse-wire.js';
 import { checkStandby, readRecoveryKey, recoveryWire, verifyRecoveryPlan } from './recovery-policy.js';
 import { screenSuitcase } from './suitcase.js';
 import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { exportRecord, requireOutput, verifyCheckpoint } from './travel.js';
 
 const PENDING_RESULT = 'unsent-checkpoint.json';
+const CHECKPOINT_BINDING = 'recovery-checkpoint-binding.json';
 
 function signedPassport(station) {
   return station.visit()?.passport ?? station.readEnvelope('passport.json', 'IDENTITY', 'Passport');
@@ -130,7 +131,7 @@ export async function reconcileRecovery(station) {
   if (!passport.recovery) throw new StationError('CONFIG', 'this Agent has no Lighthouse recovery policy');
   const result = await sendSavedResult(station, passport);
   if (!station.has('retired.json')) {
-    const view = await lighthouseRequest(station, passport.recovery, passport.agentId, 'observe');
+    const view = await lighthouseRequest(station, passport.recovery, passport.agentId, 'observe', authorityView);
     if (recordDigest(view.passport) !== recordDigest(signedPassport(station))) {
       throw new StationError('TRUST', 'the Lighthouse returned a different Passport');
     }
@@ -166,20 +167,40 @@ export async function readRecoveryFindings(station, { out } = {}) {
   };
 }
 
+function previousSnapshot(station, passport, checkpoint) {
+  if (!station.has(CHECKPOINT_BINDING)) return null;
+  try {
+    const binding = station.readEnvelope(CHECKPOINT_BINDING, 'RECOVERY', 'checkpoint binding');
+    if (station.verifies(binding) && binding.payload.passport === passport &&
+        binding.payload.checkpoint === recordDigest(checkpoint)) return binding.payload.snapshot;
+  } catch { /* refresh the checkpoint from Lighthouse */ }
+  return null;
+}
+
+function rememberSnapshot(station, view, checkpoint, passport) {
+  const snapshot = view.snapshotDigest ?? recordDigest(view.snapshot);
+  writeAtomic(station.file(CHECKPOINT_BINDING), JSON.stringify(station.sign({
+    passport, snapshot, checkpoint: recordDigest(checkpoint),
+  })), 0o600);
+}
+
 export async function connectRecovery(station, passport, initial) {
   await sendSavedResult(station, passport);
   const call = contact(station, passport);
+  const passportDigest = recordDigest(signedPassport(station));
+  const known = previousSnapshot(station, passportDigest, initial);
+  const status = { ...authorityView, checkpointIfChanged: known };
   let view;
   try {
-    view = await call('observe');
+    view = await call('observe', status);
   } catch (error) {
     if (error.code !== 'RECOVERY' || station.has('recovery-enrolled.json') ||
         station.publicKeyB64 !== passport.issuerPublicKey || initial.nextStep !== 0 || initial.history?.length) throw error;
     view = await call('enroll', {
-      passport: signedPassport(station), snapshot: sealCheckpoint(station, passport, initial),
+      ...status, passport: signedPassport(station), snapshot: sealCheckpoint(station, passport, initial),
     });
   }
-  if (view.holder !== station.publicKeyB64 || recordDigest(view.passport) !== recordDigest(signedPassport(station))) {
+  if (view.holder !== station.publicKeyB64 || recordDigest(view.passport) !== passportDigest) {
     if (view.holder === verifyRecoveryPlan(passport).receiver) retire(station, passport);
     throw new StationError('FENCED', 'the Lighthouse has different execution authority');
   }
@@ -191,13 +212,16 @@ export async function connectRecovery(station, passport, initial) {
   if (visit && !visit.recovered && (view.trip?.status !== 'admitted' || view.trip.transferId !== visit.transferId)) {
     throw new StationError('FENCED', 'the Lighthouse has no matching active visit');
   }
-  const checkpoint = readBackup(station, view).checkpoint;
+  if (!view.snapshot && (!known || known !== view.snapshotDigest)) {
+    throw new StationError('RECOVERY', 'the Lighthouse did not supply the changed checkpoint');
+  }
+  const local = view.snapshot ? station.writeCheckpoint(readBackup(station, view).checkpoint) : initial;
   if (!station.has('recovery-enrolled.json')) {
     writeAtomic(station.file('recovery-enrolled.json'), JSON.stringify({ agentId: passport.agentId }), 0o600);
   }
-  const local = station.writeCheckpoint(checkpoint);
+  if (view.snapshot) rememberSnapshot(station, view, local, passportDigest);
 
-  const action = (op, data) => call(op, { epoch: view.epoch, revision: view.revision, ...data });
+  const action = (op, data) => call(op, { ...authorityView, epoch: view.epoch, revision: view.revision, ...data });
   return {
     checkpoint: local,
     version: { epoch: view.epoch, revision: view.revision, depth: visitDepth(view.trip) },
@@ -234,6 +258,7 @@ export async function connectRecovery(station, passport, initial) {
       })), 0o600);
       view = await action('commit', { id, snapshot });
       const saved = station.writeCheckpoint(result);
+      rememberSnapshot(station, view, saved, passportDigest);
       fs.unlinkSync(station.file(PENDING_RESULT));
       return saved;
     },
@@ -246,8 +271,8 @@ export async function pulseRecovery(station) {
   if (!passport.recovery) throw new StationError('CONFIG', 'this Agent has no Lighthouse recovery policy');
   station.executionGrant(passport);
   const call = contact(station, passport);
-  const view = await call('observe');
-  await call('pulse', { epoch: view.epoch, revision: view.revision });
+  const view = await call('observe', authorityView);
+  await call('pulse', { ...authorityView, epoch: view.epoch, revision: view.revision });
   return { agentId: passport.agentId, epoch: view.epoch, revision: view.revision, leaseMs: passport.recovery.leaseMs };
 }
 
@@ -256,17 +281,17 @@ export async function releaseRecovery(station) {
   const passport = station.loadPassport();
   if (!passport.recovery) throw new StationError('CONFIG', 'this Agent has no Lighthouse recovery policy');
   const call = contact(station, passport);
-  const view = await call('observe');
-  await call('release', { epoch: view.epoch, revision: view.revision });
+  const view = await call('observe', authorityView);
+  await call('release', { ...authorityView, epoch: view.epoch, revision: view.revision });
   retire(station, passport);
   return station.inspect();
 }
 
-export async function recover(station, { endpoint, pin, agentId }) {
+export async function recover(station, { endpoint, pin, alternates, authority, agentId }) {
   if (!station.has('standby.json') || station.has('passport.json') || station.has('departure.json')) {
     throw new StationError('RECOVERY', 'use the owner-approved standby Station');
   }
-  const call = (op, data) => lighthouseRequest(station, { endpoint, pin }, agentId, op, data);
+  const call = (op, data) => lighthouseRequest(station, { endpoint, pin, alternates, authority }, agentId, op, data);
   let view = await call('observe');
   const backup = readBackup(station, view);
   if (backup.passport.recovery.pin !== pin || backup.passport.agentId !== agentId) {

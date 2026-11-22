@@ -1,4 +1,8 @@
 export { createApplicationHost } from '../src/platform/application-host.js';
+export { createDurableApplicationHost } from '../src/platform/durable-application-host.js';
+export { generateAppIntegration } from '../src/platform/app-integration.js';
+export { composeAgentPackage } from '../src/platform/compose.js';
+export { migrateAgentState, testAgentPackage } from '../src/platform/package-tools.js';
 export { createAnthropicProvider } from '../src/platform/anthropic.js';
 export { defaultBudget } from '../src/platform/contracts.js';
 export { signAgentPackage, verifyAgentPackage, validatePackageManifest } from '../src/platform/packages.js';

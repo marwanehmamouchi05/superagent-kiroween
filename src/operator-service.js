@@ -8,18 +8,23 @@ import { createBridgeInboxServer } from './bridge-inbox-wire.js';
 import { END_STATES } from './capability-records.js';
 import { STEP_OUTPUTS } from './mission-definition.js';
 import { listMissionPlans } from './mission-plans.js';
+import { assistantProcedure, findAssistant, procedure } from './operator-procedures.js';
 import { advanceCapabilityVisit, handleOperatorExchange, receiveOperatorCapsule } from './operator-peer.js';
 import { advanceOperatorRun, operatorHistory, operatorVisits, previewOperatorPlan, readOperatorRunRecord } from './operator-run.js';
 import {
-  configureOperator, dueRuns, editOperator, openOperator, openSlot, peerRecord, queueRun, readSlot, saveSlot, slotIds, slotPath,
+  configureOperator, dueRuns, editOperator, openOperator, openSlot, peerRecord, queueAssistantRun, queueRun, readSlot, saveSlot, slotIds, slotPath,
 } from './operator-store.js';
 import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
-import { createHostRuntime, liveResources, packageInventory } from './platform/store.js';
+import { createHostRuntime, installedPackage, liveResources, packageInventory } from './platform/store.js';
 import { trafficMetrics } from './platform/traffic.js';
 
 export async function operatorAction(root, action, data = {}) {
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
+  if (action === 'procedure-preview') {
+    const op = openOperator(root);
+    return previewProcedure(op, procedure(op.config(), data.id, data.revision));
+  }
   if (!['cancel', 'retry', 'release-visit'].includes(action)) {
     return editOperator(root, (op, config) => action === 'launch'
       ? queueRun(op, config, data) : configureOperator(op, config, action, data));
@@ -43,6 +48,21 @@ export async function operatorAction(root, action, data = {}) {
     if (station.has('operator-error.json')) fs.unlinkSync(station.file('operator-error.json'));
     return { id, status: action === 'cancel' ? 'cancellation-requested' : 'queued' };
   }, { waitMs: 2500 });
+}
+
+async function previewProcedure(op, entry) {
+  const { request } = entry;
+  if (request.plan) return { ...entry,
+    access: await previewOperatorPlan(op, request.plan.payload.definition, request.protected) };
+  if (request.kind !== 'agent') return { ...entry, access: { operation: request.kind } };
+  const { manifest } = installedPackage(op, request.input.ref);
+  const profile = op.config();
+  return { ...entry, access: { operation: request.input.operation, requires: manifest.hosts,
+    commands: Object.entries(manifest.commands).map(([name, spec]) => ({ name, mode: spec.mode })),
+    delegates: Object.values(manifest.delegates).map(({ ref, operation }) => ({ ref, operation })),
+    fields: manifest.operations[request.input.operation].output,
+    pairedStations: profile.peers.map(({ label, pin }) => ({ label, pin })),
+  } };
 }
 
 function json(res, status, value) {
@@ -112,8 +132,27 @@ export async function startOperator(root, { host = '127.0.0.1', port = 23119, co
     }
     if (req.url === '/favicon.ico') return res.writeHead(204).end();
     const secret = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? '')?.[1];
-    if (!secret || !crypto.timingSafeEqual(Buffer.from(secret, 'hex'), token)) return json(res, 403, { error: 'Open the current private console link.' });
     try {
+      if (req.method === 'POST' && req.url === '/api/assistant' && (!req.headers.origin || req.headers.origin === consoleOrigin)) {
+        const profile = findAssistant(op.config(), secret);
+        if (!profile) return json(res, 403, { error: 'This assistant profile is invalid or revoked.' });
+        const { action, data } = await body(req);
+        if (action === 'preview') return json(res, 200, await previewProcedure(op, assistantProcedure(op.config(), profile, data.id)));
+        if (action === 'launch') {
+          const run = await editOperator(root, (local, config) => queueAssistantRun(local, config, secret, data.id));
+          return json(res, 200, { id: run.id, agentId: run.agentId, state: 'queued' });
+        }
+        if (['status', 'export'].includes(action)) {
+          const run = openSlot(op, 'runs', data.id, op.config().folder);
+          if (readSlot(run, 'run').requester !== profile.fingerprint) {
+            return json(res, 403, { error: 'This profile has no access to the requested run.' });
+          }
+          if (action === 'export') return json(res, 200, readOperatorRunRecord(op, data.id));
+          return json(res, 200, consoleRun(operatorHistory(op, data.id)[0]));
+        }
+        return json(res, 403, { error: 'This action is outside assistant permissions.' });
+      }
+      if (!secret || !crypto.timingSafeEqual(Buffer.from(secret, 'hex'), token)) return json(res, 403, { error: 'Open the current private console link.' });
       if (req.method === 'GET' && req.url === '/api/state') {
         return json(res, 200, {
           identity: peerRecord(op, origin), profile: op.config(), plans: listMissionPlans(op), stepOutputs: STEP_OUTPUTS,
@@ -130,6 +169,7 @@ export async function startOperator(root, { host = '127.0.0.1', port = 23119, co
       }
       if (req.method === 'POST' && req.url === '/api/action' && req.headers.origin === consoleOrigin) {
         const { action, data } = await body(req);
+        if (action === 'assistant-grant') return json(res, 403, { error: 'Save assistant credentials through the local CLI.' });
         return json(res, 200, await operatorAction(root, action, data));
       }
       return json(res, 404, { error: 'Unknown console route.' });

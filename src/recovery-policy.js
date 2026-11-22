@@ -25,6 +25,16 @@ export function endpointUrl(value, service = 'Lighthouse') {
   return url.href;
 }
 
+export function alternateLighthouses(value, main) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 2) throw new StationError('CONFIG', 'list up to two Lighthouse alternatives');
+  const urls = value.map((endpoint) => endpointUrl(endpoint));
+  if (urls.includes(main) || new Set(urls).size !== urls.length) {
+    throw new StationError('CONFIG', 'use distinct origins for Lighthouse gateways');
+  }
+  return urls;
+}
+
 export function makeRecoveryKey(station) {
   const file = station.file('recovery-key.pem');
   if (!station.has('recovery-key.pem')) {
@@ -90,7 +100,7 @@ export function prepareStandby(station, { pin, job, out }) {
   return { stationFingerprint: keyFingerprint(station.publicKey), standbyFile: file };
 }
 
-export function buildRecoveryPlan(station, { endpoint, pin, standbyFile, standbyPin, leaseMs, job }) {
+export function buildRecoveryPlan(station, { endpoint, alternates, authority, pin, standbyFile, standbyPin, leaseMs, job }) {
   const offer = readRecord(standbyFile);
   const standby = verifyStandby(offer);
   requirePin(publicKeyFromWire(standby.receiver, 'ed25519'), standbyPin);
@@ -98,6 +108,8 @@ export function buildRecoveryPlan(station, { endpoint, pin, standbyFile, standby
     version: 1, endpoint: endpointUrl(endpoint), pin, leaseMs,
     primaryBox: recoveryWire(makeRecoveryKey(station)), standby: offer,
   };
+  if (alternates?.length) plan.alternates = alternateLighthouses(alternates, plan.endpoint);
+  if (authority !== undefined) plan.authority = authority;
   verifyRecoveryPlan({
     issuerPublicKey: station.publicKeyB64, job, modelProfile: station.model.profile, recovery: plan,
   });
@@ -111,6 +123,12 @@ export function verifyRecoveryPlan(passport) {
       !Number.isInteger(plan.leaseMs) || plan.leaseMs < MIN_LEASE_MS || plan.leaseMs > MAX_LEASE_MS ||
       endpointUrl(plan.endpoint) !== plan.endpoint) {
     throw new StationError('RECOVERY', 'invalid recovery policy');
+  }
+  if (plan.alternates && canonical(alternateLighthouses(plan.alternates, plan.endpoint)) !== canonical(plan.alternates)) {
+    throw new StationError('RECOVERY', 'invalid Lighthouse alternatives');
+  }
+  if ((plan.authority !== undefined || plan.alternates?.length) && !FINGERPRINT.test(plan.authority ?? '')) {
+    throw new StationError('RECOVERY', 'pin the shared authority store when using Lighthouse alternatives');
   }
   const standby = verifyStandby(plan.standby);
   const issuer = publicKeyFromWire(passport.issuerPublicKey, 'ed25519');

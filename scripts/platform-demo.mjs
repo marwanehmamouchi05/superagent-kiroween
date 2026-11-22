@@ -55,15 +55,17 @@ function packageFor(root, name, definition) {
   return { ref, record, publisherPin, file };
 }
 
-export async function startPlatformSample({ warm = false, holdAfter = 2, output = idle } = {}) {
+export async function startPlatformSample({ warm = false, holdAfter = 2, output = idle, lighthouseProxy } = {}) {
   const base = fs.realpathSync(os.tmpdir());
   const root = fs.realpathSync(fs.mkdtempSync(path.join(base, 'superagent-platform-')));
   const external = path.join(root, 'developer-applications');
   const nodes = ['home', 'editor', 'standby', 'library'].map((role) => ({ role, root: path.join(root, role) }));
   const [home, editor, standby, library] = nodes;
   let light;
+  let proxy;
   async function close() {
     await Promise.allSettled([...nodes.map((node) => node.process?.stop()), light?.stop()]);
+    await proxy?.close();
     if (path.dirname(fs.realpathSync(root)) === base && /^superagent-platform-[^\\/]+$/.test(path.basename(root))) {
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 80 });
     }
@@ -88,7 +90,9 @@ export async function startPlatformSample({ warm = false, holdAfter = 2, output 
     const lightIdentity = openStation({ stateDir: lightRoot });
     light = processFor(path.join(runtime, 'src/lighthouse-cli.js'), ['--state-dir', lightRoot, '--port', '0', '--owner-pin', home.peer.pin]);
     const port = (await light.ready((line) => line.startsWith('Lighthouse port: '))).slice('Lighthouse port: '.length);
-    const lighthouse = { label: 'Lighthouse', pin: keyFingerprint(lightIdentity.publicKey), endpoint: 'http://127.0.0.1:' + port };
+    const endpoint = 'http://127.0.0.1:' + port;
+    proxy = await lighthouseProxy?.(endpoint);
+    const lighthouse = { label: 'Lighthouse', pin: keyFingerprint(lightIdentity.publicKey), endpoint: proxy?.endpoint ?? endpoint };
     await Promise.all(nodes.map(async (node) => {
       for (const peer of [...nodes.filter((other) => other !== node).map((other) => other.peer), lighthouse]) {
         await stationAction(node.root, 'pair', { peer, verifiedPin: peer.pin });
@@ -139,8 +143,8 @@ async function settled(sample, id) {
   }, 'the original mission to complete');
 }
 
-export async function runPlatformDemo({ output = console.log, pause, directory, warm = false, outage = true } = {}) {
-  const sample = await startPlatformSample({ warm, holdAfter: outage ? 2 : 0, output });
+export async function runPlatformDemo({ output = console.log, pause, directory, warm = false, outage = true, lighthouseProxy } = {}) {
+  const sample = await startPlatformSample({ warm, holdAfter: outage ? 2 : 0, output, lighthouseProxy });
   const start = performance.now();
   try {
     let run;

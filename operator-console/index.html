@@ -67,6 +67,34 @@
             </fieldset>
           </form>
         </section>
+        <section class="panel" aria-labelledby="procedure-title">
+          <h2 id="procedure-title">Saved procedures</h2>
+          <form data-action="procedure-save">
+            <label>Procedure definition<textarea name="record" rows="3" required placeholder='{"id":"prepare","title":"Prepare recovery","request":{"kind":"agent","input":{}}}'></textarea></label>
+            <button type="submit">Save procedure revision</button>
+          </form>
+          <form id="procedure-launch">
+            <label>Approved revision<select id="procedure-picker" name="revision" required></select></label>
+            <label>Repeat every (seconds)<input name="interval" type="number" min="60" max="86400"></label>
+            <div class="actions">
+              <button type="submit" value="preview">Preview access</button>
+              <button type="submit" value="launch">Launch</button>
+              <button type="submit" value="schedule">Schedule</button>
+            </div>
+          </form>
+          <pre id="procedure-access" hidden></pre>
+          <details>
+            <summary>Rollback or revoke</summary>
+            <form data-action="procedure-rollback">
+              <label>Rollback definition<textarea name="record" rows="2" required placeholder='{"id":"prepare","revision":2,"to":1}'></textarea></label>
+              <button type="submit">Save rollback</button>
+            </form>
+            <form data-action="package-revoke">
+              <label>Package revocation<textarea name="record" rows="2" required placeholder='{"digest":"…","project":"apollo"}'></textarea></label>
+              <button type="submit">Revoke permission</button>
+            </form>
+          </details>
+        </section>
         <section class="panel" aria-labelledby="launch-title">
           <h2 id="launch-title">Standalone mission</h2>
           <form id="launch">

@@ -18,6 +18,8 @@
           <label>What should the agent prepare?<textarea name="goal" rows="3" maxlength="160" required placeholder="Prepare recovery instructions for Apollo"></textarea></label>
           <label class="toggle"><input type="checkbox" name="protected" checked> Protect the mission with standby</label>
           <button type="submit">Send goal</button>
+          <button type="button" id="preview-goal">Preview permitted actions</button>
+          <ol id="goal-actions"></ol>
         </form>
         <div id="runs"></div>
       </section>

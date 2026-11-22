@@ -74,5 +74,14 @@ get('goal').addEventListener('submit', async (event) => {
   } catch (error) { get('notice').textContent = error.message; }
   finally { button.disabled = false; }
 });
+get('preview-goal').addEventListener('click', async () => {
+  const data = new FormData(get('goal'));
+  try {
+    const preview = await api('/goal-preview', { goal: data.get('goal'), protected: data.get('protected') === 'on' });
+    get('goal-actions').replaceChildren(...preview.actions.map((action) => text('li', action)),
+      text('li', 'Result fields ' + preview.returnedFields.join(', ')));
+  } catch (error) { get('notice').textContent = error.message; }
+});
+get('goal').addEventListener('input', () => get('goal-actions').replaceChildren());
 if (token) { void refresh(); setInterval(refresh, 1200); }
 else get('notice').textContent = 'Open the private link written by the notebook server.';

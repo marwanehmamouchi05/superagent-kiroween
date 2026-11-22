@@ -58,10 +58,16 @@ const server = http.createServer(async (req, res) => {
         ({ id, agentId, state, holder, platform, error })), metrics: service.metrics() });
     if (req.method === 'POST' && req.headers.origin === origin && req.headers['content-type'] === 'application/json') {
       const payload = await readJson(req);
-      if (req.url === '/goal' && values.package && values.role === 'home') {
+      if (['/goal', '/goal-preview'].includes(req.url) && values.package && values.role === 'home') {
         const artifact = JSON.parse(fs.readFileSync(values.package, 'utf8'));
         const { verifyAgentPackage } = await import('superagent-station/sdk');
-        const { ref } = verifyAgentPackage(artifact);
+        const { ref, manifest } = verifyAgentPackage(artifact);
+        if (typeof payload.goal !== 'string' || !payload.goal.trim() || payload.goal.length > 160) throw new Error('Enter a recovery goal of up to 160 characters.');
+        if (req.url === '/goal-preview') return reply(res, 200, {
+          package: ref, project, protected: payload.protected === true,
+          actions: ['Open or update the recovery draft', 'Ask the approved library worker for the newest usable backup', 'Save the verified checklist in the note'],
+          returnedFields: Object.keys(manifest.operations['prepare-recovery'].output.properties),
+        });
         return reply(res, 200, await stationAction(root, 'launch', { protected: payload.protected === true, kind: 'agent',
           input: { ref, operation: 'prepare-recovery', project, input: { goal: payload.goal, project }, initialState: { phase: 0 } } }));
       }
@@ -69,6 +75,7 @@ const server = http.createServer(async (req, res) => {
         const key = createHash('sha256').update(randomUUID()).digest('hex');
         const result = await notebook.execute({ project, command: 'rename-note', key, actor,
           input: { id: payload.id, title: payload.title } });
+        await stationAction(root, 'app-event', { id: key, app: notebook.id, version: notebook.version, project, name: 'note-renamed' });
         return reply(res, 200, result.output);
       }
     }
@@ -86,3 +93,4 @@ console.log(JSON.stringify({ bridge: service.origin, app: origin, link, role: va
 await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
 server.closeAllConnections();
 await Promise.all([new Promise((resolve) => server.close(resolve)), service.close()]);
+notebook.close?.();

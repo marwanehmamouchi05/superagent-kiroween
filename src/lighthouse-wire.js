@@ -1,9 +1,10 @@
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
-import { endpointUrl, FINGERPRINT } from './recovery-policy.js';
+import { alternateLighthouses, endpointUrl, FINGERPRINT } from './recovery-policy.js';
 import { publicKeyFromWire, StationError } from './station.js';
 import { countTraffic } from './platform/traffic.js';
 
 export const MAX_LIGHTHOUSE_MESSAGE = 5 * 1024 * 1024;
+export const authorityView = Object.freeze({ view: 'authority' });
 
 export async function readMessage(chunks, track = false) {
   const parts = [];
@@ -47,9 +48,7 @@ async function post(endpoint, path, body) {
   }
 }
 
-export async function lighthouseRequest(station, { endpoint, pin }, agentId, op, data = {}) {
-  const url = endpointUrl(endpoint);
-  if (!FINGERPRINT.test(pin ?? '')) throw new StationError('CONFIG', 'provide the verified Lighthouse fingerprint');
+async function requestAt(station, url, pin, authority, agentId, op, data) {
   const challenge = await post(url, '/v1/challenge', {});
   const key = publicKeyFromWire(challenge?.payload?.server, 'ed25519');
   if (keyFingerprint(key) !== pin) throw new StationError('TRUST', 'Lighthouse fingerprint mismatch');
@@ -57,6 +56,7 @@ export async function lighthouseRequest(station, { endpoint, pin }, agentId, op,
   if (offer.type !== 'challenge' || !FINGERPRINT.test(offer.nonce ?? '')) {
     throw new StationError('LIGHTHOUSE', 'invalid Lighthouse challenge');
   }
+  if (authority && offer.authority !== authority) throw new StationError('TRUST', 'the Lighthouse is connected to a different authority store');
   const signed = station.sign({
     type: 'lighthouse-request', nonce: offer.nonce, pin, caller: station.publicKeyB64, agentId, op, data,
   });
@@ -67,4 +67,21 @@ export async function lighthouseRequest(station, { endpoint, pin }, agentId, op,
   }
   if (reply.error) throw new StationError(reply.error.code, reply.error.message);
   return reply.result;
+}
+
+export async function lighthouseRequest(station, { endpoint, pin, alternates, authority }, agentId, op, data = {}) {
+  const url = endpointUrl(endpoint);
+  if (!FINGERPRINT.test(pin ?? '')) throw new StationError('CONFIG', 'provide the verified Lighthouse fingerprint');
+  let unavailable;
+  const alternatives = alternateLighthouses(alternates, url);
+  if ((authority !== undefined || alternatives.length) && !FINGERPRINT.test(authority ?? '')) {
+    throw new StationError('CONFIG', 'pin the shared authority store when using Lighthouse alternatives');
+  }
+  for (const address of [url, ...alternatives]) {
+    try { return await requestAt(station, address, pin, authority, agentId, op, data); } catch (error) {
+      if (error.code !== 'LIGHTHOUSE_OFFLINE') throw error;
+      unavailable = error;
+    }
+  }
+  throw unavailable;
 }

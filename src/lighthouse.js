@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
@@ -6,6 +7,7 @@ import { requireApprovedRelease } from './airport.js';
 import { MAX_HOPS, recordDigest, verifyCustody } from './custody.js';
 import { advanceLedger, createLedger, visitDepth } from './lighthouse-ledger.js';
 import { readMessage } from './lighthouse-wire.js';
+import { diskAuthority, quorumAuthority } from './lighthouse-store.js';
 import { checkProtectedVisit, FINGERPRINT, verifyRecoveryPlan } from './recovery-policy.js';
 import { requireApprovedSuitcase } from './suitcase.js';
 import { canonical, openStation, publicKeyFromWire, StationError, writeAtomic } from './station.js';
@@ -96,8 +98,11 @@ function openTrip({ visa: visaRecord, transferId, hops }, caller, record, active
   };
 }
 
-function ledgerView(passport, { rollbackSnapshot, ...ledger }) {
-  return { passport, ...ledger };
+function ledgerView(passport, { rollbackSnapshot, snapshot, ...ledger }, options = {}) {
+  if (options.view !== 'authority') return { passport, ...ledger, snapshot };
+  const digest = recordDigest(snapshot);
+  const changed = Object.hasOwn(options, 'checkpointIfChanged') && options.checkpointIfChanged !== digest;
+  return { passport, ...ledger, snapshotDigest: digest, ...(changed ? { snapshot } : {}) };
 }
 
 function canObserve(ledger, passport, caller) {
@@ -110,15 +115,51 @@ function canObserve(ledger, passport, caller) {
   return false;
 }
 
-function save(identity, filename, record) {
-  writeAtomic(identity.file(filename), JSON.stringify(identity.sign(record)), 0o600);
+async function projectObjects(identity, storage, record, ledger, standby, { caller, op, data }, now) {
+  const passport = record.payload;
+  const passportHash = recordDigest(record);
+  if (!passport.agentPackage || caller !== ledger.holder || ledger.released ||
+      ledger.leaseUntil <= now || ledger.trip?.status === 'reserved') {
+    throw new StationError('FENCED', 'only the authorized portable holder may access recovery objects');
+  }
+  const filename = (digest) => 'project-' + passport.agentId + '-' + digest + '.json';
+  if (op === 'project-get') {
+    if (caller !== standby.receiver || !FINGERPRINT.test(data.digest ?? '')) {
+      throw new StationError('RECOVERY', 'the requested object is only available to the approved standby');
+    }
+    const saved = await storage.read(filename(data.digest));
+    if (!saved) throw new StationError('APP_SNAPSHOT', 'a committed application checkpoint object is unavailable');
+    return verifySignedRecord(saved, identity.publicKey);
+  }
+  if (!ledger.ticket) throw new StationError('RECOVERY', 'reserve a checkpoint operation before saving recovery objects');
+  const objects = op === 'project-need' ? data.digests : data.objects?.map(({ digest }) => digest);
+  if (!Array.isArray(objects) || !objects.length || objects.length > 8 ||
+      objects.some((digest) => typeof digest !== 'string' || !FINGERPRINT.test(digest)) ||
+      new Set(objects).size !== objects.length) {
+    throw new StationError('APP_SNAPSHOT', 'provide up to eight distinct application object digests');
+  }
+  const missing = [];
+  const recipient = keyFingerprint(publicKeyFromWire(standby.box, 'x25519'));
+  for (const [index, digest] of objects.entries()) {
+    const name = filename(digest);
+    if (await storage.read(name)) continue;
+    if (op === 'project-need') { missing.push(digest); continue; }
+    const { capsule } = data.objects[index];
+    const wire = verifySignedRecord(capsule, publicKeyFromWire(caller, 'ed25519'));
+    if (wire.version !== 1 || wire.recipient !== recipient ||
+        typeof wire.ciphertext !== 'string' || wire.ciphertext.length > 90000) {
+      throw new StationError('APP_SNAPSHOT', 'the recovery object is not sealed to the approved standby');
+    }
+    storage.write(name, identity.sign({ passport: passportHash, digest, writer: caller, capsule }));
+  }
+  return { missing };
 }
 
 function lateFile(agentId, superseded) {
   return `findings-${agentId}-${superseded.epoch}.json`;
 }
 
-function reconcile(identity, filename, passport, ledger, standby, caller, data, now) {
+async function reconcile(identity, storage, filename, passport, ledger, standby, caller, data, now) {
   const { agentId, recovery } = passport.payload;
   const proof = verifySignedRecord(data.authorization, identity.publicKey);
   if (proof.type !== 'recovery-operation' || proof.agentId !== agentId || proof.writer !== caller ||
@@ -137,7 +178,7 @@ function reconcile(identity, filename, passport, ledger, standby, caller, data, 
     const next = advanceLedger(ledger, {
       ...proof, op: 'commit', snapshot: data.snapshot, snapshotDigest: digest,
     }, caller, recovery.leaseMs, now);
-    save(identity, filename, { passport, ledger: next });
+    storage.write(filename, identity.sign({ passport, ledger: next }));
     return { ...summary, status: 'committed' };
   }
   if (old?.station !== caller || old.epoch !== proof.epoch || old.revision !== proof.revision ||
@@ -145,22 +186,24 @@ function reconcile(identity, filename, passport, ledger, standby, caller, data, 
     throw new StationError('STALE', 'the saved result does not belong to the outstanding operation');
   }
   const reportFile = lateFile(agentId, old);
-  if (identity.has(reportFile)) {
-    const previous = verifySignedRecord(identity.readEnvelope(reportFile, 'RECOVERY', 'late findings'), identity.publicKey);
+  const report = await storage.read(reportFile);
+  if (report) {
+    const previous = verifySignedRecord(report, identity.publicKey);
     if (previous.digest !== digest) throw new StationError('STALE', 'the Lighthouse already received a different result');
   } else {
-    save(identity, reportFile, { authorization: data.authorization, snapshot: data.snapshot, digest });
+    storage.write(reportFile, identity.sign({ authorization: data.authorization, snapshot: data.snapshot, digest }));
   }
   return { ...summary, status: 'reported' };
 }
 
-function apply(identity, request, now, owners) {
+async function apply(identity, storage, request, now, owners) {
   const { agentId, caller, op, data } = request;
   if (typeof agentId !== 'string' || !AGENT_ID.test(agentId) || !data || typeof data !== 'object' || Array.isArray(data)) {
     throw new StationError('LIGHTHOUSE', 'invalid Lighthouse command');
   }
   const filename = 'agent-' + agentId + '.json';
-  if (!identity.has(filename)) {
+  const record = await storage.read(filename);
+  if (!record) {
     if (op !== 'enroll') throw new StationError('RECOVERY', 'the Lighthouse has no saved copy of this agent');
     const owner = publicKeyFromWire(caller, 'ed25519');
     if (owners.size && !owners.has(keyFingerprint(owner))) {
@@ -176,22 +219,24 @@ function apply(identity, request, now, owners) {
     requireApprovedSuitcase(passport.suitcase, passport.job);
     verifySnapshot(data.snapshot, caller, passport, standby);
     const ledger = createLedger(caller, standby.receiver, data.snapshot, passport.recovery.leaseMs, now);
-    save(identity, filename, { passport: data.passport, ledger });
-    return { passport: data.passport, ...ledger };
+    storage.write(filename, identity.sign({ passport: data.passport, ledger }));
+    return ledgerView(data.passport, ledger, data);
   }
-  const record = identity.readEnvelope(filename, 'RECOVERY', 'Lighthouse ledger');
   const { passport, ledger } = verifySignedRecord(record, identity.publicKey);
   const p = passport.payload;
   const standby = verifyRecoveryPlan(p);
   const trip = ledger.trip;
-  if (op === 'reconcile') return reconcile(identity, filename, passport, ledger, standby, caller, data, now);
+  if (['project-need', 'project-put', 'project-get'].includes(op)) {
+    return projectObjects(identity, storage, passport, ledger, standby, request, now);
+  }
+  if (op === 'reconcile') return reconcile(identity, storage, filename, passport, ledger, standby, caller, data, now);
   if (op === 'findings' && [ledger.holder, p.issuerPublicKey].includes(caller)) {
-    if (!ledger.superseded || !identity.has(lateFile(agentId, ledger.superseded))) return { status: 'empty', agentId };
-    const report = identity.readEnvelope(lateFile(agentId, ledger.superseded), 'RECOVERY', 'late findings');
+    const report = ledger.superseded && await storage.read(lateFile(agentId, ledger.superseded));
+    if (!report) return { status: 'empty', agentId };
     return { status: 'reported', passport, ...verifySignedRecord(report, identity.publicKey) };
   }
   if (op === 'observe' && canObserve(ledger, p, caller)) {
-    return ledgerView(passport, ledger);
+    return ledgerView(passport, ledger, data);
   }
   if (caller !== ledger.holder && (op !== 'claim' || caller !== ledger.standby) &&
       (op !== 'visit-cancel' || caller !== trip?.senderPublicKey)) {
@@ -201,7 +246,7 @@ function apply(identity, request, now, owners) {
     if (caller !== ledger.holder || recordDigest(data.passport) !== recordDigest(passport)) {
       throw new StationError('FENCED', 'the existing enrollment has different authority');
     }
-    return ledgerView(passport, ledger);
+    return ledgerView(passport, ledger, data);
   }
   if (op === 'work-identity') {
     const expires = trip?.status === 'admitted' ? Math.min(now + 300000, Date.parse(trip.expiresAt)) : now + 300000;
@@ -259,32 +304,60 @@ function apply(identity, request, now, owners) {
   }
   const advanced = advanceLedger(ledger, motion, caller, p.recovery.leaseMs, now);
   const next = advanceCapabilityCustody(identity, passport, ledger, advanced, op, data);
-  save(identity, filename, { passport, ledger: next });
+  storage.write(filename, identity.sign({ passport, ledger: next }));
   if (op === 'begin') {
     const authorization = identity.sign({
       type: 'recovery-operation', agentId, passport: recordDigest(passport), writer: caller,
       epoch: next.epoch, revision: next.revision, id: next.ticket.id, kind: next.ticket.kind,
       ...(trip?.status === 'admitted' ? { visitorBox: trip.receiverBox } : {}),
     });
-    return { ...ledgerView(passport, next), authorization };
+    return { ...ledgerView(passport, next, data), authorization };
   }
-  return ledgerView(passport, next);
+  return ledgerView(passport, next, data);
 }
 
-export function createLighthouseServer({ stateDir, tls, now = Date.now, ownerPins = [] }) {
+export function createLighthouseServer({ stateDir, tls, now = Date.now, ownerPins = [], quorum }) {
   if (!Array.isArray(ownerPins) || ownerPins.some((pin) => !FINGERPRINT.test(pin))) {
     throw new StationError('CONFIG', 'Lighthouse enrollment requires verified owner fingerprints');
   }
   const owners = new Set(ownerPins);
   const identity = openStation({ stateDir });
   const pin = keyFingerprint(identity.publicKey);
+  if (quorum && (!owners.size || fs.readdirSync(identity.dir).some((name) => /^agent-.*\.json$/.test(name)))) {
+    throw new StationError('CONFIG', 'quorum Lighthouse needs explicit owner pins and a separate state directory');
+  }
+  const storage = quorum ? quorumAuthority(quorum, pin) : diskAuthority(identity);
+  const mode = quorum ? { mode: 'quorum', clusterId: quorum.clusterId, namespace: quorum.namespace } : { mode: 'disk' };
+  const authority = recordDigest(mode);
+  const binding = quorum ? { ...mode, owners: [...owners].sort() } : mode;
+  const filename = 'lighthouse-store.json';
+  if (identity.has(filename)) {
+    const saved = identity.readEnvelope(filename, 'LIGHTHOUSE', 'authority store');
+    if (!identity.verifies(saved) || canonical(saved.payload) !== canonical(binding)) {
+      throw new StationError('CONFIG', 'the Lighthouse state directory is bound to a different authority store or owner policy');
+    }
+  } else {
+    writeAtomic(identity.file(filename), JSON.stringify(identity.sign(binding)), 0o600, { exclusive: true });
+  }
+  let configuration;
+  function verifyConfiguration() {
+    if (!quorum) return;
+    configuration ??= storage.transaction('policy', async (state) => {
+      const policy = await state.read('quorum-policy.json');
+      if (!policy) state.write('quorum-policy.json', identity.sign(binding));
+      else if (canonical(verifySignedRecord(policy, identity.publicKey)) !== canonical(binding)) {
+        throw new StationError('CONFIG', 'the quorum gateways disagree on their owner policy');
+      }
+    }).catch((error) => { configuration = undefined; throw error; });
+    return configuration;
+  }
   const active = new Map();
   const handler = async (req, res) => {
     const reply = (body, status = 200) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(body));
     };
-    if (req.method === 'GET' && req.url === '/health') return reply({ lighthouse: pin });
+    if (req.method === 'GET' && req.url === '/health') return reply({ lighthouse: pin, authority });
     let nonce;
     try {
       if (req.method !== 'POST' || !['/v1/challenge', '/v1/request'].includes(req.url)) {
@@ -297,7 +370,7 @@ export function createLighthouseServer({ stateDir, tls, now = Date.now, ownerPin
         if (active.size >= MAX_CHALLENGES) return reply({ error: 'challenge capacity reached' }, 503);
         nonce = crypto.randomBytes(32).toString('hex');
         active.set(nonce, stamp + CHALLENGE_MS);
-        return reply(identity.sign({ type: 'challenge', server: identity.publicKeyB64, nonce }));
+        return reply(identity.sign({ type: 'challenge', server: identity.publicKeyB64, nonce, authority }));
       }
       nonce = envelope?.payload?.nonce;
       const expires = active.get(nonce);
@@ -308,7 +381,11 @@ export function createLighthouseServer({ stateDir, tls, now = Date.now, ownerPin
         throw new StationError('TRUST', 'request is not addressed to this Lighthouse');
       }
       active.delete(nonce);
-      const result = apply(identity, request, now(), owners);
+      if (typeof request.agentId !== 'string' || !AGENT_ID.test(request.agentId)) {
+        throw new StationError('LIGHTHOUSE', 'invalid Lighthouse agent ID');
+      }
+      await verifyConfiguration();
+      const result = await storage.transaction(request.agentId, (state) => apply(identity, state, request, now(), owners));
       return reply(identity.sign({ type: 'lighthouse-reply', nonce, result }));
     } catch (error) {
       const body = error instanceof StationError
@@ -319,5 +396,5 @@ export function createLighthouseServer({ stateDir, tls, now = Date.now, ownerPin
   };
   const options = { requestTimeout: 10000, headersTimeout: 5000, keepAliveTimeout: 1000 };
   const server = tls ? https.createServer({ ...options, ...tls }, handler) : http.createServer(options, handler);
-  return { server, pin };
+  return { server, pin, authority };
 }

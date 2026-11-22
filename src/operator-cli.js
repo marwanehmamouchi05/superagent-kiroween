@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { END_STATES } from './capability-records.js';
 import { keyFingerprint } from './bridge-crypto.js';
 import { listMissionPlans, planSummary, readMissionPlan } from './mission-plans.js';
+import { procedure } from './operator-procedures.js';
 import { operatorHistory, operatorVisits, readOperatorRunRecord } from './operator-run.js';
 import { operatorAction, startOperator } from './operator-service.js';
 import { openOperator, peerRecord } from './operator-store.js';
@@ -19,6 +20,10 @@ import { signAgentPackage, verifyAgentPackage } from './platform/packages.js';
 import { packageInventory } from './platform/store.js';
 import { createAnthropicProvider } from './platform/anthropic.js';
 import { isSlug } from './platform/contracts.js';
+import { generateAppIntegration } from './platform/app-integration.js';
+import { composeAgentPackage } from './platform/compose.js';
+import { migrateAgentState, testAgentPackage } from './platform/package-tools.js';
+import { endpointUrl } from './recovery-policy.js';
 
 const help = `SuperAgent operator
 
@@ -43,11 +48,22 @@ const help = `SuperAgent operator
   release-visit --id <visit-id>
   package-key --out <publisher.pem>
   package-build --file <manifest.json> --source <controller.js> --key <publisher.pem> --out <package.json>
+  package-compose --file <workflow.json> --key <publisher.pem> --out <package.json>
   package-inspect --file <package.json> [--pin <publisher-fingerprint>]
+  package-test --file <package.json> --example <example.json>
+  package-migrate --from <old-package.json> --file <new-package.json> --source <migration.js> --example <old-state.json>
   package-install --file <package.json> --pin <publisher-fingerprint>
   package-list | package-approve --file <scope.json> | package-revoke --file <scope.json>
   worker-reside --file <worker.json> | resource-policy --file <resources.json>
   app-scaffold --out <new-application-directory>
+  app-integrate --project-dir <existing-app> --source <relative-adapter.mjs> --out <patch>
+  procedure-save --file <procedure.json> | procedure-preview --id <procedure-id>
+  procedure-rollback --file <rollback.json> | procedure-list
+  launch --procedure <id> [--revision <number>]
+  schedule --procedure <id> --interval <seconds> [--revision <number>]
+  assistant-grant --file <approval.json> --out <private-profile.json>
+  assistant-revoke --id <profile-id>
+  assistant --profile <private-profile.json> --operation <preview|launch|status|export> --id <procedure-or-run-id>
 
 Pass --state-dir <profile-directory> or set SUPERAGENT_STATE_DIR.
 An HTTPS Bridge accepts --host <bind-IP> --cert <file> --key <file>.
@@ -60,7 +76,7 @@ try {
     options: {
       ...Object.fromEntries([
         'state-dir', 'name', 'folder', 'endpoint', 'port', 'console-port', 'host', 'cert', 'key', 'file', 'pin', 'id', 'slot', 'seconds',
-        'plan', 'revision', 'interval', 'out', 'trust', 'source', 'anthropic',
+        'plan', 'revision', 'interval', 'out', 'trust', 'source', 'anthropic', 'example', 'from', 'project-dir', 'procedure', 'profile', 'operation',
       ].map((name) => [name, { type: 'string' }])),
       wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' },
     },
@@ -76,18 +92,45 @@ try {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     fs.writeFileSync(values.out, privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx', mode: 0o600 });
     print({ publisherPin: keyFingerprint(publicKey), keyFile: path.resolve(values.out) });
-  } else if (command === 'package-build') {
-    if (!values.source || !values.key || !values.out || fs.statSync(values.source).size > 48 * 1024 || fs.statSync(values.key).size > 4096) {
+  } else if (['package-build', 'package-compose'].includes(command)) {
+    const compose = command === 'package-compose';
+    if ((!compose && (!values.source || fs.statSync(values.source).size > 48 * 1024)) ||
+        !values.key || !values.out || fs.statSync(values.key).size > 4096) {
       throw new StationError('CONFIG', 'Supply a bounded controller file, a private publisher key and an output file.');
     }
-    const record = signAgentPackage({ manifest: readRecord(values.file), source: fs.readFileSync(values.source, 'utf8'),
-      privateKey: createPrivateKey(fs.readFileSync(values.key)) });
+    const definition = readRecord(values.file);
+    const { manifest, source, initialState } = compose ? composeAgentPackage(definition) :
+      { manifest: definition, source: fs.readFileSync(values.source, 'utf8') };
+    const record = signAgentPackage({ manifest, source, privateKey: createPrivateKey(fs.readFileSync(values.key)) });
     exportRecord(path.resolve(values.out), record);
     const { ref, publisherPin } = verifyAgentPackage(record);
-    print({ ref, publisherPin, file: path.resolve(values.out) });
+    print({ ref, publisherPin, file: path.resolve(values.out), ...(initialState ? { initialState } : {}) });
   } else if (command === 'package-inspect') {
     const { ref, manifest, publisherPin } = verifyAgentPackage(readRecord(values.file), values.pin);
     print({ ref, manifest, publisherPin });
+  } else if (command === 'package-test') {
+    print(await testAgentPackage(readRecord(values.file), readRecord(values.example), values.pin));
+  } else if (command === 'package-migrate') {
+    if (!values.source || fs.statSync(values.source).size > 16 * 1024) throw new StationError('CONFIG', 'Provide a reviewed migration script.');
+    print(await migrateAgentState(readRecord(values.from), readRecord(values.file), readRecord(values.example), fs.readFileSync(values.source, 'utf8')));
+  } else if (command === 'app-integrate') {
+    if (!values.out) throw new StationError('CONFIG', 'Choose a new patch output file.');
+    const { patch, ...review } = generateAppIntegration({ root: values['project-dir'], adapter: values.source });
+    fs.writeFileSync(values.out, patch, { flag: 'wx', mode: 0o600 });
+    print({ ...review, patch: path.resolve(values.out) });
+  } else if (command === 'assistant') {
+    const profile = readRecord(values.profile);
+    const url = new URL(endpointUrl(profile.endpoint, 'assistant Station'));
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') throw new StationError('CONFIG', 'Use a loopback assistant Station endpoint.');
+    const response = await fetch(new URL('/api/assistant', url), {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + profile.token },
+      body: JSON.stringify({ action: values.operation, data: { id: values.id } }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new StationError('ASSISTANT', result.error);
+    if (values.out && values.operation === 'export') exportRecord(path.resolve(values.out), result);
+    else print(result);
   } else if (command === 'app-scaffold') {
     if (!values.out || fs.existsSync(values.out)) throw new StationError('CONFIG', 'Choose a new directory for the reviewable application starter.');
     fs.cpSync(fileURLToPath(new URL('../examples/', import.meta.url)), path.resolve(values.out), {
@@ -123,6 +166,19 @@ try {
     print(await operatorAction(root, command, readRecord(values.file)));
   }
   else if (command === 'plan-list') print(listMissionPlans(openOperator(root)));
+  else if (command === 'procedure-list') print(Object.values(openOperator(root).config().procedures ?? {}).map((history) => history.at(-1)));
+  else if (command === 'procedure-preview') print(await operatorAction(root, command, { id: values.id, revision }));
+  else if (['procedure-save', 'procedure-rollback', 'assistant-revoke'].includes(command)) {
+    print(await operatorAction(root, command, command === 'assistant-revoke' ? { id: values.id } : readRecord(values.file)));
+  } else if (command === 'assistant-grant') {
+    const op = openOperator(root);
+    const output = requireOutput(op.identity, values.out);
+    if (fs.existsSync(output)) throw new StationError('CONFIG', 'Choose a new assistant profile file.');
+    const endpoint = new URL(fs.readFileSync(op.identity.file('operator-link.txt'), 'utf8').trim()).origin;
+    const { token, ...approval } = await operatorAction(root, command, readRecord(values.file));
+    exportRecord(output, { id: approval.id, token, endpoint });
+    print({ ...approval, output });
+  }
   else if (command === 'plan-read') print(planSummary(readMissionPlan(openOperator(root), values.id, revision)));
   else if (command === 'plan-preview' || command === 'plan-save') {
     print(await operatorAction(root, command, {
@@ -141,9 +197,12 @@ try {
     print(operatorHistory(openOperator(root), command === 'status' ? values.id : undefined));
   } else if (['pair', 'approve', 'standby-allow', 'recovery', 'launch', 'schedule', 'unschedule', 'cancel', 'retry', 'release-visit'].includes(command)) {
     const byId = ['unschedule', 'cancel', 'retry', 'release-visit'].includes(command);
-    if (values.plan && values.file) throw new StationError('CONFIG', 'Choose a saved plan or a standalone mission file.');
+    if ([values.plan, values.file, values.procedure].filter(Boolean).length > 1) throw new StationError('CONFIG', 'Choose one saved plan, procedure or mission file.');
     const planned = ['launch', 'schedule'].includes(command) && values.plan;
-    const input = byId ? { id: values.id, slot: values.slot } : planned ? {
+    const procedureId = ['launch', 'schedule'].includes(command) && values.procedure;
+    const input = byId ? { id: values.id, slot: values.slot } : procedureId ? {
+      procedureId, revision, ...(command === 'schedule' ? { interval: Number(values.interval) } : {}),
+    } : planned ? {
       planId: values.plan, revision, protected: values.protected, ...(command === 'schedule' ? { interval: Number(values.interval) } : {}),
     } : readRecord(values.file);
     const result = await operatorAction(root, command, command === 'pair' ? { peer: input, verifiedPin: values.pin } : input);

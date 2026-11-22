@@ -5,6 +5,9 @@ export function wirePlatform({ action, report, text }) {
   const operations = element('portable-operation');
   let inventory = [];
   let inventoryText = '';
+  let procedureText = '';
+  const procedures = element('procedure-picker');
+  const access = element('procedure-access');
 
   const selected = () => inventory.find(({ ref }) => ref.digest === picker.value);
   function updateOperations() {
@@ -32,8 +35,36 @@ export function wirePlatform({ action, report, text }) {
       } });
     } catch { report('Enter the operation input and initial state as JSON.', true); }
   });
+  procedures.addEventListener('change', () => { access.hidden = true; });
+  element('procedure-launch').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!procedures.value) return report('Save a procedure before launching it.', true);
+    const [id, revisionText] = procedures.value.split(':');
+    const revision = Number(revisionText);
+    const operation = event.submitter?.value ?? 'preview';
+    if (operation === 'preview') {
+      const result = await action('procedure-preview', { id, revision });
+      if (result) {
+        access.textContent = JSON.stringify(result.access, null, 2);
+        access.hidden = false;
+      }
+      return;
+    }
+    const interval = Number(new FormData(event.target).get('interval'));
+    if (operation === 'schedule' && (!Number.isInteger(interval) || interval < 60)) return report('Enter an interval in seconds.', true);
+    await action(operation, { procedureId: id, revision, ...(operation === 'schedule' ? { interval } : {}) });
+  });
   return (state) => {
     element('platform-resources').textContent = JSON.stringify(state.resources, null, 2);
+    const saved = Object.values(state.profile.procedures ?? {}).flatMap((history) => [...history].reverse());
+    const serialized = JSON.stringify(saved);
+    if (serialized !== procedureText) {
+      procedureText = serialized;
+      const keep = procedures.value;
+      procedures.replaceChildren(new Option('Choose a procedure', ''), ...saved.map(({ id, title, revision }) =>
+        new Option(title + ' · revision ' + revision, id + ':' + revision)));
+      if (saved.some(({ id, revision }) => keep === id + ':' + revision)) procedures.value = keep;
+    }
     const next = JSON.stringify([state.packages, state.profile.platform?.policies]);
     if (next === inventoryText) return;
     inventoryText = next;

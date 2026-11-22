@@ -46,8 +46,9 @@ async function action(name, data) {
   try {
     const result = await api('/api/action', { action: name, data });
     if (name === 'launch') selected = result.id;
-    report(name === 'launch' ? 'Mission queued.' : 'Station saved the request.');
+    report(name === 'launch' ? 'Mission queued.' : name.endsWith('preview') ? 'Access preview ready.' : 'Station saved the request.');
     await refresh();
+    return result;
   } catch (error) {
     report(error.message, true);
   }

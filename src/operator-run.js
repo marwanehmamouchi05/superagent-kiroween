@@ -4,7 +4,7 @@ import { departOverBridge, inspectBridge, resolveBridgeVisit, resendOverBridge }
 import { CATALOG, CAPABILITY_JOB, END_STATES, RESTORE, SEARCH, capabilityFindingFor, planVisitLimit, requireCapabilityState, verifyCapabilityFinding } from './capability-records.js';
 import { requireCapability } from './capability-registry.js';
 import { recordDigest, verifyCustody } from './custody.js';
-import { lighthouseRequest } from './lighthouse-wire.js';
+import { authorityView, lighthouseRequest } from './lighthouse-wire.js';
 import { deriveMissionOutputs, resolveMissionStep, validateMissionDefinition } from './mission-definition.js';
 import { planSummary, previewMissionPlan } from './mission-plans.js';
 import { requestOperator, registerReturn } from './operator-peer.js';
@@ -41,7 +41,7 @@ async function initialize(op, station, run) {
       writeAtomic(planFile, JSON.stringify(offer), 0o600);
     }
     recovery = buildRecoveryPlan(station, {
-      endpoint: lighthouse.endpoint, pin: lighthouse.pin, standbyFile: planFile,
+      endpoint: lighthouse.endpoint, alternates: lighthouse.alternates, authority: lighthouse.authority, pin: lighthouse.pin, standbyFile: planFile,
       standbyPin: standby.pin, leaseMs: run.recovery.leaseSeconds * 1000, job: CAPABILITY_JOB,
     });
   }
@@ -199,7 +199,7 @@ async function advanceRouting(op, station, run, kind) {
   const departure = station.departure()?.payload;
   const cancelled = station.has('operator-cancel.json');
   if (passport.recovery && kind === 'runs' && (departure || cp.capability?.platform)) {
-    const view = await lighthouseRequest(station, passport.recovery, passport.agentId, 'observe');
+    const view = await lighthouseRequest(station, passport.recovery, passport.agentId, 'observe', authorityView);
     const standbyKey = passport.recovery.standby.payload.receiver;
     if (view.custodyHops?.some(({ payload }) => payload.type === 'custody-recovery' && payload.to === standbyKey)) {
       const standby = configuredPeer(profile, run.recovery.standby);
@@ -335,7 +335,7 @@ export async function advanceOperatorRun(op, kind, id) {
     if (station.has('operator-error.json') && !(standby && !station.visit()?.recovered && readSlot(station, 'operator-error').code === 'UNCERTAIN')) return;
     try {
       if (standby && !station.visit()?.recovered) {
-        await recover(station, { endpoint: run.lighthouse.endpoint, pin: run.lighthouse.pin, agentId: run.agentId });
+        await recover(station, { ...run.lighthouse, agentId: run.agentId });
         if (station.has('operator-error.json')) fs.unlinkSync(station.file('operator-error.json'));
       } else if (!standby && !station.has('checkpoint.json')) {
         if (station.has('operator-cancel.json')) {
@@ -345,6 +345,7 @@ export async function advanceOperatorRun(op, kind, id) {
         await initialize(op, station, run);
       }
       await advanceRouting(op, station, run, kind);
+      if (station.has('operator-wait.json')) fs.unlinkSync(station.file('operator-wait.json'));
       const current = station.has('status.json') && readSlot(station, 'status');
       if (!standby && current?.recovered) return;
       const view = runView(op, station, run, standby);
@@ -357,6 +358,9 @@ export async function advanceOperatorRun(op, kind, id) {
       }
       saveSlot(station, 'status', view);
     } catch (error) {
+      if (error.code === 'LIGHTHOUSE_OFFLINE' && !station.has('operator-wait.json')) {
+        saveSlot(station, 'operator-wait', { code: error.code, message: 'Waiting for a reachable Lighthouse with current authority.', at: new Date().toISOString() });
+      }
       if (retryable.has(error.code) || (standby && !station.visit() && error.code === 'RECOVERY')) return;
       saveSlot(station, 'operator-error', { code: errorCode(error), message: error.message, at: new Date().toISOString() });
     }
@@ -384,8 +388,10 @@ export function operatorHistory(op, onlyId) {
 
 export function runStatus(station, status) {
   const error = station.has('operator-error.json') ? readSlot(station, 'operator-error') : null;
+  const waiting = station.has('operator-wait.json') && !END_STATES.includes(status.state) ? readSlot(station, 'operator-wait') : null;
   const cancellation = (status.cancellation || station.has('operator-cancel.json')) && !END_STATES.includes(status.state);
-  return { ...status, cancellation, ...(error ? { state: 'paused', error,
+  return { ...status, cancellation, ...(waiting && !error ? { state: 'waiting-authority', error: waiting } : {}),
+    ...(error ? { state: 'paused', error,
     ...(status.steps ? { steps: status.steps.map((step) => step.state === 'running' ? { ...step, state: 'blocked' } : step) } : {}),
   } : {}) };
 }

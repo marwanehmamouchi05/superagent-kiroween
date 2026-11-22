@@ -6,9 +6,10 @@ import { BACKUP_ID, SHA256, keysAre, matches } from './backup-records.js';
 import { CATALOG, RESTORE, RUN_ID, SEARCH, validateMission } from './capability-records.js';
 import { requireCapability, validateCapabilityInput, validateCapabilityOutput } from './capability-registry.js';
 import { recordDigest } from './custody.js';
+import { approvedEvent, assistantProcedure, findAssistant, grantAssistant, procedure, saveProcedure } from './operator-procedures.js';
 import { publishMissionPlan, readMissionPlan, verifyMissionPlan } from './mission-plans.js';
 import { configurePlatform, makeAgentRequest } from './platform/store.js';
-import { endpointUrl } from './recovery-policy.js';
+import { alternateLighthouses, endpointUrl } from './recovery-policy.js';
 import { openStation, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
 
@@ -95,16 +96,36 @@ function approvedPins(config, pins) {
 }
 
 export function configureOperator(op, config, action, data) {
+  if (action === 'procedure-save' || action === 'procedure-rollback') {
+    const chosen = action === 'procedure-save' ? data : procedure(config, data.id, data.to);
+    const mission = configuredMission(op, config, chosen.request);
+    return saveProcedure(config, { ...chosen, revision: data.revision,
+      request: { ...mission, protected: chosen.request.protected === true } });
+  }
+  if (action === 'app-event') return approvedEvent(config, data).map(({ request, runId }) => queueRun(op, config, request, runId));
+  if (action === 'assistant-grant') return grantAssistant(config, data);
+  if (action === 'assistant-revoke') {
+    if (!Object.hasOwn(config.assistants ?? {}, data.id)) error('Choose an existing assistant profile.');
+    delete config.assistants[data.id];
+    return { revoked: data.id };
+  }
   if (['package-install', 'package-approve', 'package-revoke', 'resource-policy', 'worker-reside'].includes(action)) {
     return configurePlatform(op, config, action, data);
   }
   if (action === 'plan-save') return publishMissionPlan(op, data);
   if (action === 'pair') {
     const { peer, verifiedPin } = data;
-    if (!keysAre(peer, ['label', 'pin', 'endpoint']) || !matches(SHA256, verifiedPin) || peer.pin !== verifiedPin || peer.pin === op.pin) {
+    if (!keysAre(peer, ['label', 'pin', 'endpoint', ...(peer?.alternates === undefined ? [] : ['alternates']),
+      ...(peer?.authority === undefined ? [] : ['authority'])]) ||
+        !matches(SHA256, verifiedPin) || peer.pin !== verifiedPin || peer.pin === op.pin) {
       error('Enter the fingerprint verified with the peer owner.');
     }
     const next = { label: name(peer.label), pin: peer.pin, endpoint: endpointUrl(peer.endpoint, 'Bridge') };
+    if (peer.alternates !== undefined) next.alternates = alternateLighthouses(peer.alternates, next.endpoint);
+    if (peer.authority !== undefined || next.alternates?.length) {
+      if (!matches(SHA256, peer.authority)) error('Verify the shared authority store fingerprint before pairing alternate Lighthouse gateways.');
+      next.authority = peer.authority;
+    }
     config.peers = [...config.peers.filter((record) => record.pin !== peer.pin), next];
     return next;
   }
@@ -157,13 +178,14 @@ export function configureOperator(op, config, action, data) {
     return config.recovery;
   }
   if (action === 'schedule') {
-    const mission = configuredMission(op, config, data);
+    const request = data.procedureId === undefined ? data : procedure(config, data.procedureId, data.revision).request;
+    const mission = configuredMission(op, config, request);
     if (!Number.isInteger(data.interval) || data.interval < 60 || data.interval > 86400 || config.schedules.length >= 32) {
       error('Choose an interval from 60 seconds to one day. A Station supports up to 32 schedules.');
     }
     const schedule = {
       id: crypto.randomUUID(), ...mission, interval: data.interval,
-      protected: data.protected === true, nextAt: Date.now() + data.interval * 1000,
+      protected: request.protected === true, nextAt: Date.now() + data.interval * 1000,
     };
     config.schedules.push(schedule);
     return schedule;
@@ -201,7 +223,8 @@ export function slotIds(op, kind) {
     entry.isDirectory() && matches(kind === 'visits' ? SHA256 : RUN_ID, entry.name)).map(({ name }) => name);
 }
 
-function configuredMission(op, config, data) {
+export function configuredMission(op, config, data) {
+  if (data.procedureId !== undefined) return configuredMission(op, config, procedure(config, data.procedureId, data.revision).request);
   if (data.protected && !config.recovery) error('Authorize a standby and Lighthouse before starting a protected run.');
   if (data.planId !== undefined || data.plan !== undefined) {
     const plan = data.planId !== undefined ? readMissionPlan(op, data.planId, data.revision) : data.plan;
@@ -212,17 +235,26 @@ function configuredMission(op, config, data) {
   return { kind: data.kind, input: validateMission(data.kind, data.input) };
 }
 
-export function queueRun(op, config, data, id = crypto.randomUUID()) {
-  const mission = configuredMission(op, config, data);
+export function queueRun(op, config, data, id = crypto.randomUUID(), requester) {
+  const request = data.procedureId === undefined ? data : procedure(config, data.procedureId, data.revision).request;
+  const mission = configuredMission(op, config, request);
   const station = openSlot(op, 'runs', id, config.folder, true);
   if (station.has('run.json')) return readSlot(station, 'run');
   const run = {
     id, agentId: crypto.randomUUID(), ...mission, folder: config.folder,
-    protected: data.protected === true, peers: config.peers, recovery: data.protected ? config.recovery : null,
+    protected: request.protected === true, peers: config.peers, recovery: request.protected ? config.recovery : null,
+    ...(requester ? { requester } : {}),
     createdAt: new Date().toISOString(),
   };
   saveSlot(station, 'run', run, true);
   return run;
+}
+
+export function queueAssistantRun(op, config, token, id) {
+  const profile = findAssistant(config, token);
+  if (!profile) error('The assistant profile is invalid or revoked.');
+  const { request } = assistantProcedure(config, profile, id);
+  return queueRun(op, config, request, undefined, profile.fingerprint);
 }
 
 export function dueRuns(op, config, now = Date.now()) {

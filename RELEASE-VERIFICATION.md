@@ -1,3 +1,82 @@
+# SuperAgent 1.0.0 release verification
+
+The release worktree is `kiro-v1-release` on `codex/superagent-1.0`, based on `037ff6a`. All pre-existing worktrees were preserved. The tested archive is `dist/superagent-station-1.0.0.tgz`, with 220 entries and SHA-256 `ad4bfccf18b8b52e86574aa6e348b08a824602ea0fec611b7ebd0bfe56a0b2fa`.
+
+| Contribution | Commit | Evidence |
+| --- | --- | --- |
+| Codex specification | `87ed5d5` | Root `.kiro` requirements, interfaces, acceptance cases, and file ownership committed before implementation. |
+| Kiro IDE with Claude Opus 5.5 | `a741169` | SQLite application host, immutable project objects, legacy import, durable receipts, 300-edit and delta tests, and review fixes. Codex ran the existing SDK cases, reported two rollback diagnostic failures and a receipt-index integrity issue, and reviewed the Kiro changes that resolve them. The combined SDK run passed 29 checks and skipped one POSIX-only check on Windows. The POSIX check passed on Ubuntu. |
+| Codex release integration | `codex/superagent-1.0` | Signed authority-store pinning, etcd quorum and failover, compact reply transport, protected native restore, operator workflows, SDK integration tooling, and installed release verification. |
+
+The Kiro dashboard showed 121.18 of 4,000 bonus credits used at the start, leaving 3,878.82. The IDE estimated 27.67 credits for the initial implementation assignment before the separate review pass.
+
+## Install and regression tests
+
+```text
+npm install --offline --ignore-scripts --no-audit --no-fund --package-lock=false --prefix PREFIX PATH_TO_ARCHIVE
+node --test --test-concurrency=1
+```
+
+Run the test command from `PREFIX/node_modules/superagent-station`. Both installs used the same verified release archive.
+
+| Installed environment | Full suite | Active upgrade from 0.4.0 |
+| --- | --- | --- |
+| Windows 11 Pro x64 build 26200, Node.js 24.19.0 | 204 passed, one POSIX-only case skipped, 0 failed. Elapsed 100.6 s. The existing symlink subcheck reported `EPERM`. | Preserved the Station approvals, active Visa, Passport, mission ID, and app-native receipts. Reopened the v1 draft at revision 1 and saved revision 2 in the durable host. Both the resumed run and an existing 0.4.0 export verified offline. |
+| Ubuntu 24.04.5 LTS x64, Node.js 24.19.0 | 205 passed, 0 failed, 0 skipped. Elapsed 127.5 s. | Preserved the same state and verified both exports. |
+
+The focused application checks cover 300 distinct edits, restart and duplicate delivery, old receipt lookup, legacy import, a larger native project, cold and delta transfer, rollback and divergence rejection, and refusal of tampered bytes and indexed receipts. An end-to-end fault test suppressed the second project-object acknowledgment after the upload committed. The retry reconciled the durable edit, returned a single ready note at revision 2, and preserved the signed worker result.
+
+The independent Field Notes project used the installed CLI to generate a patch, checked and applied it with Git, ran the generated test, and authored its own signed package. An approved native event queued the mission once across duplicate delivery. The resident changed its own project, reopened its durable receipt, and verified the signed run after closing the Station. The patch and export are in `dist/windows-sdk-consumer`. This rehearsal was performed by Codex in a fresh consumer project.
+
+## Native application and authority topology
+
+The same installed application and two independently signed packages ran on Windows loopback, Ubuntu loopback, and across both OS environments.
+
+| Mixed host role | Actual OS and transport |
+| --- | --- |
+| Home, active Editor, Lighthouse | Windows 11 Pro host |
+| Library worker and approved Standby | Ubuntu VirtualBox guest |
+| Stations and browser-app traffic | Localhost endpoints connected using authenticated SSH forwards |
+
+The mixed run used mission `350667b4-43ad-4241-8b79-842aeaf21c63` and Passport `ba0d2df5-8193-4c5c-a1b4-d2cba6acced6`. Windows Editor stopped after its signed turn-2 checkpoint. Ubuntu Standby restored the native draft, reused the scoped Library finding for `apollo-r17`, and produced one ready note at revision 2. The restarted Windows Editor was fenced. Standby reopened the same native state after restart. The verifier accepted the final record after the Station processes closed. The evidence, run, and independent trust file are in `dist/mixed-1.0-evidence`.
+
+The installed quorum rehearsal used two Lighthouse gateways with the same signing identity and three actual etcd 3.6.16 Raft processes on each OS. It stopped a gateway and one replica, continued through the alternate, cut the TCP peer links between the remaining replicas, and waited while quorum was unavailable. After restoring the links, an unresolved effect blocked takeover. The rehearsal reconciled the reserved test operation, advanced its test lease clock, and raced two standby claims. One committed. The stale holder was fenced and a mismatched authority-store fingerprint was refused. See `dist/windows-quorum-1.0.json` and `dist/ubuntu-1.0-evidence/ubuntu-quorum.json`. [etcd API guarantees](https://etcd.io/docs/v3.6/learning/api_guarantees/)
+
+The Windows host and Ubuntu guest shared physical power. Separately powered failure testing remains open. AWS denied EC2 discovery for the authorized account. The rehearsals used loopback transports and sample credentials.
+
+## Equivalent successful mission traffic
+
+Both installed releases ran the same four-turn notebook and one-delegation result on Windows with no outage, model calls, or paid tokens. Each row sums the four Stations' serialized request and response bytes. The counts cover Bridge and Lighthouse message bodies. The separate project and model rows measure raw objects and disk copies. The traffic trials used the standalone ledger.
+
+| Installed version and package placement | Bridge bytes | Lighthouse bytes | Total bytes | Controller CPU | Elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.4.0 cold | 66,849 | 5,367,291 | 5,434,140 | 32 ms | 3,724 ms |
+| 1.0.0 cold | 64,798 | 1,936,006 | 2,000,804 | 16 ms | 3,276 ms |
+| 0.4.0 warm | 61,111 | 5,240,191 | 5,301,302 | 64 ms | 3,303 ms |
+| 1.0.0 warm | 59,038 | 1,976,393 | 2,035,431 | 61 ms | 3,415 ms |
+
+Total traffic was 63.2% lower in the cold pair and 61.6% lower in the warm pair. Compact authority replies and conditional checkpoint fetches cut repeated Lighthouse payloads. The new cold route transferred 3,128 approved package bytes. The warm route reused the installed package. The 1.0.0 cold pair finished 448 ms sooner. The warm pair took 112 ms longer. The evidence in `dist/windows-v04-comparison` and `dist/windows-v1-comparison` contains the signed runs and route metrics.
+
+## Project data, model reuse, and prompt caching
+
+| Measurement | Cold | Reuse or one-edit delta |
+| --- | ---: | ---: |
+| Objects for the 262,350-byte native project | 315,187 bytes in 85 objects | 31,140 bytes in five objects |
+| Windows SDK restore wall time | 10 ms | 4 ms |
+| Ubuntu SDK restore wall time | 29 ms | 9 ms |
+| Windows GGUF import | 396,705,472 bytes in 653 ms | 0 copied bytes in 259 ms |
+| Ubuntu GGUF import | 396,705,472 bytes in 2,259 ms | 0 copied bytes in 413 ms |
+
+The portable project checkpoint was 203 bytes in both project trials. The delta transferred 90.1% fewer raw bytes and reproduced the exact current data and earlier receipt. The approved 396,705,472-byte GGUF copied from the Ubuntu guest to Windows over SSH in 25.593 s and passed digest verification. The two model import trials measure copying and hashing. Accelerator inference is unmeasured. CPU and elapsed results are in `dist/windows-project-state-1.0.json`, `dist/model-transfer-1.0.json`, `dist/windows-model-reuse-1.0.json`, and the corresponding Ubuntu files.
+
+The installed Anthropic fixture completed the identical two-call result on each OS in both cache modes. With caching it recorded 64 uncached, 1,718 written, and 1,718 read input tokens. With caching disabled it recorded 3,500 uncached input tokens. Both modes produced eight output tokens. At published five-minute cache weights, the fixture models 31.9% lower input cost including the cold write. Windows first-text-token times were 3.701 and 3.558 ms with caching and 4.915 and 3.538 ms without. Ubuntu captured 5.441 and 5.335 ms with caching and 10.090 and 4.851 ms without. These timings are from the local simulated provider stream. See the fixture comparison files in `dist/windows-cache-1.0` and `dist/ubuntu-1.0-evidence`. Live billing and provider latency remain open because no approved Anthropic credential was configured. [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+
+## Judge materials
+
+The install and owner workflow are in `docs/platform-1.0.md`. Run `superagent-platform-demo --out-dir ./platform-evidence` and inspect the original Passport, native draft, and takeover. Verify the downloaded run offline with `superagent verify-record --file RECORD --trust TRUST`. The 52-second 1080p recording `dist/superagent-1.0.0-kiroween-demo.mp4` shows the live Windows browser rehearsal of the installed release with synthetic sample data. Its mission was `97bd37af-76a3-4429-bc0e-99d3de16bf0b`. The publication draft is in `docs/kiroween-resurrection.md`.
+
+The functional public build link, approved source license and GitHub destination, and public YouTube link await the owner's publication decisions. [Official Kiroween rules](https://kiroween.devpost.com/rules)
+
 # SuperAgent 0.4.0 release verification
 
 The release is on `codex/superagent-platform` in the isolated `kiro-platform` worktree. It started from `b30ce92` and preserves the existing checkouts and their state.

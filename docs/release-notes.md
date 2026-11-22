@@ -1,4 +1,14 @@
-# SuperAgent 0.4.0
+# SuperAgent 1.0.0
+
+Application developers can embed the SQLite-backed durable host in an existing product with a generated integration patch and tests. Protected missions save compact project checkpoints and move the authenticated objects needed by an approved standby. Durable receipts make a retry safe when the application changed but its completion response was interrupted.
+
+The CLI adds package dry runs and state migration, typed workflow composition, versioned procedures with rollback, and scoped assistant profiles. Operators can preview, launch, schedule, and revoke through the existing Station workflow. Procedures can respond to approved application events.
+
+Lighthouse keeps the existing standalone ledger for upgrades and supports a quorum-backed mode for new deployments. Stations pin the signing identity and shared authority store when using alternate gateways. Routine authority checks carry compact replies. The recovery path fetches changed checkpoints and approved project objects as needed. The five-minute Anthropic cache remains automatic when the provider is configured.
+
+See [platform install and upgrade](platform-1.0.md) and [resurrection quickstart](kiroween-resurrection.md) for the packaged workflows.
+
+## SuperAgent 0.4.0
 
 The platform release adds a public SDK for signed custom agent packages and embedded application hosts, scoped cooperation, resource-aware placement and project checkpoint recovery. Package digests bind the Passport and Visas to the exact approved source. The installed notebook and storage agents demonstrate collaboration and reuse of native work after takeover.
 

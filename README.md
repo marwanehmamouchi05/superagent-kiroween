@@ -1,5 +1,7 @@
 # SuperAgent
 
+Start with the [SuperAgent 1.0 installation and integration guide](docs/platform-1.0.md). It covers portable packages, application residence, approved procedure automation, and protected recovery. The [Kiroween Resurrection quickstart](docs/kiroween-resurrection.md) uses the same installed runtime.
+
 A SuperAgent carries its approved executable controller, Passport, mission checkpoint, completed work, and signed custody history between Stations. The source saves its departure before releasing the capsule. The destination independently admits the capsule, then executes the transferred controller under its own Visa. A resident uses a separate standing Residence and Governor grant.
 
 The Station runs on Node.js 24. Jobs can use the built-in deterministic model or approved local or remote inference.

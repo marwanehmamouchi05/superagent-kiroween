@@ -1,12 +1,12 @@
 import { recordDigest } from './custody.js';
-import { lighthouseRequest } from './lighthouse-wire.js';
+import { authorityView, lighthouseRequest } from './lighthouse-wire.js';
 import { connectRecovery, retire, sealCheckpoint } from './recovery.js';
 import { StationError, writeAtomic } from './station.js';
 import { checkpointForTravel, localTravel, receivingOffer } from './travel.js';
 
 function callLighthouse(station, record) {
   const { recovery, agentId } = record.payload;
-  const call = (op, data) => lighthouseRequest(station, recovery, agentId, op, data);
+  const call = (op, data) => lighthouseRequest(station, recovery, agentId, op, { ...authorityView, ...data });
   return {
     call,
     async observe() {

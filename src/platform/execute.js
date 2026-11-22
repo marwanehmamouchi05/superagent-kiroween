@@ -12,6 +12,7 @@ import { applicationFor, validateAction } from './actions.js';
 import { AGENT_CAPABILITY, boundedJson, commandId, grantScope, isDigest, jsonBytes, platformError, projectOutput,
   projectedSchema, requireProgress, same, validateAgentScope } from './contracts.js';
 import { chooseOffer, collectPlatformOffers, dispatchDelegation, prepareDelegation, verifyPlatformWork } from './peers.js';
+import { backupProject, projectMatches, restoreProject } from './project-recovery.js';
 import { evaluateController } from './sandbox.js';
 import { validateValue } from './schemas.js';
 import { checkPackagePolicy, installedPackage, liveResources, ownerPin, requirePolicy, resourceMatch } from './store.js';
@@ -177,11 +178,13 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
     }
   }
   budget(request, progress);
-  if (host && progress.project && recordDigest(host.snapshot(request.project)) !== recordDigest(progress.project)) {
+  const nativeRetry = progress.pending?.action.type === 'command' && host?.receipt?.(request.project, progress.pending.key);
+  if (host && progress.project && !nativeRetry && !projectMatches(host, station, request.project, progress.project)) {
     if (!scope.snapshots) throw platformError('APPROVAL_REQUIRED', 'The receiving owner must approve restoring the saved application checkpoint.');
     await context.commit(cp, 'agent-adopt-' + recordDigest(progress.project), async () => {
-      await host.restore(request.project, progress.project);
-      return cp;
+      const bytes = await restoreProject(host, station, context, request.project, progress.project,
+        (count) => budget(request, progress, count));
+      return bytes ? { ...cp, capability: { ...state, platform: { ...progress, transferBytes: progress.transferBytes + bytes } } } : cp;
     }, { kind: 'effect' });
     return;
   }
@@ -221,7 +224,11 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
       const actor = { agentId: cp.agentId, missionId: cp.missionId, packageDigest: request.ref.digest };
       const result = await host.execute({ project: request.project, command: action.name, key, input: action.input, actor });
       output = validateValue(manifest.commands[action.name].output, result.output, 'native command result');
-      if (scope.snapshots) snapshot = result.snapshot;
+      if (scope.snapshots) {
+        snapshot = result.snapshot;
+        extraBytes = await backupProject(host, station, context, request.project, snapshot, progress.project,
+          (bytes) => budget(request, progress, bytes));
+      }
     } else if (action.type === 'delegate') {
       work = await dispatchDelegation(op, station, context, delegate);
       const contract = manifest.delegates[action.name];
