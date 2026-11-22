@@ -30,13 +30,13 @@ const MAX_SNAPSHOT_BYTES = 48 * 1024;
 const MAX_SUMMARY = 200;
 const LOCK_WAIT_MS = 10000;
 
-function isPlainObject(value) {
+export function isPlainObject(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
 
-function hasExactKeys(value, keys) {
+export function hasExactKeys(value, keys) {
   if (!isPlainObject(value)) return false;
   const actual = Object.keys(value);
   return actual.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
@@ -46,13 +46,13 @@ function isName(value) {
   return typeof value === 'string' && SLUG.test(value) && !RESERVED_NAMES.has(value);
 }
 
-function isActor(value) {
+export function isActor(value) {
   return hasExactKeys(value, ACTOR_KEYS) && typeof value.agentId === 'string' && UUID.test(value.agentId) &&
     typeof value.missionId === 'string' && UUID.test(value.missionId) &&
     typeof value.packageDigest === 'string' && DIGEST.test(value.packageDigest);
 }
 
-function isSummary(value) {
+export function isSummary(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_SUMMARY &&
     value.trim() !== '' && value.isWellFormed() && !SUMMARY_UNSAFE.test(value);
 }
@@ -67,7 +67,7 @@ function isThenable(value) {
     typeof value.then === 'function';
 }
 
-function jsonClone(value) {
+export function jsonClone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
@@ -92,11 +92,15 @@ function commandError(message) {
   return new StationError('APP_COMMAND', message);
 }
 
-function sameJson(a, b) {
+export function sameJson(a, b) {
   return canonical(a) === canonical(b);
 }
 
-export function createApplicationHost({ id, version, stateDir, dataSchema, projects, commands } = {}) {
+// Internal, shared by this host and the durable host: validates the trusted
+// configuration once and returns the request, reducer, and v1 snapshot
+// validators both hosts apply. checkInitial(project, rootSnapshot) enforces the
+// caller's own size bound on initial data. The SDK exports only the factories.
+export function defineApplication({ id, version, stateDir, dataSchema, projects, commands } = {}, checkInitial) {
   if (typeof id !== 'string' || !SLUG.test(id)) throw configError('the application ID must be a lowercase slug');
   if (typeof version !== 'string' || !VERSION.test(version)) {
     throw configError('the application version must be numeric major.minor.patch');
@@ -135,9 +139,7 @@ export function createApplicationHost({ id, version, stateDir, dataSchema, proje
       type: SNAPSHOT_TYPE, version: 1, app: { ...app }, project, revision: 0,
       data: jsonClone(projects[project]), lineage: [], receipts: [], events: [],
     };
-    if (snapshotBytes(snapshot) > MAX_SNAPSHOT_BYTES) {
-      throw new StationError('APP_LIMIT', `project ${project} initial data exceeds the 48 KiB snapshot bound`);
-    }
+    checkInitial(project, snapshot);
     initial.set(project, Object.freeze({ snapshot, digest: recordDigest(snapshot) }));
   }
 
@@ -152,10 +154,6 @@ export function createApplicationHost({ id, version, stateDir, dataSchema, proje
   } catch {
     throw configError('the application state directory cannot be created or resolved');
   }
-
-  // File names derive only from configured project slugs, never from caller paths.
-  const fileFor = (project) => path.join(dir, `project-${project}.json`);
-  const locked = (operation) => withStationLock(dir, operation, { waitMs: LOCK_WAIT_MS });
 
   function requireProject(project) {
     if (typeof project !== 'string' || !initial.has(project)) {
@@ -216,6 +214,79 @@ export function createApplicationHost({ id, version, stateDir, dataSchema, proje
     return snapshot;
   }
 
+  function runReducer(name, spec, data, input, actor) {
+    let result;
+    try {
+      result = spec.apply({ data: jsonClone(data), input: jsonClone(input), actor: jsonClone(actor) });
+    } catch (error) {
+      if (error instanceof StationError) throw error;
+      const failure = commandError(`the ${name} command failed`);
+      failure.cause = error;
+      throw failure;
+    }
+    if (isThenable(result)) {
+      Promise.resolve(result).catch(() => {});
+      throw commandError(`the ${name} command must return synchronously`);
+    }
+    if (!hasExactKeys(result, RESULT_KEYS)) throw commandError(`the ${name} command must return data, output, and event`);
+    validateValue(schema, result.data, `${name} data`);
+    validateValue(spec.output, result.output, `${name} output`);
+    if (!isSummary(result.event)) {
+      throw commandError(`the ${name} event must be a single-line summary of 1 to ${MAX_SUMMARY} characters`);
+    }
+    if (spec.mode === 'read' && !sameJson(result.data, data)) {
+      throw commandError(`the read command ${name} changed project data`);
+    }
+    return { data: jsonClone(result.data), output: jsonClone(result.output), event: result.event };
+  }
+
+  // Validates an execute request and returns its detached input, actor, and input digest.
+  function parseRequest(request) {
+    if (!hasExactKeys(request, EXECUTE_KEYS)) {
+      throw commandError('provide exactly project, command, key, input, and actor');
+    }
+    const { project, command, key } = request;
+    requireProject(project);
+    const spec = typeof command === 'string' ? table.get(command) : undefined;
+    if (!spec) throw commandError('the application does not offer this command');
+    if (typeof key !== 'string' || !DIGEST.test(key)) {
+      throw commandError('the command key must be a lowercase 64-character SHA-256 operation ID');
+    }
+    if (!isActor(request.actor)) throw commandError('the actor must name an agent, mission, and package digest');
+    validateValue(spec.input, request.input, `${command} input`);
+    const input = jsonClone(request.input);
+    const actor = jsonClone(request.actor);
+    return { project, command, key, spec, input, actor, inputDigest: recordDigest(input) };
+  }
+
+  function describe() {
+    return {
+      id,
+      version,
+      projects: [...initial.keys()],
+      commands: Object.fromEntries([...table].map(([name, spec]) => [name, {
+        mode: spec.mode, input: jsonClone(spec.input), output: jsonClone(spec.output),
+      }])),
+    };
+  }
+
+  return Object.freeze({
+    id, version, app, schema, table, initial, dir, requireProject, checkSnapshot, runReducer, parseRequest, describe,
+  });
+}
+
+export function createApplicationHost(options = {}) {
+  const { id, version, app, initial, dir, requireProject, checkSnapshot, runReducer, parseRequest, describe } =
+    defineApplication(options, (project, snapshot) => {
+      if (snapshotBytes(snapshot) > MAX_SNAPSHOT_BYTES) {
+        throw new StationError('APP_LIMIT', `project ${project} initial data exceeds the 48 KiB snapshot bound`);
+      }
+    });
+
+  // File names derive only from configured project slugs, never from caller paths.
+  const fileFor = (project) => path.join(dir, `project-${project}.json`);
+  const locked = (operation) => withStationLock(dir, operation, { waitMs: LOCK_WAIT_MS });
+
   function load(project) {
     const file = fileFor(project);
     let text;
@@ -244,48 +315,8 @@ export function createApplicationHost({ id, version, stateDir, dataSchema, proje
     writeAtomic(fileFor(snapshot.project), JSON.stringify(snapshot), 0o600);
   }
 
-  function runReducer(name, spec, data, input, actor) {
-    let result;
-    try {
-      result = spec.apply({ data: jsonClone(data), input: jsonClone(input), actor: jsonClone(actor) });
-    } catch (error) {
-      if (error instanceof StationError) throw error;
-      const failure = commandError(`the ${name} command failed`);
-      failure.cause = error;
-      throw failure;
-    }
-    if (isThenable(result)) {
-      Promise.resolve(result).catch(() => {});
-      throw commandError(`the ${name} command must return synchronously`);
-    }
-    if (!hasExactKeys(result, RESULT_KEYS)) throw commandError(`the ${name} command must return data, output, and event`);
-    validateValue(schema, result.data, `${name} data`);
-    validateValue(spec.output, result.output, `${name} output`);
-    if (!isSummary(result.event)) {
-      throw commandError(`the ${name} event must be a single-line summary of 1 to ${MAX_SUMMARY} characters`);
-    }
-    if (spec.mode === 'read' && !sameJson(result.data, data)) {
-      throw commandError(`the read command ${name} changed project data`);
-    }
-    return { data: jsonClone(result.data), output: jsonClone(result.output), event: result.event };
-  }
-
   async function execute(request) {
-    if (!hasExactKeys(request, EXECUTE_KEYS)) {
-      throw commandError('provide exactly project, command, key, input, and actor');
-    }
-    const { project, command, key } = request;
-    requireProject(project);
-    const spec = typeof command === 'string' ? table.get(command) : undefined;
-    if (!spec) throw commandError('the application does not offer this command');
-    if (typeof key !== 'string' || !DIGEST.test(key)) {
-      throw commandError('the command key must be a lowercase 64-character SHA-256 operation ID');
-    }
-    if (!isActor(request.actor)) throw commandError('the actor must name an agent, mission, and package digest');
-    validateValue(spec.input, request.input, `${command} input`);
-    const input = jsonClone(request.input);
-    const actor = jsonClone(request.actor);
-    const inputDigest = recordDigest(input);
+    const { project, command, key, spec, input, actor, inputDigest } = parseRequest(request);
 
     return locked(async () => {
       const current = load(project);
@@ -357,16 +388,7 @@ export function createApplicationHost({ id, version, stateDir, dataSchema, proje
   return Object.freeze({
     id,
     version,
-    describe() {
-      return {
-        id,
-        version,
-        projects: [...initial.keys()],
-        commands: Object.fromEntries([...table].map(([name, spec]) => [name, {
-          mode: spec.mode, input: jsonClone(spec.input), output: jsonClone(spec.output),
-        }])),
-      };
-    },
+    describe,
     snapshot(project) {
       requireProject(project);
       return load(project);
