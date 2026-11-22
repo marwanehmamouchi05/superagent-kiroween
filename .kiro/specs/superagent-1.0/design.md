@@ -1,0 +1,28 @@
+# SuperAgent 1.0 implementation contracts
+
+## File ownership
+
+Kiro owns `src/platform/durable-application-host.js`, any shared validation refactor in `src/platform/application-host.js`, and `test/durable-application-host.test.js`. Codex owns public exports, SDK integration, operator commands and console, authority transport and storage, examples, and release proof. Both sides use Node.js 24, native SQLite, and the existing `StationError` and typed-schema conventions. No added npm dependency for durable storage.
+
+## Durable application host
+
+Export `createDurableApplicationHost(options)` from its module. The options, trusted command reducers, and validated actor and stable operation key are the same as `createApplicationHost`. Preserve the existing factory's behavior and existing v1 tests. The durable factory uses private state under `stateDir` and supports at least 300 sequential edits and 8 MiB of validated project data. Close any SQLite handles through `close()`. Native data, update history, event, and indexed receipt commit in one ACID transaction. Conflicting key reuse is refused. A matching operation is safe to retry after process restart. Keep imported v1 receipt keys and events. Validate stored/imported JSON and reject malformed projects, oversized content, and divergent state. Only trusted application code registers reducers or gets direct host methods.
+
+- `describe()` keeps the existing descriptor. `snapshot(project)` is a local UI view with `data`, `revision`, `receipts`, and `events`. It may provide a bounded recent window for receipts and events. `receipt(project,key)` returns the retained receipt or null, including older operations.
+- `checkpoint(project)` returns exactly `{type:'superagent-app-checkpoint',version:2,app:{id,version},project,revision,head}`. `head` is a lowercase SHA-256 digest. No raw data or growing history appears in this reference. `execute` returns `{cached,output,snapshot}` with `snapshot` equal to that compact checkpoint.
+- `objectsSince(project,target,base=null)` returns unique lowercase SHA-256 digests for the immutable objects required to restore `target` from `base`. This sync method only operates on checkpoints known to the local host. `base` is an earlier compatible v2 checkpoint or null for a complete transfer. Skip shared objects when possible. `readObject(project,digest)` returns a `Buffer` limited to 48 KiB. An object's digest is SHA-256 of its actual bytes. Blocks and history are implementation details. The host validates each exact digest on import. Allow cold restore and base-plus-delta restore. Keep total memory bounds sensible.
+- `restore(project,checkpoint,fetchObject)` atomically opens a descendant of the current project and returns a compact checkpoint. `fetchObject(digest)` returns a `Buffer` asynchronously when a local verified object is missing. Refuse unrelated roots, divergent ancestry, incompatible app/project, or a rollback. Reopening an identical head is idempotent. Parse and validate the complete incoming material before changing the current head. Accept a valid v1 snapshot as the second argument without `fetchObject` and import its history. On opening a directory with a prior `project-PROJECT.json`, import it once without modifying the v1 file. Make identical v1 content map to identical v2 state across two hosts.
+
+Kiro's focused tests cover 300 edits, a project beyond 48 KiB, checkpoint size, old receipt replay and collisions, ordinary and v1 reopening, cold transfer, delta-only restore with retained receipts, mutated bytes, and divergent rejection. Codex runs them through the packaged SDK as part of the integration suite.
+
+## Station and recovery
+
+Existing Passport, Visa, and signed operation bindings stay authoritative. Keep approved native project material in encrypted, content-addressed recovery objects. The active scoped holder uploads missing material before publishing its compact checkpoint. Fetch required material on takeover and validate it under the same approved project scope. A saved operation ID and durable receipt reconcile repeated delivery. An uncertain effect with no established outcome stays paused. Preserve v1 restore for saved 0.4.0 checkpoints.
+
+For budget and placement, reuse the signed Station resource offers and pinned package and application versions. Keep run receipts and offline verifier inputs compatible. Reduce polling traffic by separating signed authority headers from snapshot and history retrieval. Compare distinct listener roles on the same successful workload and include actual bytes in release evidence.
+
+Redundant Lighthouse instances share the authorized signing identity and the same etcd v3 cluster namespace. Use Raft-backed linearizable reads and modification revision compare-and-swap transactions. A gateway must not emit a successful write before a committed compare-and-swap. Use per-endpoint fresh challenges when failing over. Standalone disk mode still serves existing state. Require trusted cluster configuration and prevent startup from silently falling back to a different authority store.
+
+## Authoring and operators
+
+Reuse exact package references and typed use scopes. Updates and explicit state migrations affect future launches after preview. Preserve previous installed package artifacts and approvals, so rollback and offline verification can use the earlier digest. The CLI remains the automation interface. Privileged local operator actions and scoped assistant calls use separate authorization. A protected procedure launch carries only the configured request under its pinned definition and budget.
