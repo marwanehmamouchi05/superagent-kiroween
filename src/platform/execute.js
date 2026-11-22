@@ -17,6 +17,7 @@ import { backupProject, projectMatches, restoreProject } from './project-recover
 import { evaluateController } from './sandbox.js';
 import { validateValue } from './schemas.js';
 import { checkPackagePolicy, installedPackage, liveResources, ownerPin, requirePolicy, resourceMatch } from './store.js';
+import { verifyVisitPause, visitPauseFor } from './visit-pause.js';
 
 function at() {
   return new Date().toISOString();
@@ -216,9 +217,11 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
       ...plannerContext(manifest, planningScope, observationScope, turnsLeft, Boolean(context.passport.recovery)) }, manifest.limits.scriptMs);
     const action = validateAction(measured.action, manifest, request.operation, planningScope);
     if (action.type === 'pause') {
-      throw platformError('PLAN_BLOCKED', action.reason === 'scope' && unavailable.length
-        ? 'No approved live worker or alternative can satisfy the goal. Bring an approved worker online, then retry.'
-        : plannerPauses.get(action.reason));
+      const reason = action.reason === 'scope' && unavailable.length ? 'worker-unavailable' : action.reason;
+      if (local) throw platformError('PLAN_BLOCKED', plannerPauses.get(reason));
+      const paused = route(station, context, 'planner-paused', { permit: authority, turn: progress.turn, reason });
+      verifyVisitPause(paused.payload, permit, progress.turn);
+      return commitPlatform(context, state, { ...progress, routes: [...progress.routes, paused] }, 'pause-' + authority);
     }
     const key = commandId(cp.missionId, context.passportDigest, progress.turn, action.type);
     const pending = { ...measured, action, key, delegate: null, ...(planner ? { authority } : {}) };
@@ -333,6 +336,11 @@ export async function advancePortableRun(op, station, context, state) {
   const retry = station.has('operator-retry.json') && readSlot(station, 'operator-retry');
   if (retry && retry.id !== progress.retry?.id) {
     return commitPlatform(context, state, { ...progress, retry: { id: retry.id, offset: state.attempts.length } }, 'retry-' + retry.id);
+  }
+  if (state.attempts.length > (progress.retry?.offset ?? 0) && state.attempts.at(-1)?.code === 'PLAN_BLOCKED') {
+    const pause = visitPauseFor(state, state.visas.at(-1));
+    if (!pause) throw platformError('CHECKPOINT', 'The blocked visit is missing its signed pause.');
+    throw platformError('PLAN_BLOCKED', 'The agent returned with its checkpoint. ' + plannerPauses.get(pause.reason));
   }
   budget(request, progress);
   const pkg = installedPackage(op, request.ref);

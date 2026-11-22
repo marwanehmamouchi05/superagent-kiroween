@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,6 +14,7 @@ import { compileAgentPlan, createDurableApplicationHost, exportRun, openStationP
   signAgentPackage, startStation, stationAction, stationHistory, stationIdentity, stationVisits, testAgentPackage,
   verifyAgentPackage, verifyRun } from '../sdk/index.js';
 import { createLighthouseServer } from '../src/lighthouse.js';
+import { readMessage } from '../src/lighthouse-wire.js';
 import { defaultBudget } from '../src/platform/contracts.js';
 
 const cli = fileURLToPath(new URL('../src/operator-cli.js', import.meta.url));
@@ -65,18 +67,19 @@ function lab(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(temp, 'superagent-planner-')));
   const nodes = [];
   let lighthouse;
+  let proxy;
   t.after(async () => {
     await Promise.allSettled(nodes.map((node) => node.stop()));
     for (const node of nodes) node.host?.close();
-    if (lighthouse?.server.listening) {
-      lighthouse.server.closeAllConnections();
-      await new Promise((resolve) => lighthouse.server.close(resolve));
-    }
+    await Promise.all([proxy, lighthouse?.server].filter((server) => server?.listening).map((server) => new Promise((resolve) => {
+      server.close(resolve);
+      server.closeAllConnections();
+    })));
     assert.equal(path.dirname(fs.realpathSync(root)), temp);
     assert.match(path.basename(root), /^superagent-planner-/);
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 80 });
   });
-  function node(label, { app = true, preferred = false } = {}) {
+  function node(label, { app = true, preferred = false, afterWrite } = {}) {
     const state = path.join(root, label);
     const op = openStationProfile(state, { init: label });
     const calls = [];
@@ -92,26 +95,53 @@ function lab(t) {
         return { data, output: { verified, report: name + ':' + input.material }, event: 'Checked material' };
       } };
     }
-    const host = app ? createDurableApplicationHost({ ...reference, stateDir: path.join(state, 'app'),
+    const openHost = () => app ? createDurableApplicationHost({ ...reference, stateDir: path.join(state, 'app'),
       dataSchema: object({ count: { type: 'integer', min: 0, max: 24 }, material: string }),
       projects: { [project]: { count: 0, material: '' } }, commands: nativeCommands }) : null;
     let running;
-    const station = { state, host, calls, op, async start(port = 0) {
-      running = await startStation(state, { port, applications: host ? [host] : [] });
+    let host = openHost();
+    const station = { state, get host() { return host; }, calls, op, async start(port = 0) {
+      host ??= openHost();
+      const adapter = afterWrite ? { ...host, async execute(request) {
+        const result = await host.execute(request);
+        if (request.command === 'stage' && !result.cached) await afterWrite(request);
+        return result;
+      } } : host;
+      running = await startStation(state, { port, applications: adapter ? [adapter] : [] });
       station.peer = stationIdentity(op, running.origin);
-    }, async stop() {
+    }, async stop({ closeApplication = false } = {}) {
       const service = running;
       running = null;
       await service?.close();
+      if (closeApplication) {
+        host?.close();
+        host = null;
+      }
     }, action: (name, data) => stationAction(state, name, data) };
     nodes.push(station);
     return station;
   }
-  async function light(owner) {
+  async function light(owner, reject) {
     lighthouse = createLighthouseServer({ stateDir: path.join(root, 'lighthouse'), ownerPins: [owner] });
     lighthouse.server.listen(0, '127.0.0.1');
     await once(lighthouse.server, 'listening');
-    return { label: 'Lighthouse', pin: lighthouse.pin, endpoint: 'http://127.0.0.1:' + lighthouse.server.address().port };
+    const origin = 'http://127.0.0.1:' + lighthouse.server.address().port;
+    if (!reject) return { label: 'Lighthouse', pin: lighthouse.pin, endpoint: origin };
+    proxy = http.createServer(async (req, res) => {
+      try {
+        const request = await readMessage(req);
+        if (reject(request.payload?.caller)) return req.socket.destroy();
+        const upstream = await fetch(new URL(req.url, origin), { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(request), signal: AbortSignal.timeout(5000) });
+        res.writeHead(upstream.status, { 'content-type': 'application/json' });
+        res.end(Buffer.from(await upstream.arrayBuffer()));
+      } catch {
+        req.destroy();
+      }
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    return { label: 'Lighthouse', pin: lighthouse.pin, endpoint: 'http://127.0.0.1:' + proxy.address().port };
   }
   const write = (name, value) => {
     const file = path.join(root, name);
@@ -128,6 +158,20 @@ async function install(node, pkg) {
 async function approve(node, pkg, { owners = [node.op.pin], allow = Object.keys(commands), delegates = [], holdAfter = 0 } = {}) {
   await node.action('package-approve', { ref: pkg.ref, publisherPin: pkg.publisherPin, project, owners, operations: [operation],
     commands: allow, delegates, model: null, returns: ['report'], snapshots: true, holdAfter });
+}
+
+async function protect(work, owner, active, standby, { reject, leaseSeconds = 4 } = {}) {
+  await Promise.all([owner.start(), active.start(), standby.start()]);
+  const lighthouse = await work.light(owner.op.pin, reject);
+  for (const node of [owner, active, standby]) {
+    for (const peer of [owner.peer, active.peer, standby.peer, lighthouse]) {
+      if (peer.pin !== node.op.pin) await node.action('pair', { peer, verifiedPin: peer.pin });
+    }
+  }
+  await standby.action('standby-allow', { owner: owner.op.pin });
+  await owner.action('recovery', { standby: standby.op.pin, lighthouse: lighthouse.pin, leaseSeconds });
+  await active.action('resource-policy', { data: [], capacity: 5 });
+  return lighthouse;
 }
 
 async function waitFor(check, label, ms = 26000) {
@@ -232,16 +276,7 @@ test('takeover replans under a narrower approval and restores a committed native
   const owner = work.node('Owner', { app: false });
   const active = work.node('Active', { preferred: true });
   const standby = work.node('Standby', { preferred: true });
-  await Promise.all([owner.start(), active.start(), standby.start()]);
-  const lighthouse = await work.light(owner.op.pin);
-  for (const node of [owner, active, standby]) {
-    for (const peer of [owner.peer, active.peer, standby.peer, lighthouse]) {
-      if (peer.pin !== node.op.pin) await node.action('pair', { peer, verifiedPin: peer.pin });
-    }
-  }
-  await standby.action('standby-allow', { owner: owner.op.pin });
-  await owner.action('recovery', { standby: standby.op.pin, lighthouse: lighthouse.pin, leaseSeconds: 4 });
-  await active.action('resource-policy', { data: [], capacity: 5 });
+  const lighthouse = await protect(work, owner, active, standby);
   const pkg = artifact();
   for (const node of [owner, standby]) await install(node, pkg);
   await approve(active, pkg, { owners: [owner.op.pin, active.op.pin], holdAfter: 1 });
@@ -274,6 +309,105 @@ test('takeover replans under a narrower approval and restores a committed native
   assert.equal(verified.metrics.modelCalls, 0);
   assert.deepEqual(record.payload.run.journal.map(({ receipt }) => receipt.payload.name), ['stage', 'fallback', operation]);
   assert.deepEqual(record.payload.run.result.output, { report: 'fallback:original-staged' });
+});
+
+test('a blocked protected visitor returns promptly and retries the same mission under a fresh Visa', { timeout: 42000 }, async (t) => {
+  const work = lab(t);
+  const owner = work.node('Owner', { app: false });
+  const active = work.node('Active', { preferred: true });
+  const standby = work.node('Standby', { app: false });
+  const lighthouse = await protect(work, owner, active, standby);
+  const pkg = artifact();
+  await install(owner, pkg);
+  await install(active, pkg);
+  const owners = [owner.op.pin, active.op.pin];
+  await approve(active, pkg, { owners, allow: ['preferred'] });
+
+  const queued = await owner.action('launch', mission(pkg, true));
+  const paused = await settled(owner, queued.id, 'paused');
+  assert.equal(paused.error.code, 'PLAN_BLOCKED');
+  assert.match(paused.error.message, /returned with its checkpoint.*current approval/);
+  assert.equal(paused.agentId, queued.agentId);
+  assert.equal(paused.holder, owner.op.pin);
+  assert.equal(paused.platform.turn, 0);
+  assert.deepEqual(active.calls, []);
+  assert.equal(paused.visas.length, 1);
+  assert.ok(Date.parse(paused.visas[0].payload.expiresAt) > Date.now());
+  assert.equal(stationVisits(active.op)[0].state, 'returned');
+  const pauses = paused.platform.routes.filter(({ payload }) => payload.event === 'planner-paused');
+  assert.equal(pauses.length, 1);
+  assert.equal(pauses[0].payload.detail.reason, 'scope');
+
+  await approve(active, pkg, { owners });
+  await owner.action('retry', { id: queued.id });
+  const done = await settled(owner, queued.id);
+  assert.equal(done.agentId, queued.agentId);
+  assert.deepEqual(active.calls, ['stage', 'preferred']);
+  const record = exportRun(owner.op, queued.id);
+  assert.equal(record.payload.run.visas.length, 2);
+  assert.deepEqual(record.payload.run.routes.filter(({ payload }) => payload.event === 'planner-paused'), pauses);
+  const verified = verifyRun(record, { stations: [owner.op.pin, active.op.pin, standby.op.pin], lighthouses: [lighthouse.pin] });
+  assert.equal(verified.missionId, queued.id);
+  assert.equal(verified.metrics.modelCalls, 0);
+});
+
+test('a lost Lighthouse connection after a native write defers takeover and reconciles the receipt', { timeout: 45000 }, async (t) => {
+  const work = lab(t);
+  const owner = work.node('Owner', { app: false });
+  let disconnected = false;
+  let operationId;
+  const active = work.node('Active', { preferred: true, afterWrite: ({ key }) => {
+    operationId = key;
+    disconnected = true;
+  } });
+  const standby = work.node('Standby', { preferred: true });
+  const lighthouse = await protect(work, owner, active, standby, {
+    leaseSeconds: 3, reject: (caller) => disconnected && caller === active.op.identity.publicKeyB64,
+  });
+  const pkg = artifact();
+  for (const node of [owner, active, standby]) await install(node, pkg);
+  await approve(active, pkg, { owners: [owner.op.pin, active.op.pin], holdAfter: 1 });
+  await approve(standby, pkg, { owners: [owner.op.pin, standby.op.pin], allow: ['fallback'] });
+  const queued = await owner.action('launch', mission(pkg, true));
+
+  const waiting = await settled(owner, queued.id, 'waiting-authority');
+  assert.equal(waiting.error.code, 'UNCERTAIN');
+  assert.match(waiting.error.message, /unresolved write/);
+  const blockedStandby = await settled(standby, queued.id, 'paused');
+  assert.equal(blockedStandby.error.code, 'UNCERTAIN');
+  assert.deepEqual(standby.calls, []);
+  assert.equal(standby.host.snapshot(project).data.count, 0);
+  assert.equal(active.host.snapshot(project).data.count, 1);
+  const localReceipt = active.host.receipt(project, operationId);
+  assert.equal(localReceipt.actor.missionId, queued.id);
+  assert.equal(localReceipt.actor.agentId, queued.agentId);
+  assert.equal(stationVisits(active.op)[0].stage, null);
+
+  const port = Number(new URL(active.peer.endpoint).port);
+  await active.stop({ closeApplication: true });
+  disconnected = false;
+  await active.start(port);
+  assert.deepEqual(active.host.receipt(project, operationId), localReceipt);
+  const visit = await waitFor(() => stationVisits(active.op).find(({ stage }) => stage?.missionId === queued.id), 'reconciled checkpoint');
+  assert.equal(visit.stage.turn, 1);
+  assert.deepEqual(active.calls, ['stage']);
+  assert.equal(active.host.snapshot(project).data.count, 1);
+  await active.stop();
+
+  const done = await settled(owner, queued.id);
+  assert.equal(done.agentId, queued.agentId);
+  assert.deepEqual(done.platform.output, { report: 'fallback:original-staged' });
+  assert.deepEqual(standby.calls, ['fallback']);
+  assert.deepEqual(standby.host.receipt(project, operationId), localReceipt);
+  await active.start(port);
+  const fenced = await waitFor(() => stationVisits(active.op).find(({ id, state }) => id === visit.id && state === 'fenced'), 'fenced former holder');
+  assert.equal(fenced.error.code, 'FENCED');
+  assert.deepEqual(active.calls, ['stage']);
+  const record = exportRun(owner.op, queued.id);
+  assert.equal(record.payload.run.journal.filter(({ receipt }) => receipt.payload.key === operationId).length, 1);
+  const verified = verifyRun(record, { stations: [owner.op.pin, active.op.pin, standby.op.pin], lighthouses: [lighthouse.pin] });
+  assert.equal(verified.recoveryHops, 1);
+  assert.equal(verified.metrics.modelCalls, 0);
 });
 
 test('goal interpretation can only propose a specific saved revision', async (t) => {

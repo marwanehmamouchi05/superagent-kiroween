@@ -13,6 +13,7 @@ import {
 import { requireCapability } from './capability-registry.js';
 import { isPackageRef } from './platform/packages.js';
 import { requireAgentLeg } from './platform/contracts.js';
+import { visitPauseFor } from './platform/visit-pause.js';
 import { MAX_CONTROLLER_BYTES, checkShield, requireApprovedRelease, runtimeShield, screenController } from './airport.js';
 import { FIXTURE_PROFILE } from './model.js';
 import { approveProgramBinding, confirmProgramBinding, validProgramBinding } from './program-access.js';
@@ -623,6 +624,7 @@ export function returnReason(station, visit) {
   if (admission === 'open' && visit.capability) {
     const cp = station.requireCheckpoint(station.loadPassport());
     if (capabilityFindingFor(cp, cp.capability.pending.visa)) return 'capability-complete';
+    if (visitPauseFor(cp.capability, cp.capability.pending.visa)) return 'planner-paused';
   }
   if (admission === 'open' && visit.program) {
     if (visit.programUnavailable) return 'unsafe';
@@ -710,7 +712,9 @@ export function reenter(station, { capsuleFile, capsule, protectedTransfer }) {
   const earlyBackupReturn = backupVisa && transfer.reason === 'backup-complete';
   const capabilityVisa = before.capability?.pending?.visa;
   const earlyCapabilityReturn = capabilityVisa && transfer.reason === 'capability-complete';
-  if (!earlyBackupReturn && !earlyCapabilityReturn && !['occupied', 'unsafe'].includes(transfer.reason) && Date.parse(trip.expiresAt) > Date.now()) {
+  const earlyPlannerReturn = capabilityVisa && transfer.reason === 'planner-paused';
+  if (!earlyBackupReturn && !earlyCapabilityReturn && !earlyPlannerReturn &&
+      !['occupied', 'unsafe'].includes(transfer.reason) && Date.parse(trip.expiresAt) > Date.now()) {
     throw new StationError('VISA', 'the approved return has not opened');
   }
   verifyHandoff(home, trip.trip.hops, transfer.hops, station.publicKeyB64, trip.visaId,
@@ -723,6 +727,9 @@ export function reenter(station, { capsuleFile, capsule, protectedTransfer }) {
   if (capabilityVisa) {
     const result = checkCapabilityReturn(before, checkpoint, trip.visaId);
     if (earlyCapabilityReturn && !result) throw new StationError('CAPABILITY', 'return requires the signed capability finding');
+    if (earlyPlannerReturn && !visitPauseFor(checkpoint.capability, capabilityVisa)) {
+      throw new StationError('CAPABILITY', 'early return requires the signed planner pause');
+    }
   }
   const historyBefore = before.history ?? [];
   const historyAfter = checkpoint.history ?? [];

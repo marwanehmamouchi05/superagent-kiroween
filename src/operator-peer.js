@@ -309,6 +309,9 @@ export async function advanceCapabilityVisit(op, id) {
       }
       if (portable) {
         await advancePortableVisit(op, station, context, visaRecord, meta);
+        if (station.has('operator-error.json') && readSlot(station, 'operator-error').code === 'LIGHTHOUSE_OFFLINE') {
+          fs.unlinkSync(station.file('operator-error.json'));
+        }
         return;
       }
       if (!state.stage) {

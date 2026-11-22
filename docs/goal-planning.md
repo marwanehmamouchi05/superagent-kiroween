@@ -25,6 +25,10 @@ Mark mutable application and Station observations as host-scoped. Record durable
 
 Each committed write action ID runs once per mission. Native receipts and Lighthouse operation tickets protect unfinished writes and prepared work orders. After takeover, the original Passport, mission ID, verified history and saved application checkpoint follow the agent. The new Station's approval decides eligible next actions. An explicit retry can reconsider failed reads and unavailable workers under its current approval. Review receipts before launching a new mission after a partly completed run.
 
+When a visiting agent runs out of approved actions between operations, the receiving Station signs the pause and returns the checkpoint through the Bridge. The owner can review the reason and retry the original mission with a fresh Visa, or cancel it. Use updated Stations and verifiers for signed pause records.
+
+If a protected write loses its connection before the checkpoint commits, the owner may see `UNCERTAIN`. The active Station still holds the outstanding operation. Reconnect it while the Visa and mission budget allow reconciliation against the native application's durable receipt. The standby waits for a known result before taking over. Inspect the former Station's receipt and recovery state if the operation stays unresolved.
+
 ## Preview a saved goal
 
 `goal-preview --file <goal.json>` uses the procedure ID or exact title offline. The file contains `text` and optionally `candidates`, a list of saved `{id, revision}` pairs. A proposal includes the pinned revision and the existing procedure access preview. Use `launch --procedure <id> --revision <number>` once the operator confirms it. The same saved procedure works in the console and scheduler.

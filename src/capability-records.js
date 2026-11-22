@@ -146,6 +146,7 @@ export function checkCapabilityReturn(before, after, permit) {
   const finding = capabilityFindingFor(after, visa);
   if (previous.platform && (incoming.platform.turn < previous.platform.turn ||
       canonical(incoming.platform.journal.slice(0, previous.platform.turn)) !== canonical(previous.platform.journal) ||
+      canonical(incoming.platform.routes.slice(0, previous.platform.routes.length)) !== canonical(previous.platform.routes) ||
       incoming.platform.packageBytes < previous.platform.packageBytes || incoming.platform.transferBytes < previous.platform.transferBytes)) {
     fail('The returned agent cannot replace its committed work.');
   }

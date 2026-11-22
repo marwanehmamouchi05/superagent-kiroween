@@ -8,6 +8,7 @@ export const plannerPauses = new Map([
   ['search-limit', 'The planner reached its search limit. Reduce the action model or break the goal into smaller steps.'],
   ['budget', 'The approved budget cannot complete the remaining goal. Review the last signed result before starting a fresh run.'],
   ['scope', 'No plan satisfies the goal under the current approval. Review the Visa and signed results, then approve an eligible path if appropriate.'],
+  ['worker-unavailable', 'No approved live worker or alternative can satisfy the goal. Bring an approved worker online, then retry.'],
   ['unreachable', 'No eligible plan satisfies the remaining goal. Review the last signed result and the action model.'],
 ]);
 

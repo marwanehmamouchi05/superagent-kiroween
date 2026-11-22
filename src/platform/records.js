@@ -12,6 +12,7 @@ import { AGENT_CAPABILITY, boundedJson, isDigest, isId, isSlug, platformError, s
 import { verifyJournal } from './execute.js';
 import { isPackageRef } from './packages.js';
 import { validateValue } from './schemas.js';
+import { verifyVisitPause } from './visit-pause.js';
 
 function fail(message) {
   throw platformError('RUN_RECORD', message);
@@ -99,11 +100,16 @@ export function verifyPlatformRun(record, trust) {
   for (const signed of run.routes) {
     const route = verifySignedRecord(signed, stationKey(signed?.payload?.station, trust.stations));
     if (route.type !== 'platform-route' || route.version !== 1 || route.passport !== digest || route.missionId !== run.missionId ||
-        route.agentId !== passport.agentId || !['move', 'stay', 'declined', 'delegate', 'delegate-unavailable'].includes(route.event) || !launchHolders.has(route.station) ||
+        route.agentId !== passport.agentId || !['move', 'stay', 'declined', 'delegate', 'delegate-unavailable', 'planner-paused'].includes(route.event) || !launchHolders.has(route.station) ||
         !boundedJson(route.detail, 8192)) fail('A route decision belongs to another mission.');
     if (route.event === 'delegate-unavailable' && (!keysAre(route.detail, ['alias', 'observationScope', 'reason']) ||
         !isSlug(route.detail.alias) || !isDigest(route.detail.observationScope) || typeof route.detail.reason !== 'string')) {
       fail('The unavailable delegation is missing its scoped decision.');
+    }
+    if (route.event === 'planner-paused') {
+      const permit = route.detail?.permit;
+      if (!allowedHops.has(permit)) fail('The planner pause has no authorized visit.');
+      verifyVisitPause(route, visas.get(permit), run.journal.length);
     }
   }
   const finish = verified.at(-1);

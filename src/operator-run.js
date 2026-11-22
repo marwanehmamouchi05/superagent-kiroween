@@ -19,6 +19,7 @@ import { openWork } from './work-orders.js';
 import { initialProgress } from './platform/contracts.js';
 import { advancePortableRun } from './platform/execute.js';
 import { publicProgress, sealPlatformRun } from './platform/records.js';
+import { visitPauseFor } from './platform/visit-pause.js';
 
 const errorCode = (error) => typeof error.code === 'string' && /^[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : 'ERROR';
 const retryable = new Set(['BUSY', 'BRIDGE_OFFLINE', 'LIGHTHOUSE_OFFLINE', 'STALE', 'ACTIVE', 'FENCED', 'IN_FLIGHT']);
@@ -200,6 +201,10 @@ async function advanceRouting(op, station, run, kind) {
   const cancelled = station.has('operator-cancel.json');
   if (passport.recovery && kind === 'runs' && (departure || cp.capability?.platform)) {
     const view = await lighthouseRequest(station, passport.recovery, passport.agentId, 'observe', authorityView);
+    if (cp.capability?.platform && departure && view.holder !== station.publicKeyB64 &&
+        view.ticket?.kind === 'effect' && view.leaseUntil <= Date.now()) {
+      throw new StationError('UNCERTAIN', 'The previous Station has an unresolved write. Reconnect it to reconcile the saved operation before takeover or return.');
+    }
     const standbyKey = passport.recovery.standby.payload.receiver;
     if (view.custodyHops?.some(({ payload }) => payload.type === 'custody-recovery' && payload.to === standbyKey)) {
       const standby = configuredPeer(profile, run.recovery.standby);
@@ -251,7 +256,8 @@ async function advanceRouting(op, station, run, kind) {
     if (localAuthority?.returnedVisaId === permit || localAuthority?.closedVisaId === permit) {
       const finding = capabilityFindingFor(context.checkpoint, visa);
       const status = localAuthority.returnedVisaId === permit ? finding ? 'returned' : 'no-finding' : 'reclaimed';
-      return save(context, finishAttempt(state, status, finding ? 'FINDING' : 'CLOSED'), status);
+      const paused = status === 'no-finding' && visitPauseFor(state, visa);
+      return save(context, finishAttempt(state, status, paused ? 'PLAN_BLOCKED' : finding ? 'FINDING' : 'CLOSED'), status);
     }
     if (cancelled) return save(context, { ...finishAttempt(state, 'declined', 'CANCELLED'), outcome: 'cancelled' }, 'cancelled');
     try {
@@ -358,10 +364,15 @@ export async function advanceOperatorRun(op, kind, id) {
       }
       saveSlot(station, 'status', view);
     } catch (error) {
-      if (error.code === 'LIGHTHOUSE_OFFLINE' && !station.has('operator-wait.json')) {
-        saveSlot(station, 'operator-wait', { code: error.code, message: 'Waiting for a reachable Lighthouse with current authority.', at: new Date().toISOString() });
+      const effectWaiting = error.code === 'UNCERTAIN' && !standby && station.departure();
+      if (error.code === 'LIGHTHOUSE_OFFLINE' || effectWaiting) {
+        const wait = station.has('operator-wait.json') && readSlot(station, 'operator-wait');
+        if (wait?.code !== error.code) {
+          const message = effectWaiting ? error.message : 'Waiting for a reachable Lighthouse with current authority.';
+          saveSlot(station, 'operator-wait', { code: error.code, message, at: new Date().toISOString() });
+        }
       }
-      if (retryable.has(error.code) || (standby && !station.visit() && error.code === 'RECOVERY')) return;
+      if (effectWaiting || retryable.has(error.code) || (standby && !station.visit() && error.code === 'RECOVERY')) return;
       saveSlot(station, 'operator-error', { code: errorCode(error), message: error.message, at: new Date().toISOString() });
     }
   });
