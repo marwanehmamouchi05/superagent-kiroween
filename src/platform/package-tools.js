@@ -1,4 +1,5 @@
-import { validateAction } from './actions.js';
+import { plannerContext, validateAction } from './actions.js';
+import { recordDigest } from '../custody.js';
 import { grantScope, platformError } from './contracts.js';
 import { verifyAgentPackage } from './packages.js';
 import { evaluateController } from './sandbox.js';
@@ -19,6 +20,7 @@ export async function testAgentPackage(record, example, publisherPin) {
   });
   const measurement = await evaluateController(source, {
     operation, input, state, last, turn, host: { app: manifest.hosts.app, project },
+    ...plannerContext(manifest, scope, recordDigest(['package-test', scope]), manifest.limits.turns - turn),
   }, manifest.limits.scriptMs);
   return { ref, ...measurement, action: validateAction(measurement.action, manifest, operation, scope) };
 }

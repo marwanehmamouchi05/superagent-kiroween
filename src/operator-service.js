@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { isIP } from 'node:net';
 import { keyFingerprint } from './bridge-crypto.js';
+import { keysAre } from './backup-records.js';
 import { createBridgeInboxServer } from './bridge-inbox-wire.js';
 import { END_STATES } from './capability-records.js';
 import { STEP_OUTPUTS } from './mission-definition.js';
@@ -17,10 +18,13 @@ import {
 import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
 import { createHostRuntime, installedPackage, liveResources, packageInventory } from './platform/store.js';
+import { selectAgentGoal } from './platform/goal-selection.js';
+import { PLANNER_RUNTIME } from './platform/packages.js';
 import { trafficMetrics } from './platform/traffic.js';
 
 export async function operatorAction(root, action, data = {}) {
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
+  if (action === 'goal-preview') return previewAgentGoal(root, data);
   if (action === 'procedure-preview') {
     const op = openOperator(root);
     return previewProcedure(op, procedure(op.config(), data.id, data.revision));
@@ -50,6 +54,25 @@ export async function operatorAction(root, action, data = {}) {
   }, { waitMs: 2500 });
 }
 
+export async function previewAgentGoal(root, { text, candidates } = {}, { model, budget } = {}) {
+  const op = openOperator(root);
+  const config = op.config();
+  const installed = new Set(packageInventory(op).filter(({ manifest }) => manifest.runtime === PLANNER_RUNTIME).map(({ ref }) => ref.digest));
+  if (candidates !== undefined && (!Array.isArray(candidates) || candidates.length > 16 ||
+      candidates.some((entry) => !keysAre(entry, ['id', 'revision']) || !Number.isInteger(entry.revision)) ||
+      new Set(candidates.map(({ id }) => id)).size !== candidates.length)) {
+    throw new StationError('GOAL', 'Choose up to sixteen saved planner procedures with distinct IDs and pinned revisions.');
+  }
+  const available = candidates === undefined ? Object.values(config.procedures ?? {}).map((versions) => versions.at(-1))
+    : candidates.map(({ id, revision }) => procedure(config, id, revision));
+  const eligible = available.filter(({ request }) => request.kind === 'agent' && installed.has(request.input.ref.digest));
+  if (candidates !== undefined && eligible.length !== available.length) throw new StationError('GOAL', 'Install the pinned planner package for each selected procedure.');
+  const result = await selectAgentGoal(text, eligible.map(({ id, title, revision }) => ({ id, title, revision })), model, budget);
+  if (result.status !== 'proposed') return result;
+  const { id, revision } = result.candidate;
+  return { ...result, confirmationRequired: true, preview: await previewProcedure(op, procedure(config, id, revision)) };
+}
+
 async function previewProcedure(op, entry) {
   const { request } = entry;
   if (request.plan) return { ...entry,
@@ -58,6 +81,7 @@ async function previewProcedure(op, entry) {
   const { manifest } = installedPackage(op, request.input.ref);
   const profile = op.config();
   return { ...entry, access: { operation: request.input.operation, requires: manifest.hosts,
+    ...(manifest.runtime === PLANNER_RUNTIME ? { planning: 'goal-oriented' } : {}),
     commands: Object.entries(manifest.commands).map(([name, spec]) => ({ name, mode: spec.mode })),
     delegates: Object.values(manifest.delegates).map(({ ref, operation }) => ({ ref, operation })),
     fields: manifest.operations[request.input.operation].output,

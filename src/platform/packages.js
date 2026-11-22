@@ -8,6 +8,7 @@ import { canonical, publicKeyFromWire, StationError } from '../station.js';
 import { validateSchema } from './schemas.js';
 
 const PACKAGE_TYPE = 'superagent-package';
+export const PLANNER_RUNTIME = 'quickjs-planner-v1';
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION = /^(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$/;
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -165,7 +166,9 @@ export function validatePackageManifest(manifest) {
   if (!isVersion(manifest.version)) throw fail('version must be numeric major.minor.patch');
   requireTitle(manifest.title);
   if (manifest.role !== 'agent' && manifest.role !== 'worker') throw fail('role must be agent or worker');
-  if (manifest.runtime !== 'quickjs-v1') throw fail('runtime must be quickjs-v1');
+  if (manifest.runtime !== 'quickjs-v1' && !(manifest.runtime === PLANNER_RUNTIME && manifest.role === 'agent')) {
+    throw fail('choose quickjs-v1 or the agent-only quickjs-planner-v1 runtime');
+  }
   if (manifest.checkpoint !== 1) throw fail('checkpoint must be 1');
 
   for (const [name, operation] of mapping(manifest.operations, 'operations', 1)) {
@@ -175,6 +178,7 @@ export function validatePackageManifest(manifest) {
   }
   requireSchema(manifest.state, 'state');
   requireHosts(manifest.hosts);
+  if (manifest.runtime === PLANNER_RUNTIME && manifest.hosts.model !== null) throw fail('planner missions require no model');
 
   const commands = mapping(manifest.commands, 'commands', 0);
   for (const [name, command] of commands) {

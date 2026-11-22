@@ -7,7 +7,7 @@ import { recordDigest } from '../custody.js';
 import { openStation, publicKeyFromWire, writeAtomic } from '../station.js';
 import { readRecord } from '../travel.js';
 import { defaultBudget, isDigest, isFieldName, isSlug, listOf, platformError, projectedSchema, same, validateAgentRequest } from './contracts.js';
-import { isPackageRef, verifyAgentPackage } from './packages.js';
+import { isPackageRef, PLANNER_RUNTIME, verifyAgentPackage } from './packages.js';
 import { validateValue } from './schemas.js';
 
 const empty = Object.freeze({ policies: [], data: [], capacity: 4 });
@@ -146,6 +146,9 @@ export function makeAgentRequest(op, data) {
   if (manifest.role !== 'agent' || !contract) throw platformError('PACKAGE', 'That installed package does not expose this launch operation.');
   validateValue(contract.input, input, 'mission input');
   validateValue(manifest.state, initialState, 'initial checkpoint state');
+  if (manifest.runtime === PLANNER_RUNTIME && !same(initialState, {})) {
+    throw platformError('PLAN_DEFINITION', 'Start a new planner mission with an empty checkpoint.');
+  }
   return request;
 }
 

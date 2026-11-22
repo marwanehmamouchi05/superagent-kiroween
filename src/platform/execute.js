@@ -8,10 +8,11 @@ import { readSlot, saveSlot } from '../operator-store.js';
 import { pulseRecovery } from '../recovery.js';
 import { publicKeyFromWire } from '../station.js';
 import { localTravel, requireVisa } from '../travel.js';
-import { applicationFor, validateAction } from './actions.js';
+import { applicationFor, plannerContext, plannerPauses, validateAction } from './actions.js';
 import { AGENT_CAPABILITY, boundedJson, commandId, grantScope, isDigest, jsonBytes, platformError, projectOutput,
   projectedSchema, requireProgress, same, validateAgentScope } from './contracts.js';
 import { chooseOffer, collectPlatformOffers, dispatchDelegation, prepareDelegation, verifyPlatformWork } from './peers.js';
+import { PLANNER_RUNTIME } from './packages.js';
 import { backupProject, projectMatches, restoreProject } from './project-recovery.js';
 import { evaluateController } from './sandbox.js';
 import { validateValue } from './schemas.js';
@@ -168,17 +169,32 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
   const request = state.mission.input;
   const progress = state.platform;
   const { manifest } = pkg;
+  const planner = manifest.runtime === PLANNER_RUNTIME;
   const travel = localTravel(station);
   const host = applicationFor(op, manifest, request.project, scope);
   if (progress.turn) {
     const previous = verifyJournal(progress.journal, request, travel.passport, cp.missionId, state.visas).at(-1).body;
     if (previous.stateDigest !== recordDigest(progress.state) || previous.outputDigest !== recordDigest(progress.last?.output) ||
+        (planner && (previous.kind !== progress.last?.type || previous.name !== progress.last?.name)) ||
         previous.checkpoint !== (progress.project ? recordDigest(progress.project) : null)) {
       throw platformError('CHECKPOINT', 'The resumed state or native project differs from the last signed turn.');
     }
+  } else if (planner && (!same(request.initialState, {}) || !same(progress.state, {}))) {
+    throw platformError('PLAN_DEFINITION', 'Start a new planner mission with an empty checkpoint.');
   }
   budget(request, progress);
   const nativeRetry = progress.pending?.action.type === 'command' && host?.receipt?.(request.project, progress.pending.key);
+  const authority = planner ? recordDigest(permit) : null;
+  const observationScope = planner ? recordDigest([authority, progress.retry?.id ?? null]) : null;
+  if (planner && progress.pending && progress.pending.authority !== authority && !progress.pending.delegate && !nativeRetry) {
+    const action = progress.pending.action;
+    const mightHaveWritten = action.type === 'command' && manifest.commands[action.name]?.mode === 'write';
+    if (mightHaveWritten && !context.passport.recovery) {
+      throw platformError('PLAN_BLOCKED', 'The grant changed while a write was pending. Inspect the application receipt and restore the approved scope to reconcile it.');
+    }
+    // Lighthouse rejects this checkpoint while an effect ticket remains unresolved.
+    return commitPlatform(context, state, { ...progress, pending: null }, 'replan-' + progress.turn + '-' + authority);
+  }
   if (host && progress.project && !nativeRetry && !projectMatches(host, station, request.project, progress.project)) {
     if (!scope.snapshots) throw platformError('APPROVAL_REQUIRED', 'The receiving owner must approve restoring the saved application checkpoint.');
     await context.commit(cp, 'agent-adopt-' + recordDigest(progress.project), async () => {
@@ -189,19 +205,38 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
     return;
   }
   if (!progress.pending) {
-    if (progress.turn >= Math.min(manifest.limits.turns, request.budget.turns)) throw platformError('AGENT_BUDGET', 'The agent exhausted its approved turn budget.');
+    const turnsLeft = Math.min(manifest.limits.turns, request.budget.turns) - progress.turn;
+    if (turnsLeft <= 0) throw platformError('AGENT_BUDGET', 'The agent exhausted its approved turn budget.');
     validateValue(manifest.state, progress.state, 'portable checkpoint');
+    const unavailable = planner ? progress.routes.filter(({ payload }) => payload.event === 'delegate-unavailable' &&
+      payload.detail.observationScope === observationScope).map(({ payload }) => payload.detail.alias) : [];
+    const planningScope = unavailable.length ? { ...scope, delegates: scope.delegates.filter((alias) => !unavailable.includes(alias)) } : scope;
     const measured = await evaluateController(pkg.source, { operation: request.operation, input: request.input, state: progress.state,
-      last: progress.last, turn: progress.turn, host: { app: manifest.hosts.app, project: request.project } }, manifest.limits.scriptMs);
-    const action = validateAction(measured.action, manifest, request.operation, scope);
+      last: progress.last, turn: progress.turn, host: { app: manifest.hosts.app, project: request.project },
+      ...plannerContext(manifest, planningScope, observationScope, turnsLeft, Boolean(context.passport.recovery)) }, manifest.limits.scriptMs);
+    const action = validateAction(measured.action, manifest, request.operation, planningScope);
+    if (action.type === 'pause') {
+      throw platformError('PLAN_BLOCKED', action.reason === 'scope' && unavailable.length
+        ? 'No approved live worker or alternative can satisfy the goal. Bring an approved worker online, then retry.'
+        : plannerPauses.get(action.reason));
+    }
     const key = commandId(cp.missionId, context.passportDigest, progress.turn, action.type);
-    return commitPlatform(context, state, { ...progress, pending: { ...measured, action, key, delegate: null } }, 'prepare-' + progress.turn);
+    const pending = { ...measured, action, key, delegate: null, ...(planner ? { authority } : {}) };
+    const label = 'prepare-' + progress.turn + (planner ? '-' + recordDigest([authority, action]) : '');
+    return commitPlatform(context, state, { ...progress, pending }, label);
   }
   const { action, key, cpuMicros, wallMicros, delegate } = progress.pending;
   validateAction(action, manifest, request.operation, scope);
   if (key !== commandId(cp.missionId, context.passportDigest, progress.turn, action.type)) throw platformError('CHECKPOINT', 'The saved operation does not match its mission turn.');
   if (action.type === 'delegate' && !delegate) {
-    const prepared = await prepareDelegation(op, station, context, request, action, manifest.delegates[action.name], state.pins);
+    const prepared = await prepareDelegation(op, station, context, request, action, manifest.delegates[action.name], state.pins,
+      { allowMissing: planner });
+    if (!prepared) {
+      const origin = route(station, context, 'delegate-unavailable', { alias: action.name, observationScope,
+        reason: 'No live worker approved for this delegation. Search the remaining actions.' });
+      return commitPlatform(context, state, { ...progress, pending: null, routes: [...progress.routes, origin] },
+        'worker-unavailable-' + progress.routes.length);
+    }
     const bytes = jsonBytes(prepared.data);
     budget(request, progress, bytes + 8192);
     return commitPlatform(context, state, { ...progress, transferBytes: progress.transferBytes + bytes,

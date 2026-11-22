@@ -10,7 +10,7 @@ import { keyFingerprint } from './bridge-crypto.js';
 import { listMissionPlans, planSummary, readMissionPlan } from './mission-plans.js';
 import { procedure } from './operator-procedures.js';
 import { operatorHistory, operatorVisits, readOperatorRunRecord } from './operator-run.js';
-import { operatorAction, startOperator } from './operator-service.js';
+import { operatorAction, previewAgentGoal, startOperator } from './operator-service.js';
 import { openOperator, peerRecord } from './operator-store.js';
 import { verifyMissionRecord } from './run-record.js';
 import { StationError } from './station.js';
@@ -22,6 +22,7 @@ import { createAnthropicProvider } from './platform/anthropic.js';
 import { isSlug } from './platform/contracts.js';
 import { generateAppIntegration } from './platform/app-integration.js';
 import { composeAgentPackage } from './platform/compose.js';
+import { compileAgentPlan } from './platform/planner.js';
 import { migrateAgentState, testAgentPackage } from './platform/package-tools.js';
 import { endpointUrl } from './recovery-policy.js';
 
@@ -49,6 +50,7 @@ const help = `SuperAgent operator
   package-key --out <publisher.pem>
   package-build --file <manifest.json> --source <controller.js> --key <publisher.pem> --out <package.json>
   package-compose --file <workflow.json> --key <publisher.pem> --out <package.json>
+  package-plan --file <planner.json> --key <publisher.pem> --out <package.json>
   package-inspect --file <package.json> [--pin <publisher-fingerprint>]
   package-test --file <package.json> --example <example.json>
   package-migrate --from <old-package.json> --file <new-package.json> --source <migration.js> --example <old-state.json>
@@ -58,6 +60,7 @@ const help = `SuperAgent operator
   app-scaffold --out <new-application-directory>
   app-integrate --project-dir <existing-app> --source <relative-adapter.mjs> --out <patch>
   procedure-save --file <procedure.json> | procedure-preview --id <procedure-id>
+  goal-preview --file <goal.json> [--anthropic <selector.json>]
   procedure-rollback --file <rollback.json> | procedure-list
   launch --procedure <id> [--revision <number>]
   schedule --procedure <id> --interval <seconds> [--revision <number>]
@@ -92,14 +95,14 @@ try {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     fs.writeFileSync(values.out, privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx', mode: 0o600 });
     print({ publisherPin: keyFingerprint(publicKey), keyFile: path.resolve(values.out) });
-  } else if (['package-build', 'package-compose'].includes(command)) {
-    const compose = command === 'package-compose';
-    if ((!compose && (!values.source || fs.statSync(values.source).size > 48 * 1024)) ||
+  } else if (['package-build', 'package-compose', 'package-plan'].includes(command)) {
+    const compiler = command === 'package-plan' ? compileAgentPlan : command === 'package-compose' ? composeAgentPackage : null;
+    if ((!compiler && (!values.source || fs.statSync(values.source).size > 48 * 1024)) ||
         !values.key || !values.out || fs.statSync(values.key).size > 4096) {
       throw new StationError('CONFIG', 'Supply a bounded controller file, a private publisher key and an output file.');
     }
     const definition = readRecord(values.file);
-    const { manifest, source, initialState } = compose ? composeAgentPackage(definition) :
+    const { manifest, source, initialState } = compiler ? compiler(definition) :
       { manifest: definition, source: fs.readFileSync(values.source, 'utf8') };
     const record = signAgentPackage({ manifest, source, privateKey: createPrivateKey(fs.readFileSync(values.key)) });
     exportRecord(path.resolve(values.out), record);
@@ -160,6 +163,19 @@ try {
     await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
     await service.close();
   } else if (command === 'identity') print(peerRecord(openOperator(root), values.endpoint));
+  else if (command === 'goal-preview') {
+    const goal = readRecord(values.file);
+    let model;
+    let budget;
+    if (values.anthropic) {
+      const { id, model: exactModel, inputTokens, outputTokens } = readRecord(values.anthropic);
+      budget = { inputTokens, outputTokens };
+      let provider;
+      const getProvider = () => provider ??= createAnthropicProvider({ id, model: exactModel });
+      model = { countTokens: (prompt) => getProvider().countTokens(prompt), invoke: (call) => getProvider().invoke(call) };
+    }
+    print(await previewAgentGoal(root, goal, { model, budget }));
+  }
   else if (command === 'package-list') print(packageInventory(openOperator(root)));
   else if (command === 'package-install') print(await operatorAction(root, command, { record: readRecord(values.file), publisherPin: values.pin }));
   else if (['package-approve', 'package-revoke', 'worker-reside', 'resource-policy'].includes(command)) {

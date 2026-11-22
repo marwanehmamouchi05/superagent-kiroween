@@ -11,6 +11,7 @@
 
 - Search prefers a feasible lower-cost path, preserves shallower alternatives under turn limits, gives repeatable tie results and stops at its resource bounds.
 - An observed mismatch leads to a different approved path. A later action receives the actual typed result. A repeated failed write requires a separate approved action model or a new run.
+- If discovery finds no eligible worker, the planner records it and searches the remaining approved actions before sending a work order.
 - Under takeover with narrower permissions the agent reuses mission facts, drops host facts and picks a permitted path. The original Station loses authority and the signed result verifies offline.
 - The same mission completes with zero model calls. Proposing a saved goal returns the pinned revision and requires a separate launch. Unknown and invalid model choices are handled without launching.
 - Regression tests pass and the SDK and CLI exercise planner packaging and launch through existing permissions.

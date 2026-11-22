@@ -1,9 +1,27 @@
 import { keysAre } from '../backup-records.js';
 import { boundedJson, isSlug, platformError, same } from './contracts.js';
+import { PLANNER_RUNTIME } from './packages.js';
 import { validateValue } from './schemas.js';
+
+export const plannerPauses = new Map([
+  ['checkpoint', 'The last signed action does not match the planner checkpoint. Inspect the run before retrying.'],
+  ['search-limit', 'The planner reached its search limit. Reduce the action model or break the goal into smaller steps.'],
+  ['budget', 'The approved budget cannot complete the remaining goal. Review the last signed result before starting a fresh run.'],
+  ['scope', 'No plan satisfies the goal under the current approval. Review the Visa and signed results, then approve an eligible path if appropriate.'],
+  ['unreachable', 'No eligible plan satisfies the remaining goal. Review the last signed result and the action model.'],
+]);
+
+export function plannerContext(manifest, scope, authority, turnsLeft, protectedRun = false) {
+  if (manifest.runtime !== PLANNER_RUNTIME) return {};
+  const commands = scope.commands.filter((name) => !protectedRun || scope.snapshots || manifest.commands[name].mode === 'read');
+  return { planning: { authority, turnsLeft, commands, delegates: scope.delegates } };
+}
 
 export function validateAction(action, manifest, operation, scope) {
   const type = action?.type;
+  if (type === 'pause' && manifest.runtime === PLANNER_RUNTIME && keysAre(action, ['type', 'reason']) && plannerPauses.has(action.reason)) {
+    return action;
+  }
   const fields = type === 'finish' ? ['type', 'state', 'output'] : type === 'infer'
     ? ['type', 'state', 'prompt'] : ['type', 'state', 'name', 'input'];
   if (!['command', 'delegate', 'infer', 'finish'].includes(type) || !keysAre(action, fields) || !boundedJson(action, 16384)) {

@@ -270,14 +270,17 @@ export function receivePlatformOrderStatus(op, { body, pin, config }) {
   return { status: 'complete', finding };
 }
 
-export async function prepareDelegation(op, station, context, request, action, contract, pins) {
+export async function prepareDelegation(op, station, context, request, action, contract, pins, { allowMissing = false } = {}) {
   const owner = ownerPin(context.passport);
   const query = { ref: contract.ref, operation: contract.operation, project: request.project, role: 'worker', owner };
   const peers = op.config().peers.filter(({ pin }) => pins.includes(pin));
   const offers = await collectPlatformOffers(op, peers, query);
   const chosen = offers.filter((candidate) => candidate.cached && candidate.worker && candidate.resources.capacity > 0)
     .sort((a, b) => b.resources.capacity - a.resources.capacity || a.peer.pin.localeCompare(b.peer.pin))[0];
-  if (!chosen) throw platformError('APPROVAL_REQUIRED', 'Pair a live worker that approved the package, project and owner.');
+  if (!chosen) {
+    if (allowMissing) return null;
+    throw platformError('APPROVAL_REQUIRED', 'Pair a live worker that approved the package, project and owner.');
+  }
   const { checkpoint: cp, passport } = context;
   const travel = localTravel(station);
   const worker = chosen.worker;
