@@ -16,7 +16,8 @@ if (packed.status !== 0) throw new Error(packed.stderr || packed.error?.message 
 const [record] = JSON.parse(packed.stdout);
 const files = new Set(record.files.map(({ path }) => path));
 for (const required of [
-  'src/operator-cli.js', 'src/restore-verifier.js', 'operator-console/index.html', 'scripts/operator-demo.mjs',
+  'src/operator-cli.js', 'src/restore-verifier.js', 'src/mission-definition.js', 'src/run-record.js',
+  'operator-console/index.html', 'operator-console/mission-builder.js', 'scripts/operator-demo.mjs',
   'docs/operator-guide.md', 'docs/judge-quickstart.md', 'docs/release-notes.md',
   '.kiro/specs/superagent-operator-release/requirements.md',
 ]) {

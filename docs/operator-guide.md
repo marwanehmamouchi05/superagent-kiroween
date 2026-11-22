@@ -8,7 +8,7 @@ On Windows PowerShell, from the directory containing the release archive:
 
 ```powershell
 $prefix = Join-Path $env:LOCALAPPDATA 'SuperAgentRuntime'
-npm install --global --prefix $prefix .\superagent-station-0.2.0.tgz
+npm install --global --prefix $prefix .\superagent-station-0.3.0.tgz
 $sa = Join-Path $prefix 'superagent.cmd'
 $state = Join-Path $env:LOCALAPPDATA 'SuperAgent\operator-home'
 & $sa init --state-dir $state --name 'Home'
@@ -18,7 +18,7 @@ $state = Join-Path $env:LOCALAPPDATA 'SuperAgent\operator-home'
 On Ubuntu:
 
 ```sh
-npm install --global --prefix "$HOME/.local" ./superagent-station-0.2.0.tgz
+npm install --global --prefix "$HOME/.local" ./superagent-station-0.3.0.tgz
 export PATH="$HOME/.local/bin:$PATH"
 export SUPERAGENT_STATE_DIR="$HOME/.local/state/superagent/home"
 superagent init --name Home
@@ -55,6 +55,51 @@ On the standby, authorize the original owner's fingerprint in the console or run
 
 ## Run and maintain missions
 
+### Build a mission
+
+Open **Mission builder** in the Station console. Name the plan, add up to eight ordered steps, and set each capability's inputs. A source selector lists compatible fields from earlier signed findings. A search query can combine text and signed fields. Use **Run when** to test a previous field for equality.
+
+Choose **Preview plan** to see the requested actions, signed offers from eligible paired Stations, inputs and conditions, and fields available to later steps. Offers expire. The receiving owner reviews scope again when the agent requests its Visa. **Save revision** signs the plan with the operator Station's key. Pick a saved mission to edit it and save a new revision. **Launch saved revision** and **Schedule revision** use the revision you previewed and saved. A schedule retains that revision until you replace the schedule. Each launch has a fresh mission ID. Retry, service restart, and standby takeover keep that ID and the approved revision.
+
+For the conditional restore drill, add a restore step and a search step. Select `restore.backupId` as the search query source and `restore.older` equals `True` as the condition. `older` compares the restored backup's creation time to the newest entry in the signed catalog. Another copy of the same newest backup has the same version. As restricted facts become available, the console shows step decisions, granted Visas, custody, and matching paths. A denial pauses a step with the policy or connection to check. Retry after resolving it. A step whose required input was skipped needs a new revision that changes its condition or input.
+
+For automation, save a version 1 definition in this format.
+
+```json
+{
+  "version": 1,
+  "name": "Restore and find instructions",
+  "steps": [
+    { "id": "restore", "kind": "restore", "input": { "project": "example", "probe": { "id": "release", "value": "ready" }, "report": "record" } },
+    { "id": "search", "kind": "search", "input": { "query": { "from": "restore", "field": "backupId" }, "limit": 1 },
+      "when": { "from": "restore", "field": "older", "equals": true } }
+  ]
+}
+```
+
+```text
+superagent plan-preview --file definition.json --protected
+superagent plan-save --file definition.json
+superagent plan-list
+superagent plan-read --id <plan-id> --revision 1
+superagent launch --plan <plan-id> --revision 1 --protected --wait
+superagent schedule --plan <plan-id> --revision 1 --interval 3600 --protected
+```
+
+Use `plan-save --id <plan-id> --revision <current-revision>` to publish a new revision from the existing plan. Restore steps use a catalog and an archive visit, with additional visits for failed copies. A plan can use up to 16 scoped visits within the Passport's custody limit. Protected runs use the one standby approved by the Passport. Keep the standby, Lighthouse, and at least one eligible replica available during an archive outage.
+
+### Verify a signed run record
+
+Open a settled builder mission and choose **Download signed run record**, or use `superagent export-run --id <mission-id> --out run.json`. Supply the participating Station fingerprints and the Lighthouse fingerprint in a separate `trust.json` that you have checked with their owners. Use `{"stations":["<home-pin>","<archive-pin>"],"lighthouses":[]}` as the shape for an unprotected run, adding each participating Station. For protected runs add the trusted Lighthouse fingerprint to `lighthouses`.
+
+```text
+superagent verify-record --file run.json --trust trust.json
+```
+
+Verification works without a running Station or network connection. It checks the Passport, plan revision, scoped Visas, signed results, authority and recovery signatures, and step inputs and decisions. The record includes approved results and the signed scopes needed to verify them. A checks-only restore includes checksum, integrity and probe checks. A search includes approved relative paths and scores. Backup files and the trial directory stay at the archive.
+
+### Run a standalone mission
+
 Launch from the console or use `superagent launch --file <mission.json> --wait`. A restore input has this structure:
 
 ```json
@@ -79,4 +124,6 @@ Restart `serve` with the same state directory and Bridge port to resume saved wo
 
 ## Upgrade existing Station state
 
-Keep an operator-owned backup of the state directory before an upgrade. Run the new `superagent init` on the existing state directory to reuse its Station fingerprint. The operator stores its profile and run slots beside the legacy files. Use `superagent-station resume --state-dir <old-state> --folder <approved-folder>` for a pre-existing legacy mission. Its Passport, controller release, and checkpoint continue to use the standalone CLI.
+For a 0.2.0 deployment, stop `serve` and Lighthouse, keep an operator-owned backup of each state directory, and install the 0.3.0 package. Start the new binaries with the same state directories and Bridge ports. Confirm the Station fingerprint with `identity` and existing history with `history`. The 0.2.0 profile, approvals, schedules, and standalone checkpoints use the same formats. Builder plans are added when first saved. Upgrade all participants before launching protected builder missions so each can honor plan-scoped Visas and the Lighthouse run attestation.
+
+For a Station that predates the operator profile, run the new `superagent init` with the existing state directory to reuse its fingerprint. Use `superagent-station resume --state-dir <old-state> --folder <approved-folder>` for a legacy standalone mission.

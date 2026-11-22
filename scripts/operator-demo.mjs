@@ -326,7 +326,8 @@ export async function runBuilderDemo({ pause, directory, output = console.log })
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const commandPath = process.argv[1];
+if (commandPath && fs.existsSync(commandPath) && fs.realpathSync(commandPath) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const { values } = parseArgs({ options: { mode: { type: 'string' }, automatic: { type: 'boolean' }, 'out-dir': { type: 'string' } } });
   const mode = values.mode ?? 'outage';
   if (!['fallback', 'outage', 'search', 'builder'].includes(mode)) throw new Error('Choose fallback, outage, search, or builder.');

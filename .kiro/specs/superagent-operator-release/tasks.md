@@ -9,8 +9,8 @@
 
 ## Mission builder release
 
-- [ ] Kiro implements and tests versioned definitions, typed bindings, and conditional step decisions.
-- [ ] Integrate signed immutable revisions, preview, scheduling, and resumable step execution in the console and CLI.
-- [ ] Implement independently trusted offline verification and scoped console download.
-- [ ] Exercise the console-built outage, mirror and newest paths, live edits, blocked scopes, tampering, scheduling, restart, and 0.2.0 upgrade.
-- [ ] Package and verify fresh installs on Windows and Ubuntu and record the actual Kiroween topology.
+- [x] Kiro implemented versioned definitions, typed bindings, conditional step decisions, and nine focused tests in `24ab1fc`. Kiro added bounds checks after Codex reviewed both files. Codex ran the tests and integrated the modules.
+- [x] Integrate signed immutable revisions, preview, scheduling, and resumable step execution in the console and CLI.
+- [x] Implement independently trusted offline verification and scoped console download.
+- [x] Exercise the console-built outage, mirror and newest paths, live edits, blocked scopes, tampering, scheduling, restart, and 0.2.0 upgrade.
+- [x] Package and verify fresh installs on Windows and Ubuntu and record the actual Kiroween topology in `RELEASE-VERIFICATION.md`.

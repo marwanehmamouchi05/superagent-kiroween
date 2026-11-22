@@ -1,4 +1,18 @@
-# SuperAgent 0.2.0
+# SuperAgent 0.3.0
+
+## Operator-defined missions
+
+Build a mission in the existing console or CLI from catalog, SQLite restore, and approved-library search steps. Bind later inputs and conditions to typed fields from signed findings. Preview live offers and requested scopes, then save a signed revision. Fresh runs and schedules pin that revision. Restart and recovery reuse its committed decisions and retain the original mission ID and Passport.
+
+The Kiroween drill restores the newest usable copy. When the signed catalog identifies the successful copy as older, the agent searches for instructions using the signed backup ID. In the staged outage, Archive stops before the restore completes. Lighthouse transfers authority to Standby, which verifies the eligible replica and returns the library finding. The archive owner can narrow the restore to checks only.
+
+The console and `export-run` produce a signed run record. `verify-record` checks the evidence offline against independently verified Station and Lighthouse fingerprints. The record includes the approved plan, Visa terms, custody, and findings.
+
+Upgrade from 0.2.0 with the same state directories and Bridge ports. Profile version 1 and standalone mission records are supported. Upgrade the participating Stations and Lighthouse before running a protected plan. See the operator guide for setup and the judge quickstart for the runnable sample.
+
+Kiro IDE authored the typed mission definition, resolution, and focused tests in `24ab1fc`. The IDE used Claude Opus 4.8 after its Opus 5.5 attempt fell back. Kiro incorporated Codex's review feedback on definition bounds. Codex integrated the console, versioned plans, checkpoints, offline verification, and packaged workflows.
+
+## 0.2.0 operator release
 
 The operator release adds a local console and automation command for pairing, approval, protected missions, scheduling, history, cancellation, and retry. The existing Station, Bridge, and Lighthouse commands are included in the package.
 

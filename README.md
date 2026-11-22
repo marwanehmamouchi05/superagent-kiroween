@@ -6,7 +6,7 @@ The Station runs on Node.js 24. Jobs can use the built-in deterministic model or
 
 ## Operator release
 
-Run `npm run package` to produce the installable archive and its SHA-256 in `dist`. The operator release includes local approval, protected SQLite restore, and library search through the same signed capability routing. The existing standalone Station commands are included. [Operator guide](docs/operator-guide.md) · [Kiroween quickstart](docs/judge-quickstart.md) · [Release notes](docs/release-notes.md)
+Run `npm run package` to produce the installable archive and its SHA-256 in `dist`. The operator console builds and schedules signed mission revisions from catalog, SQLite restore, and library search capabilities. Stations use scoped Visas and protected checkpoints for the approved steps. The release includes an offline verifier for signed run records and the standalone Station commands. [Operator guide](docs/operator-guide.md) · [Kiroween quickstart](docs/judge-quickstart.md) · [Release notes](docs/release-notes.md)
 
 ## Verify locally
 
