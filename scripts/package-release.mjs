@@ -18,6 +18,8 @@ const files = new Set(record.files.map(({ path }) => path));
 for (const required of [
   'src/operator-cli.js', 'src/restore-verifier.js', 'src/mission-definition.js', 'src/run-record.js',
   'operator-console/index.html', 'operator-console/mission-builder.js', 'scripts/operator-demo.mjs',
+  'sdk/index.js', 'src/platform/application-host.js', 'src/platform/anthropic.js', 'scripts/platform-demo.mjs', 'scripts/cache-benchmark.mjs',
+  'examples/project-notebook/app.mjs', 'examples/reference-library/library.mjs', 'docs/platform-sdk.md',
   'docs/operator-guide.md', 'docs/judge-quickstart.md', 'docs/release-notes.md',
   '.kiro/specs/superagent-operator-release/requirements.md',
 ]) {

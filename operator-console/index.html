@@ -16,6 +16,31 @@
     <p id="notice" role="status"></p>
     <div class="layout">
       <div class="controls">
+        <section class="panel" aria-labelledby="platform-title">
+          <h2 id="platform-title">Portable agents</h2>
+          <details><summary>Live applications and resources</summary><pre id="platform-resources"></pre></details>
+          <details><summary>Installed packages and approvals</summary>
+            <ul id="installed-packages" class="items"></ul>
+            <form id="install-package">
+              <label>Signed package JSON<textarea name="record" rows="3" required></textarea></label>
+              <label>Verified publisher fingerprint<input name="pin" required></label>
+              <button type="submit">Install package</button>
+            </form>
+            <form data-action="package-approve">
+              <label>Package approval JSON<textarea name="record" rows="3" required></textarea></label>
+              <button type="submit">Approve operation scope</button>
+            </form>
+          </details>
+          <form id="portable-launch">
+            <label>Agent package<select id="portable-package" name="package" required></select></label>
+            <label>Operation<select id="portable-operation" name="operation" required></select></label>
+            <label>Approved project<input name="project" required maxlength="64"></label>
+            <label>Operation input JSON<textarea name="input" rows="3" required>{}</textarea></label>
+            <label>Initial state JSON<textarea name="initialState" rows="2" required>{}</textarea></label>
+            <label class="check"><input type="checkbox" name="protected"> Protect with Lighthouse standby</label>
+            <button type="submit">Launch portable agent</button>
+          </form>
+        </section>
         <section class="panel" aria-labelledby="builder-title">
           <h2 id="builder-title">Mission builder</h2>
           <form id="builder">
@@ -113,6 +138,7 @@
               <button id="download-record" type="button" class="secondary" hidden>Download signed run record</button>
             </div>
             <ol id="step-progress" class="items"></ol>
+            <div id="portable-progress" hidden></div>
             <ol id="route"></ol>
             <div id="visas"></div>
             <h3>Signed findings</h3>

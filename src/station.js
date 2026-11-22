@@ -14,6 +14,7 @@ import { connectRecovery } from './recovery.js';
 import { summarizeWithRuntime } from './model-runtime.js';
 import { setupService } from './server-setup.js';
 import { readAlertLedger, readLogSnapshot, watchLogs } from './log-monitor.js';
+import { isPackageRef } from './platform/packages.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_FOLDER = path.join(REPO_ROOT, 'fixtures', 'project-notes');
@@ -535,8 +536,11 @@ class Station {
 
   // --- passport ---
 
-  createPassport(job, { agentId = crypto.randomUUID(), lineage, suitcase, recovery } = {}) {
+  createPassport(job, { agentId = crypto.randomUUID(), lineage, suitcase, recovery, agentPackage } = {}) {
     if (!UUID_RE.test(agentId)) throw new StationError('IDENTITY', 'invalid agent identifier');
+    if (agentPackage !== undefined && (job !== 'capability-mission' || !isPackageRef(agentPackage))) {
+      throw new StationError('IDENTITY', 'A portable Passport needs an approved package reference.');
+    }
     const suitcaseId = suitcase ?? jobPolicy(job)?.suitcase;
     const cargo = suitcaseId === undefined ? undefined : makeSuitcase(suitcaseId, job);
     const passport = this.sign({
@@ -549,6 +553,7 @@ class Station {
       ...(lineage ? { lineage } : {}),
       ...(cargo ? { suitcase: cargo.descriptor } : {}),
       ...(recovery ? { recovery } : {}),
+      ...(agentPackage ? { agentPackage } : {}),
       issuedAt: new Date().toISOString(),
     });
     verifyRecoveryPlan(passport.payload);
@@ -567,6 +572,7 @@ class Station {
       typeof p.issuerPublicKey !== 'string' ||
       typeof p.controllerDigest !== 'string' ||
       !jobPolicy(p.job) ||
+      (p.agentPackage !== undefined && (p.job !== 'capability-mission' || !isPackageRef(p.agentPackage))) ||
       (p.modelProfile !== undefined && typeof p.modelProfile !== 'string')
     ) {
       throw new StationError('IDENTITY', 'identity verification failed: passport malformed');
@@ -760,7 +766,7 @@ class Station {
     return mod;
   }
 
-  async start({ maxSteps, job, suitcase, recovery, missionId = crypto.randomUUID(), agentId, capabilityState } = {}) {
+  async start({ maxSteps, job, suitcase, recovery, missionId = crypto.randomUUID(), agentId, capabilityState, agentPackage } = {}) {
     this.assertNotDeparted();
     if (typeof missionId !== 'string' || !UUID_RE.test(missionId)) throw new StationError('IDENTITY', 'invalid mission identifier');
     const settled = this.settlement();
@@ -780,6 +786,9 @@ class Station {
     if (passport && recovery !== undefined && canonical(recovery) !== canonical(passport.recovery)) {
       throw new StationError('RECOVERY', 'the existing Passport binds a different recovery policy');
     }
+    if (passport && agentPackage !== undefined && canonical(agentPackage) !== canonical(passport.agentPackage)) {
+      throw new StationError('IDENTITY', 'The existing Passport binds a different portable package.');
+    }
     if (passport) this.assertModel(passport);
     let existing = hadPassport ? this.readCheckpoint() : undefined;
     let managed = existing && passport.recovery ? await connectRecovery(this, passport, existing) : undefined;
@@ -794,7 +803,7 @@ class Station {
     }
 
     const folderReal = this.folderReal();
-    const identity = passport ?? this.createPassport(job, { suitcase, recovery, agentId });
+    const identity = passport ?? this.createPassport(job, { suitcase, recovery, agentId, agentPackage });
     const policy = jobPolicy(identity.job);
     this.ensureGrant('residence-grant.json', 'residence', identity, 'RESIDENCE', {});
     this.ensureGrant('governor-grant.json', 'governor', identity, 'GOVERNOR', {

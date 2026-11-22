@@ -1,4 +1,10 @@
-# SuperAgent 0.3.0
+# SuperAgent 0.4.0
+
+The platform release adds a public SDK for signed custom agent packages and embedded application hosts, scoped cooperation, resource-aware placement and project checkpoint recovery. Package digests bind the Passport and Visas to the exact approved source. The installed notebook and storage agents demonstrate collaboration and reuse of native work after takeover.
+
+The optional Anthropic adapter enables five-minute prompt caching for a stable prefix by default and records provider usage and first-token latency. The paired benchmark identifies fixture and live measurements. See the platform SDK guide, CLI reference and demo for installation and operation.
+
+## 0.3.0 mission builder
 
 ## Operator-defined missions
 

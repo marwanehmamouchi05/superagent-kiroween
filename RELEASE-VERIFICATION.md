@@ -1,3 +1,78 @@
+# SuperAgent 0.4.0 release verification
+
+The release is on `codex/superagent-platform` in the isolated `kiro-platform` worktree. It started from `b30ce92` and preserves the existing checkouts and their state.
+
+| Contribution | Commit | Verified work |
+| --- | --- | --- |
+| Codex specification | `cd8e45e` | Defined the package, host, and recovery contracts and acceptance tests before implementation. |
+| Kiro IDE with Claude Opus 5.5 | `6649395` | Implemented the signed package format, bounded schemas, native application host, and 22 focused tests. Kiro tightened sparse and accessor JSON validation and corrected the positive test expectations after review. Codex reviewed and ran the SDK tests independently. |
+| Codex release integration | `codex/superagent-platform` | Integrated the runtime sandbox, package and operator workflows, signed work orders, routing and recovery, SDK examples, Anthropic adapter, and packaging. Ran the installed verification below. |
+
+Kiro showed estimated bonus-credit use of 92.48 before the work and 121.18 after it, a difference of 28.70 credits. The final balance was 3,878.82 of the original 4,000 bonus credits.
+
+## Install and upgrade
+
+The self-contained `dist/superagent-station-0.4.0.tgz` has SHA-256 `318c0aaf96ee9b4d59bc425e3a8c33a02805143d3461882f19a3f0524772265f`. Both OS runs installed this exact archive offline with npm in a fresh prefix. Run the last command from `CLEAN_PREFIX/node_modules/superagent-station`.
+
+```text
+npm install --offline --ignore-scripts --no-audit --no-fund --package-lock=false --prefix CLEAN_PREFIX PATH_TO_RELEASE.tgz
+node --test --test-concurrency=1
+```
+
+| Environment | Clean-install results | Active upgrade from 0.3.0 |
+| --- | --- | --- |
+| Windows 11 Pro x64, build 26200, Node.js 24.19.0 | 194 passed in 87.0 s. The existing optional symlink subcheck reported `EPERM`. | Preserved Station approvals, the active Visa, immutable plan, Passport, and mission ID. Finished the run and verified its export. |
+| Ubuntu 24.04.5 LTS x64, Node.js 24.19.0, `SuperAgent-Island` VirtualBox guest | 194 passed in 106.4 s. | Preserved the same state fields and verified the resumed run. |
+
+Each suite included the 168 release baseline checks, 22 SDK checks, and four focused platform checks. The platform checks cover sandbox limits, scoped cooperation and application takeover, offline record verification, stable cache placement, and an ordinary inference response after a cache miss. The installed `superagent` CLI also built, approved, ran, and exported a third package called `lab.transform`, authored separately from the reference agents. Its record verified offline. The test logs, upgrade evidence, and independent-agent record are in `dist`.
+
+## Application and outage rehearsal
+
+Run `superagent-platform-demo --out-dir ./platform-evidence` and follow the printed notebook links. Use `--automatic` for the same outage without interactive pauses. From an offline environment, run `superagent verify-record --file RECORD --trust TRUST` with the exported record and separately confirmed Station and Lighthouse fingerprints.
+
+| Rehearsal | Actual topology | Result |
+| --- | --- | --- |
+| Installed Windows browser | Home, Editor, Library, Standby, and Lighthouse on Windows loopback | The browser goal submitted the mission, showed the native draft, and displayed the final note on Standby. The restarted former holder was fenced and the offline record verified. |
+| Installed Ubuntu launch command | The same five roles using Ubuntu guest loopback | The shipped command completed the automatic outage, reopened the native result, and verified the original mission and Passport offline. |
+| Mixed operating systems | Home, Editor, and Lighthouse on Windows. Library and Standby on the Ubuntu guest. Bridge and application traffic used loopback-only SSH forwards. | Windows Editor committed at turn 2 and stopped. Ubuntu Standby finished under the same Passport and mission ID and retained the native project on restart. Windows Editor restarted and was fenced. |
+
+The mixed run kept mission `86b340ee-8f2b-4994-b704-427f40c9529e` and Passport `79863132-ab43-4bd0-86c8-e1211e969997`. The Ubuntu Library worker checked its local sample backup files and signed the scoped `apollo-r17` finding after rejecting the corrupt newer copy. The restored notebook contained one ready note at revision 2. The verifier accepted four signed turns, one delegation, and one recovery hop after all Stations closed. The worker's private audit field was absent from the export. The record, trust file, and verification are in `dist/mixed-platform-evidence`. The loopback results and browser captures are in `dist/windows-platform-demo` and `dist/ubuntu-platform-evidence`.
+
+The Windows host and Ubuntu guest shared physical power. Separately powered outage verification remains outstanding. The authorized AWS discovery check was denied `ec2:DescribeInstances`.
+
+## Package and model reuse
+
+The installed `superagent-platform-demo --benchmark --out-dir ./platform-benchmark` ran two equivalent successful Windows missions and recorded the following. The runtime used zero model calls and zero paid tokens in both. Bridge and Lighthouse columns sum app-level serialized JSON sent and received by the four Stations during the run, including request and response overhead. The controller CPU column excludes transport and service CPU.
+
+| Package placement | Package bytes sent | Approved package and delegation bytes | Bridge bytes | Lighthouse bytes | Controller CPU | Elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold | 3,098 | 7,650 | 66,844 | 5,216,634 | 32 ms | 3,253 ms |
+| Warm | 0 | 4,552 | 61,102 | 5,249,585 | 78 ms | 3,390 ms |
+
+Reusing the approved package saved its full transfer. This pair measured slightly longer elapsed time on the warm route. The signed results and measured traffic are in `dist/package-benchmark/package-cache-comparison.json`.
+
+The already authorized 396,705,472-byte GGUF transferred from Windows to the Ubuntu guest in 16.429 s over SSH. Both ends verified SHA-256 `ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a`. `superagent-model-cache-benchmark` measured a fresh local import and a verified cached reuse of these same bytes. The warm trial copied zero bytes.
+
+| OS | Cold wall time | Warm wall time | Cold CPU | Warm CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Windows | 693 ms | 299 ms | 437 ms | 297 ms |
+| Ubuntu guest | 1,935 ms | 378 ms | 1,392.476 ms | 374.846 ms |
+
+The local model measurements used no inference. GPU inference was unmeasured. See `dist/model-transfer.json`, `dist/windows-model-cache.json`, and `dist/ubuntu-platform-evidence/ubuntu-model-cache.json`.
+
+## Anthropic prefix caching
+
+The installed `superagent-cache-benchmark --fixture --out-dir ./platform-benchmark` completed the same two-call mission on each OS with caching enabled and disabled. The fixture emitted a cold cache write followed by a read. Both modes returned the same successful approved result. Time to first token below measures the local fixture stream.
+
+| Cache | Uncached input | Cache writes | Cache reads | Output | Windows first token by call | Ubuntu first token by call |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Enabled | 64 | 1,718 | 1,718 | 8 | 4.609, 4.611 ms | 7.144, 7.020 ms |
+| Disabled | 3,500 | 0 | 0 | 8 | 21.370, 5.351 ms | 6.865, 5.085 ms |
+
+At the published five-minute cache rates, the simulated input cost was 2,383.3 ordinary-input token equivalents with caching versus 3,500 without it, a 31.9% reduction. Both workloads used 3,500 total logical input tokens. The artifacts are `dist/prompt-cache/prompt-cache-comparison.json` and `dist/ubuntu-platform-evidence/prompt-cache-comparison.json`. [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+
+Live billing and latency verification remains outstanding because the session had no approved Anthropic API credential. With a credential configured, repeat the paired run with `superagent-cache-benchmark --out-dir ./platform-benchmark-live`.
+
 # SuperAgent 0.3.0 release verification
 
 The release started from `2785a88` on `codex/superagent-release` in the `kiro-mission-builder` integration worktree. The existing main, routing, and 0.2.0 release checkouts were preserved.

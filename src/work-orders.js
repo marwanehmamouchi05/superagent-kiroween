@@ -28,8 +28,8 @@ export async function openWork(station) {
   const managed = passport.recovery ? await connectRecovery(station, passport, initial) : undefined;
   return {
     ...identity, checkpoint: managed?.checkpoint ?? initial,
-    async commit(checkpoint, label, update) {
-      return managed ? managed.work(checkpoint, label, 'compute', update) : station.writeCheckpoint(await update());
+    async commit(checkpoint, label, update, { kind = 'compute' } = {}) {
+      return managed ? managed.work(checkpoint, label, kind, update) : station.writeCheckpoint(await update());
     },
   };
 }

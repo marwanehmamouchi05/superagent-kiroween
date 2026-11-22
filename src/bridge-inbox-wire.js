@@ -8,6 +8,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { BridgeCryptoError, CAPSULE_VERSION, keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { recordDigest } from './custody.js';
+import { countTraffic } from './platform/traffic.js';
 import { endpointUrl, FINGERPRINT } from './recovery-policy.js';
 import { publicKeyFromWire, StationError } from './station.js';
 import { WORK_ID } from './work-order-records.js';
@@ -86,6 +87,7 @@ async function bridgePost(origin, path, body, maxReply, timeoutMs = FETCH_TIMEOU
   if (Buffer.byteLength(text) > maxRequest) {
     throw new StationError('TRANSFER', 'the capsule exceeds the Bridge size limit');
   }
+  countTraffic('bridge', 'sent', Buffer.byteLength(text));
   let response;
   try {
     response = await fetch(new URL(path, origin), {
@@ -111,6 +113,7 @@ async function bridgePost(origin, path, body, maxReply, timeoutMs = FETCH_TIMEOU
   let raw;
   try {
     raw = await readBoundedBody(response.body, maxReply);
+    countTraffic('bridge', 'received', raw.length);
   } catch (error) {
     if (error instanceof StationError) throw error;
     throw new StationError('BRIDGE_OFFLINE', 'the Bridge response could not be read');
@@ -287,7 +290,8 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
       }
       if (backup || operator) {
         const handler = backup ? station.backup : station.operator;
-        const actions = backup ? ['discover', 'negotiate'] : ['discover', 'negotiate', 'standby', 'status', 'cancel-visit', 'cancel-run', 'retry-run'];
+        const actions = backup ? ['discover', 'negotiate'] : ['discover', 'negotiate', 'standby', 'status', 'cancel-visit', 'cancel-run', 'retry-run',
+          'platform-discover', 'platform-package', 'platform-work', 'platform-work-status'];
         if (!handler || !actions.includes(message.action) ||
             typeof message.project !== 'string' || message.project.length > 64) {
           return unsigned(404, 'backup capability unavailable');

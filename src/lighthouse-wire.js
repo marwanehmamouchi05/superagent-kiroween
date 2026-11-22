@@ -1,10 +1,11 @@
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { endpointUrl, FINGERPRINT } from './recovery-policy.js';
 import { publicKeyFromWire, StationError } from './station.js';
+import { countTraffic } from './platform/traffic.js';
 
 export const MAX_LIGHTHOUSE_MESSAGE = 5 * 1024 * 1024;
 
-export async function readMessage(chunks) {
+export async function readMessage(chunks, track = false) {
   const parts = [];
   let length = 0;
   for await (const chunk of chunks) {
@@ -12,6 +13,7 @@ export async function readMessage(chunks) {
     if (length > MAX_LIGHTHOUSE_MESSAGE) throw new StationError('LIGHTHOUSE', 'Lighthouse message exceeds its size limit');
     parts.push(Buffer.from(chunk));
   }
+  if (track) countTraffic('lighthouse', 'received', length);
   try {
     return JSON.parse(Buffer.concat(parts).toString('utf8'));
   } catch {
@@ -20,6 +22,8 @@ export async function readMessage(chunks) {
 }
 
 async function post(endpoint, path, body) {
+  const text = JSON.stringify(body);
+  countTraffic('lighthouse', 'sent', Buffer.byteLength(text));
   let response;
   try {
     response = await fetch(new URL(path, endpoint), {
@@ -27,7 +31,7 @@ async function post(endpoint, path, body) {
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: text,
     });
   } catch {
     throw new StationError('LIGHTHOUSE_OFFLINE', 'the Lighthouse is unavailable, so work is paused');
@@ -36,7 +40,7 @@ async function post(endpoint, path, body) {
     throw new StationError('LIGHTHOUSE_OFFLINE', 'the Lighthouse did not accept the connection');
   }
   try {
-    return await readMessage(response.body);
+    return await readMessage(response.body, true);
   } catch (error) {
     if (error instanceof StationError) throw error;
     throw new StationError('LIGHTHOUSE_OFFLINE', 'the Lighthouse response was interrupted');

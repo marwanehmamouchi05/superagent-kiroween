@@ -1,7 +1,5 @@
 # Platform work and acceptance
 
-- [ ] Kiro implements and tests the package, schemas, and application host contracts.
-- [ ] Codex integrates the sandbox, package installation and approval, signed resource offers, work routing, applications, checkpoint recovery, CLI and console.
-- [ ] Review and verify the signed offline record, audit scope and uncertain-write handling.
-- [ ] Build independent reference packages and demonstrate through a real application with normal startup, committed change, outage and recovery.
-- [ ] Verify clean packages and active 0.3.0 upgrade on Windows and Ubuntu. Capture the topology, measured costs, and Kiro contribution record.
+- Kiro implemented the package, schemas, and application host contracts in `6649395`. Codex ran the 22 SDK tests and reviewed the follow-up changes.
+- The runtime acceptance suite covers sandbox limits, scoped route offers and delegation, native checkpoints and takeover, offline evidence, and prompt cache misses.
+- The installed tests, upgrade checks, application drill, benchmark measurements and hardware limitations are recorded in `RELEASE-VERIFICATION.md`.

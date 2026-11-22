@@ -1,0 +1,25 @@
+:root { color-scheme: light; font-family: "Segoe UI", sans-serif; background: #f4f2eb; color: #252921; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { max-width: 75rem; margin: auto; padding: 2rem 1.3rem; }
+header { display: flex; align-items: end; justify-content: space-between; gap: 1rem; border-bottom: 1px solid #b9bcaf; padding-bottom: 1rem; }
+h1, h2, h3, p { margin: 0; }
+h1 { font: 500 clamp(1.9rem, 5vw, 3.3rem)/1.04 Georgia, serif; }
+h2 { font-size: 1rem; margin-bottom: .85rem; }
+.muted { color: #526052; }
+#station { margin-bottom: .5rem; font-weight: 700; }
+#notice { min-height: 1.5rem; margin: .45rem 0; color: #304e36; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1rem; }
+section { background: #fffdf6; border: 1px solid #cdd2c4; border-radius: .65rem; padding: 1.1rem; min-width: 0; }
+article { padding: .85rem 0; border-top: 1px solid #d7d9cf; overflow-wrap: anywhere; }
+article p { margin-top: .42rem; }
+form { display: grid; gap: .6rem; margin-bottom: .75rem; }
+label { display: grid; gap: .35rem; font-size: .9rem; }
+label.toggle { display: flex; align-items: center; }
+input, textarea, button { font: inherit; border: 1px solid #a4ae9b; border-radius: .35rem; padding: .52rem .6rem; }
+textarea { resize: vertical; }
+button { cursor: pointer; background: #34583e; color: white; font-weight: 650; justify-self: start; }
+pre { background: #eeeee5; padding: .55rem; overflow: auto; font-size: .82rem; }
+#events { font-size: .85rem; padding-left: 1.25rem; }
+@media (max-width: 47rem) { .workspace { grid-template-columns: 1fr; } }

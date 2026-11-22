@@ -227,6 +227,16 @@ function apply(identity, request, now, owners) {
       issuedAt: new Date(now).toISOString(), leaseUntil: new Date(ledger.leaseUntil).toISOString(),
     });
   }
+  if (op === 'platform-order') {
+    const expires = trip?.status === 'admitted' ? Math.min(now + 20000, Date.parse(trip.expiresAt)) : now + 20000;
+    if (!p.agentPackage || ledger.released || ledger.leaseUntil <= now || trip?.status === 'reserved' ||
+        expires <= now || !FINGERPRINT.test(data.order ?? '')) {
+      throw new StationError('FENCED', 'Only the current portable holder can authorize a work order.');
+    }
+    return identity.sign({ type: 'lighthouse-platform-order', version: 1, agentId, passport: recordDigest(passport),
+      holder: caller, lighthouse: identity.publicKeyB64, order: data.order, epoch: ledger.epoch,
+      issuedAt: new Date(now).toISOString(), expiresAt: new Date(expires).toISOString() });
+  }
   const motion = { ...data, op };
   if (op === 'visit-open') {
     motion.trip = openTrip(data, caller, passport, trip, now);

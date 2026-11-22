@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project notebook</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/screen.js"></script>
+</head>
+<body>
+  <main>
+    <header><div><p id="station" class="muted"></p><h1 id="project">Project notebook</h1></div><p id="revision" class="muted"></p></header>
+    <p id="notice" role="status"></p>
+    <div class="workspace">
+      <section aria-label="Saved notes"><h2>Notes</h2><div id="notes"></div><ol id="events"></ol></section>
+      <section aria-label="SuperAgent"><h2>SuperAgent</h2>
+        <form id="goal" hidden>
+          <label>What should the agent prepare?<textarea name="goal" rows="3" maxlength="160" required placeholder="Prepare recovery instructions for Apollo"></textarea></label>
+          <label class="toggle"><input type="checkbox" name="protected" checked> Protect the mission with standby</label>
+          <button type="submit">Send goal</button>
+        </form>
+        <div id="runs"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

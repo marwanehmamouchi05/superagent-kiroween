@@ -1,11 +1,14 @@
 {
   "name": "superagent-station",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "Operator-managed SuperAgent Stations with signed capability routing and recovery",
+  "description": "Portable, operator-approved SuperAgents with a public SDK and signed application recovery",
   "type": "module",
   "engines": {
     "node": ">=24"
+  },
+  "exports": {
+    "./sdk": "./sdk/index.js"
   },
   "scripts": {
     "test": "node --test",
@@ -17,10 +20,28 @@
     "superagent": "src/operator-cli.js",
     "superagent-station": "src/cli.js",
     "superagent-lighthouse": "src/lighthouse-cli.js",
-    "superagent-demo": "scripts/operator-demo.mjs"
+    "superagent-demo": "scripts/operator-demo.mjs",
+    "superagent-platform-demo": "scripts/platform-demo.mjs",
+    "superagent-cache-benchmark": "scripts/cache-benchmark.mjs",
+    "superagent-model-cache-benchmark": "scripts/model-cache-benchmark.mjs"
   },
   "files": [
-    "src", "controller", "suitcases", "operator-console", "fixtures",
-    "scripts", "test", "docs", ".kiro", "README.md"
-  ]
+    "src",
+    "sdk",
+    "examples",
+    "controller",
+    "suitcases",
+    "operator-console",
+    "fixtures",
+    "scripts",
+    "test",
+    "docs",
+    ".kiro",
+    "README.md"
+  ],
+  "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0"
+  },
+  "bundleDependencies": ["@jitl/quickjs-wasmfile-release-sync", "quickjs-emscripten-core"]
 }

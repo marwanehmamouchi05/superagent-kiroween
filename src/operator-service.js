@@ -15,6 +15,8 @@ import {
 } from './operator-store.js';
 import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
+import { createHostRuntime, liveResources, packageInventory } from './platform/store.js';
+import { trafficMetrics } from './platform/traffic.js';
 
 export async function operatorAction(root, action, data = {}) {
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
@@ -60,7 +62,7 @@ async function body(req) {
   let bytes = 0;
   for await (const part of req) {
     bytes += part.length;
-    if (bytes > 65536) throw new StationError('OPERATOR', 'The operator request exceeds its size limit.');
+    if (bytes > 192 * 1024) throw new StationError('OPERATOR', 'The operator request exceeds its size limit.');
     chunks.push(part);
   }
   try {
@@ -70,13 +72,14 @@ async function body(req) {
   throw new StationError('OPERATOR', 'Send an action and its configuration.');
 }
 
-export async function startOperator(root, { host = '127.0.0.1', port = 23119, consolePort = 0, cert, key } = {}) {
+export async function startOperator(root, { host = '127.0.0.1', port = 23119, consolePort = 0, cert, key, applications, models } = {}) {
   if (!isIP(host) || ![port, consolePort].every((n) => Number.isInteger(n) && n >= 0 && n <= 65535) ||
       Boolean(cert) !== Boolean(key) || (!cert && !['127.0.0.1', '::1'].includes(host))) {
     throw new StationError('CONFIG', 'Use a loopback Bridge or supply a TLS key and certificate for a remote bind.');
   }
   const tls = cert ? { cert: fs.readFileSync(cert), key: fs.readFileSync(key) } : undefined;
   const op = openOperator(root);
+  op.platform = createHostRuntime({ applications, models });
   const bridge = createBridgeInboxServer({ tls, stations: new Map([[op.pin, {
     publicKey: op.identity.publicKeyB64, sign: (payload) => op.identity.sign(payload),
     receive: (request) => receiveOperatorCapsule(op, request),
@@ -92,6 +95,7 @@ export async function startOperator(root, { host = '127.0.0.1', port = 23119, co
     ['/console.js', ['console.js', 'text/javascript']],
     ['/mission-builder.js', ['mission-builder.js', 'text/javascript']],
     ['/console.css', ['console.css', 'text/css']],
+    ['/platform.js', ['platform.js', 'text/javascript']],
   ]);
   let consoleOrigin;
   const consoleServer = http.createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {
@@ -115,6 +119,7 @@ export async function startOperator(root, { host = '127.0.0.1', port = 23119, co
           identity: peerRecord(op, origin), profile: op.config(), plans: listMissionPlans(op), stepOutputs: STEP_OUTPUTS,
           runs: operatorHistory(op).slice(0, 40).map(consoleRun),
           visits: operatorVisits(op).slice(-40),
+          packages: packageInventory(op), resources: await liveResources(op), traffic: trafficMetrics(),
         });
       }
       const runId = /^\/api\/run-record\/([a-f0-9-]{36})$/.exec(req.url)?.[1];
@@ -183,7 +188,7 @@ export async function startOperator(root, { host = '127.0.0.1', port = 23119, co
   }, 200);
 
   return {
-    origin, console: consoleOrigin, op,
+    origin, console: consoleOrigin, op, metrics: trafficMetrics,
     async close() {
       closing = true;
       clearInterval(timer);

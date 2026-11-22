@@ -42,10 +42,10 @@ export function advanceLedger(ledger, request, caller, leaseMs, now) {
   }
   if (request.op === 'claim') {
     if (caller !== ledger.standby) throw new StationError('FENCED', 'this Station is outside the recovery policy');
+    if (ledger.leaseUntil > now) throw new StationError('ACTIVE', 'the current Station still holds its lease');
     if (ledger.ticket?.kind === 'effect') {
       throw new StationError('UNCERTAIN', 'a file operation is unresolved at the previous Station');
     }
-    if (ledger.leaseUntil > now) throw new StationError('ACTIVE', 'the current Station still holds its lease');
     return {
       ...ledger,
       holder: caller,

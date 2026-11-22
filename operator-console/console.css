@@ -71,6 +71,8 @@ dd { overflow-wrap: anywhere; }
 #step-progress p { margin-top: .25rem; }
 #route { padding-inline-start: 1.15rem; font-size: .84rem; }
 #visas { margin: .5rem 0 .85rem; }
+#portable-launch { margin-top: .8rem; }
+#portable-progress { padding: .65rem; background: var(--surface); border-left: 2px solid var(--signal); font-size: .84rem; }
 .visit { border-top: 1px solid var(--edge); padding: .6rem 0; }
 .visit p, .probe { margin: .35rem 0; overflow-wrap: anywhere; }
 #run-error { color: var(--warn); margin-top: .5rem; }

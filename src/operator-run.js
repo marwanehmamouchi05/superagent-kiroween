@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { departOverBridge, inspectBridge, resolveBridgeVisit, resendOverBridge } from './bridge-delivery.js';
-import { CATALOG, CAPABILITY_JOB, END_STATES, PLAN_VISITS, RESTORE, SEARCH, capabilityFindingFor, requireCapabilityState, verifyCapabilityFinding } from './capability-records.js';
+import { CATALOG, CAPABILITY_JOB, END_STATES, RESTORE, SEARCH, capabilityFindingFor, planVisitLimit, requireCapabilityState, verifyCapabilityFinding } from './capability-records.js';
 import { requireCapability } from './capability-registry.js';
 import { recordDigest, verifyCustody } from './custody.js';
 import { lighthouseRequest } from './lighthouse-wire.js';
@@ -16,6 +16,9 @@ import { canonical, publicKeyFromWire, StationError, writeAtomic } from './stati
 import { withStationLock } from './station-lock.js';
 import { localTravel, requireVisa } from './travel.js';
 import { openWork } from './work-orders.js';
+import { initialProgress } from './platform/contracts.js';
+import { advancePortableRun } from './platform/execute.js';
+import { publicProgress, sealPlatformRun } from './platform/records.js';
 
 const errorCode = (error) => typeof error.code === 'string' && /^[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : 'ERROR';
 const retryable = new Set(['BUSY', 'BRIDGE_OFFLINE', 'LIGHTHOUSE_OFFLINE', 'STALE', 'ACTIVE', 'FENCED', 'IN_FLIGHT']);
@@ -43,13 +46,15 @@ async function initialize(op, station, run) {
     });
   }
   const capabilityState = {
-    version: run.plan ? 2 : 1, mission: { kind: run.kind, input: run.input }, pins: run.peers.filter(({ pin }) =>
+    version: run.kind === 'agent' ? 3 : run.plan ? 2 : 1, mission: { kind: run.kind, input: run.input }, pins: run.peers.filter(({ pin }) =>
       !run.recovery || ![run.recovery.standby, run.recovery.lighthouse].includes(pin)).map(({ pin }) => pin),
     attempts: [], visas: [], findings: [], pending: null, stage: null, outcome: null,
     ...(run.plan ? { plan: run.plan, decisions: [], retry: null } : {}),
+    ...(run.kind === 'agent' ? { platform: initialProgress(run.input, run.createdAt) } : {}),
   };
   requireCapabilityState(capabilityState);
-  await station.start({ job: CAPABILITY_JOB, agentId: run.agentId, missionId: run.id, recovery, capabilityState });
+  await station.start({ job: CAPABILITY_JOB, agentId: run.agentId, missionId: run.id, recovery, capabilityState,
+    ...(run.kind === 'agent' ? { agentPackage: run.input.ref } : {}) });
 }
 
 async function save(context, capability, label) {
@@ -85,11 +90,15 @@ function runView(op, station, run, fallback) {
   const { passport, hops } = localTravel(station);
   const handoff = station.departure() && inspectBridge(station);
   const capability = cp.capability;
+  const view = capability?.platform ? {
+    ...capability, platform: publicProgress(capability.platform),
+    mission: { kind: 'agent', input: { ref: capability.mission.input.ref, operation: capability.mission.input.operation, project: capability.mission.input.project } },
+  } : capability;
   return {
     id: cp.missionId, agentId: cp.agentId, createdAt: run.createdAt, passport, custody: hops,
     holder: handoff ? handoff.receiverFingerprint ?? null : op.pin,
     state: capability?.outcome ?? (handoff ? 'visiting' : 'routing'), authorityEpoch: station.visit()?.epoch ?? null,
-    recovered: Boolean(fallback), ...(capability ? { ...capability } : {}),
+    recovered: Boolean(fallback), ...(view ? { ...view } : {}),
     ...(capability?.plan ? { planVersion: planSummary(capability.plan), steps: phases(capability) } : {}),
   };
 }
@@ -187,37 +196,37 @@ async function advanceRouting(op, station, run, kind) {
   const profile = op.config();
   const passport = station.loadPassport();
   const cp = station.requireCheckpoint(passport);
-  if (cp.complete) return;
   const departure = station.departure()?.payload;
   const cancelled = station.has('operator-cancel.json');
-  if (departure) {
-    if (passport.recovery && kind === 'runs') {
-      const view = await lighthouseRequest(station, passport.recovery, passport.agentId, 'observe');
-      const standbyKey = passport.recovery.standby.payload.receiver;
-      if (view.custodyHops?.some(({ payload }) => payload.type === 'custody-recovery' && payload.to === standbyKey)) {
-        const standby = configuredPeer(profile, run.recovery.standby);
-        if (cancelled) await requestOperator(op, standby, 'cancel-run', { id: run.id }).catch(() => {});
-        const retry = station.has('operator-retry.json') && readSlot(station, 'operator-retry');
-        const sent = station.has('operator-retry-forwarded.json') && readSlot(station, 'operator-retry-forwarded');
-        if (!cancelled && retry && retry.id !== sent?.id) {
-          await requestOperator(op, standby, 'retry-run', { id: run.id, retryId: retry.id });
-          saveSlot(station, 'operator-retry-forwarded', retry);
-        }
-        const { run: recovered } = await requestOperator(op, standby, 'status', { id: run.id });
-        if (recovered?.id === cp.missionId && recovered.agentId === cp.agentId &&
-            recordDigest(recovered.passport) === recordDigest(localTravel(station).passport)) {
-          verifyRecoveredStatus(recovered);
-          if (cp.capability?.plan && END_STATES.includes(recovered.state)) {
-            verifyMissionRecord(recovered.runRecord, {
-              stations: [...new Set([op.pin, ...run.peers.map(({ pin }) => pin)])],
-              lighthouses: [passport.recovery.pin],
-            });
-          }
-          saveSlot(station, 'status', { ...recovered, authorityEpoch: view.epoch, recovered: true });
-        }
-        return;
+  if (passport.recovery && kind === 'runs' && (departure || cp.capability?.platform)) {
+    const view = await lighthouseRequest(station, passport.recovery, passport.agentId, 'observe');
+    const standbyKey = passport.recovery.standby.payload.receiver;
+    if (view.custodyHops?.some(({ payload }) => payload.type === 'custody-recovery' && payload.to === standbyKey)) {
+      const standby = configuredPeer(profile, run.recovery.standby);
+      if (cancelled) await requestOperator(op, standby, 'cancel-run', { id: run.id }).catch(() => {});
+      const retry = station.has('operator-retry.json') && readSlot(station, 'operator-retry');
+      const sent = station.has('operator-retry-forwarded.json') && readSlot(station, 'operator-retry-forwarded');
+      if (!cancelled && retry && retry.id !== sent?.id) {
+        await requestOperator(op, standby, 'retry-run', { id: run.id, retryId: retry.id });
+        saveSlot(station, 'operator-retry-forwarded', retry);
       }
+      const { run: recovered } = await requestOperator(op, standby, 'status', { id: run.id });
+      if (recovered?.id === cp.missionId && recovered.agentId === cp.agentId &&
+          recordDigest(recovered.passport) === recordDigest(localTravel(station).passport)) {
+        verifyRecoveredStatus(recovered);
+        if ((cp.capability?.plan || cp.capability?.platform) && END_STATES.includes(recovered.state)) {
+          verifyMissionRecord(recovered.runRecord, {
+            stations: [...new Set([op.pin, ...run.peers.map(({ pin }) => pin)])],
+            lighthouses: [passport.recovery.pin],
+          });
+        }
+        saveSlot(station, 'status', { ...recovered, authorityEpoch: view.epoch, recovered: true });
+      }
+      return;
     }
+  }
+  if (cp.complete) return;
+  if (departure) {
     registerReturn(op, kind, run.id, departure);
     if (cancelled) {
       const pending = cp.capability.pending;
@@ -259,6 +268,7 @@ async function advanceRouting(op, station, run, kind) {
     return;
   }
   if (cancelled) return save(context, { ...state, outcome: 'cancelled' }, 'cancelled');
+  if (state.platform) return advancePortableRun(op, station, context, state);
   const definition = state.plan && verifyCheckpointDecisions(state, localTravel(station).passport, cp.missionId);
   if (definition && state.decisions.length === definition.steps.length) return save(context, { ...state, outcome: 'completed' }, 'complete-plan');
   const step = definition ? resolveMissionStep(definition, state.decisions.length, state.decisions) : { state: 'ready', mission: state.mission };
@@ -282,7 +292,7 @@ async function advanceRouting(op, station, run, kind) {
     !(state.retry && state.retry.step === step.id && index < state.retry.offset && ['declined', 'offline', 'reclaimed', 'no-finding'].includes(entry.status)));
   const controller = await station.loadController(passport);
   const candidate = controller.nextCapability({ offers, mission: step.mission, catalog: catalog?.result, attempts });
-  const maxVisits = state.plan ? PLAN_VISITS : 15;
+  const maxVisits = state.plan ? planVisitLimit() : 15;
   if (!candidate || state.attempts.length >= 64 || state.visas.length >= maxVisits) {
     if (state.plan && state.attempts.length < 64 && state.visas.length < maxVisits) {
       const needed = action === 'search' ? SEARCH : catalog ? RESTORE : CATALOG;
@@ -322,10 +332,11 @@ export async function advanceOperatorRun(op, kind, id) {
     const standby = kind === 'standbys';
     const saved = station.has('status.json') && readSlot(station, 'status');
     if (saved && END_STATES.includes(saved.state)) return;
-    if (station.has('operator-error.json')) return;
+    if (station.has('operator-error.json') && !(standby && !station.visit()?.recovered && readSlot(station, 'operator-error').code === 'UNCERTAIN')) return;
     try {
       if (standby && !station.visit()?.recovered) {
         await recover(station, { endpoint: run.lighthouse.endpoint, pin: run.lighthouse.pin, agentId: run.agentId });
+        if (station.has('operator-error.json')) fs.unlinkSync(station.file('operator-error.json'));
       } else if (!standby && !station.has('checkpoint.json')) {
         if (station.has('operator-cancel.json')) {
           saveSlot(station, 'status', { id, agentId: run.agentId, state: 'cancelled', createdAt: run.createdAt });
@@ -337,9 +348,10 @@ export async function advanceOperatorRun(op, kind, id) {
       const current = station.has('status.json') && readSlot(station, 'status');
       if (!standby && current?.recovered) return;
       const view = runView(op, station, run, standby);
-      if (view.plan && END_STATES.includes(view.state)) {
+      if ((view.plan || view.platform) && END_STATES.includes(view.state)) {
         const cp = station.requireCheckpoint(station.loadPassport());
-        view.runRecord = station.has('operator-run-record.json') ? readSlot(station, 'operator-run-record') : await sealMissionRecord(station, cp);
+        view.runRecord = station.has('operator-run-record.json') ? readSlot(station, 'operator-run-record') :
+          view.platform ? await sealPlatformRun(station, cp) : await sealMissionRecord(station, cp);
         if (!station.has('operator-run-record.json')) saveSlot(station, 'operator-run-record', view.runRecord);
         view.authorityEpoch = view.runRecord.payload.authority?.payload.epoch ?? view.authorityEpoch;
       }
@@ -362,6 +374,7 @@ export function operatorHistory(op, onlyId) {
       const status = station.has('status.json') ? readSlot(station, 'status') : {
         id, agentId: run.agentId, state: kind === 'standbys' ? 'standby-approved' : 'queued', createdAt: run.createdAt,
         ...(run.plan ? { planVersion: planSummary(run.plan) } : {}),
+        ...(run.kind === 'agent' ? { mission: { kind: 'agent', input: { ref: run.input.ref, operation: run.input.operation, project: run.input.project } } } : {}),
       };
       runs.push({ ...runStatus(station, status), slot: kind });
     }

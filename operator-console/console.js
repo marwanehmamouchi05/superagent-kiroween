@@ -1,4 +1,5 @@
 import { wireMissionBuilder } from './mission-builder.js';
+import { renderPortable, wirePlatform } from './platform.js';
 
 const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
@@ -99,8 +100,9 @@ function renderRun(run) {
   detail.hidden = !run;
   if (!run) return;
   if (run.state !== 'queued' && element('notice').textContent === 'Mission queued.') report('');
-  element('run-heading').textContent = run.planVersion?.definition.name ?? (run.mission?.kind === 'restore'
-    ? 'Restore mission' : run.mission?.kind === 'search' ? 'Library search mission' : 'Queued mission');
+  element('run-heading').textContent = run.planVersion?.definition.name ?? (run.mission?.kind === 'agent'
+    ? run.mission.input.ref.id + ' · ' + run.mission.input.ref.version : run.mission?.kind === 'restore'
+      ? 'Restore mission' : run.mission?.kind === 'search' ? 'Library search mission' : 'Queued mission');
   const pairs = [
     ['State', run.cancellation ? 'Cancellation requested' : run.state],
     ['Mission ID', run.id],
@@ -115,6 +117,7 @@ function renderRun(run) {
   element('retry').hidden = run.state !== 'paused';
   element('cancel').hidden = ['verified', 'completed', 'unverified', 'cancelled'].includes(run.state);
   element('download-record').hidden = !run.downloadable;
+  renderPortable(run, label, text);
   setList('step-progress', run.steps ?? [], (step) => {
     const row = text('li', '', 'step');
     row.dataset.state = step.state;
@@ -155,6 +158,7 @@ function renderRun(run) {
 function render(state) {
   snapshot = state;
   updateBuilder(state.plans, state.stepOutputs);
+  updatePlatform(state);
   element('station-name').textContent = state.identity.label;
   element('identity').textContent = JSON.stringify(state.identity, null, 2);
   setList('peers', state.profile.peers, (peer) => text('li', peer.label + ' · ' + peer.endpoint));
@@ -262,5 +266,6 @@ element('download-record').addEventListener('click', async () => {
   }
 });
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
+const updatePlatform = wirePlatform({ action, report, text });
 void refresh();
 if (bearer) setInterval(refresh, 1300);

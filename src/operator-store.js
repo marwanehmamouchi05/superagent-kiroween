@@ -7,6 +7,7 @@ import { CATALOG, RESTORE, RUN_ID, SEARCH, validateMission } from './capability-
 import { requireCapability, validateCapabilityInput, validateCapabilityOutput } from './capability-registry.js';
 import { recordDigest } from './custody.js';
 import { publishMissionPlan, readMissionPlan, verifyMissionPlan } from './mission-plans.js';
+import { configurePlatform, makeAgentRequest } from './platform/store.js';
 import { endpointUrl } from './recovery-policy.js';
 import { openStation, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
@@ -94,6 +95,9 @@ function approvedPins(config, pins) {
 }
 
 export function configureOperator(op, config, action, data) {
+  if (['package-install', 'package-approve', 'package-revoke', 'resource-policy', 'worker-reside'].includes(action)) {
+    return configurePlatform(op, config, action, data);
+  }
   if (action === 'plan-save') return publishMissionPlan(op, data);
   if (action === 'pair') {
     const { peer, verifiedPin } = data;
@@ -204,6 +208,7 @@ function configuredMission(op, config, data) {
     verifyMissionPlan(plan, op.identity.publicKeyB64);
     return { kind: 'plan', input: {}, plan };
   }
+  if (data.kind === 'agent') return { kind: 'agent', input: makeAgentRequest(op, data) };
   return { kind: data.kind, input: validateMission(data.kind, data.input) };
 }
 

@@ -11,6 +11,8 @@ import {
   capabilityFindingFor, checkCapabilityLeg, checkCapabilityReturn, checkCapabilityVisa, requireCapabilityState,
 } from './capability-records.js';
 import { requireCapability } from './capability-registry.js';
+import { isPackageRef } from './platform/packages.js';
+import { requireAgentLeg } from './platform/contracts.js';
 import { MAX_CONTROLLER_BYTES, checkShield, requireApprovedRelease, runtimeShield, screenController } from './airport.js';
 import { FIXTURE_PROFILE } from './model.js';
 import { approveProgramBinding, confirmProgramBinding, validProgramBinding } from './program-access.js';
@@ -80,7 +82,8 @@ function requireCustody(record, hops) {
   const { passport } = custody;
   if (passport.type !== 'passport' || typeof passport.agentId !== 'string' || !UUID.test(passport.agentId) ||
       typeof passport.controllerDigest !== 'string' || !/^[a-f0-9]{64}$/.test(passport.controllerDigest) ||
-      !jobPolicy(passport.job)) {
+      !jobPolicy(passport.job) || (passport.agentPackage !== undefined &&
+        (passport.job !== 'capability-mission' || !isPackageRef(passport.agentPackage)))) {
     throw new StationError('IDENTITY', 'invalid passport payload');
   }
   requireApprovedSuitcase(passport.suitcase, passport.job);
@@ -396,6 +399,10 @@ export function verifyCheckpoint(checkpoint, passport, senderKey, { incomplete =
   if (body.capability !== undefined) {
     if (!jobPolicy(passport.job).capability) throw new StationError('CHECKPOINT', 'capability state requires the capability job');
     requireCapabilityState(body.capability);
+    if (body.capability.platform) {
+      const request = body.capability.mission.input;
+      requireAgentLeg(body, passport, { ref: request.ref, request: recordDigest(request), operation: request.operation, project: request.project });
+    } else if (passport.agentPackage) throw new StationError('CHECKPOINT', 'A portable Passport requires its portable checkpoint.');
   }
   if (body.alerts !== undefined && (body.job !== 'log-guard' || !validAlertHistory(body.alerts))) {
     throw new StationError('CHECKPOINT', 'invalid security alert history');

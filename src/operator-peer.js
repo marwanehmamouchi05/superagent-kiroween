@@ -20,6 +20,9 @@ import { loadFileFinder, makeSuitcase } from './suitcase.js';
 import { closeVisa, localTravel, readRecord, requireVisa, reserveVisa, returnReason } from './travel.js';
 import { openWork } from './work-orders.js';
 import { openSlot, readSlot, saveSlot, slotPath } from './operator-store.js';
+import { AGENT_CAPABILITY } from './platform/contracts.js';
+import { approveIncomingPackage, platformOffer, platformVisaScope, receivePlatformOrder, receivePlatformOrderStatus } from './platform/peers.js';
+import { advancePortableVisit } from './platform/execute.js';
 
 const OFFER_LIFETIME = 60000;
 
@@ -112,11 +115,16 @@ async function negotiate(op, { body, pin, config }) {
   attestHolder(data, passport, travel, holder);
   validateCapabilityInput(id, input);
   if (plan !== undefined && !validPlanBinding(plan)) deny('Request the exact pinned plan and step.');
-  if (retryId !== undefined && (!plan || !matches(RUN_ID, retryId))) deny('Use a saved retry request for this plan step.');
+  if (retryId !== undefined && ((!plan && id !== AGENT_CAPABILITY) || !matches(RUN_ID, retryId))) deny('Use a saved retry request for this operation.');
+  const issuer = keyFingerprint(publicKeyFromWire(passport.issuerPublicKey, 'ed25519'));
+  if (id === AGENT_CAPABILITY) {
+    if (plan !== undefined) deny('A portable package requires its own approved operation.');
+    const { scope, folder } = await platformVisaScope(op, { body, pin, config }, passport);
+    return reserveOperatorVisit(op, { id, input, approved: scope, missionId, travel, issuer, pin, head, folder, retryId });
+  }
   const offer = verifySignedRecord(data.offer, op.identity.publicKey);
   if (offer.type !== 'capability-offer' || offer.requester !== pin || !offer.capabilities?.includes(id) ||
       !(Date.parse(offer.expiresAt) > Date.now())) deny('Request a current offer from this Station.');
-  const issuer = keyFingerprint(publicKeyFromWire(passport.issuerPublicKey, 'ed25519'));
   const policy = config.approvals.find((entry) => entry.id === id && entry.project === input.project &&
     entry.owners.includes(issuer) && entry.owners.includes(pin));
   if (!policy) deny('The Station owner declined the capability or project.');
@@ -127,12 +135,16 @@ async function negotiate(op, { body, pin, config }) {
         canonical(policy.probe) !== canonical(input.probe)) deny('The backup ID or restore probe is outside the archive policy.');
     if (policy.report === 'checks') approved = { ...input, report: 'checks' };
   }
+  return reserveOperatorVisit(op, { id, input, approved, missionId, travel, issuer, pin, head, folder: policy.folder, plan, retryId });
+}
+
+function reserveOperatorVisit(op, { id, input, approved, missionId, travel, issuer, pin, head, folder, plan, retryId }) {
   const terms = { id, input: approved, missionId, passport: recordDigest(travel.passport), ...(plan ? { plan } : {}) };
   const slot = recordDigest(retryId ? [terms, head, retryId] : [terms, head]);
   return withStationLock(slotPath(op, 'visits', slot), () => {
-    const visit = openSlot(op, 'visits', slot, policy.folder, true);
+    const visit = openSlot(op, 'visits', slot, folder, true);
     const visa = reserveVisa(visit, { bundle: travel, pin, returnOnExpiry: true, minutes: 2, capability: terms });
-    saveSlot(visit, 'operator-visit', { id: slot, owner: issuer, sender: pin, folder: policy.folder, capability: terms });
+    saveSlot(visit, 'operator-visit', { id: slot, owner: issuer, sender: pin, folder, capability: terms });
     registerAddress(op, keyFingerprint(publicKeyFromWire(visa.payload.receiverEncryptionKey, 'x25519')), { kind: 'visits', id: slot });
     return { status: canonical(approved) === canonical(input) ? 'approved' : 'narrowed', visa };
   });
@@ -180,6 +192,10 @@ function cancelVisit(op, { body, config, pin }) {
 
 export async function handleOperatorExchange(op, { action, request }) {
   const auth = authenticate(op, action, request);
+  if (action === 'platform-discover') return { status: 'available', offer: await platformOffer(op, auth.config, auth.pin, auth.body.data) };
+  if (action === 'platform-package') return approveIncomingPackage(op, auth);
+  if (action === 'platform-work') return receivePlatformOrder(op, auth);
+  if (action === 'platform-work-status') return receivePlatformOrderStatus(op, auth);
   if (action === 'discover') {
     const project = auth.body.data.project;
     const capabilities = [...new Set(auth.config.approvals.filter((entry) =>
@@ -279,7 +295,8 @@ export async function advanceCapabilityVisit(op, id) {
     const policy = profile.approvals.find((entry) => entry.id === meta.capability.id &&
       entry.project === meta.capability.input.project && entry.folder === meta.folder &&
       entry.owners.includes(meta.owner) && entry.owners.includes(meta.sender));
-    if (!policy) station.setAdmission('unsafe');
+    const portable = meta.capability.id === AGENT_CAPABILITY;
+    if (!policy && !portable) station.setAdmission('unsafe');
     if (!returnReason(station, visit)) {
       const context = await openWork(station);
       const cp = context.checkpoint;
@@ -289,6 +306,10 @@ export async function advanceCapabilityVisit(op, id) {
       checkCapabilityLeg(cp, localTravel(station).passport, visa, visit.permit);
       if (context.grant.folder !== station.folderReal() || !context.grant.ops.includes(visa.capability.id)) {
         throw new StationError('GOVERNOR', 'The application has no capability grant for this folder.');
+      }
+      if (portable) {
+        await advancePortableVisit(op, station, context, visaRecord, meta);
+        return;
       }
       if (!state.stage) {
         const stage = { permit: visit.permit, committedAt: new Date().toISOString() };

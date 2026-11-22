@@ -4,13 +4,14 @@ import { requireCapability, validateCapabilityInput, validateCapabilityOutput, v
 import { MAX_HOPS, recordDigest } from './custody.js';
 import { resolveMissionStep } from './mission-definition.js';
 import { requestedCapability, validPlanBinding, verifyMissionPlan } from './mission-plans.js';
+import { AGENT_CAPABILITY, requireAgentLeg, requireProgress, validateAgentRequest } from './platform/contracts.js';
 import { canonical, publicKeyFromWire, StationError } from './station.js';
 
 export const CAPABILITY_JOB = 'capability-mission';
 export { CATALOG, RESTORE, SEARCH, validateMission } from './capability-registry.js';
 export const RUN_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export const END_STATES = Object.freeze(['verified', 'completed', 'unverified', 'cancelled']);
-export const PLAN_VISITS = MAX_HOPS / 2;
+export const planVisitLimit = () => MAX_HOPS / 2;
 const ATTEMPT_STATES = new Set(['offline', 'declined', 'returned', 'no-finding', 'reclaimed', 'superseded']);
 
 function fail(message) {
@@ -35,8 +36,10 @@ export function checkCapabilityVisa(visa) {
 export function requireCapabilityState(state) {
   const fields = ['version', 'mission', 'pins', 'attempts', 'visas', 'findings', 'pending', 'stage', 'outcome'];
   const planned = state?.version === 2;
-  const maxVisits = planned ? PLAN_VISITS : 15;
-  if (!(planned ? keysAre(state, [...fields, 'plan', 'decisions', 'retry']) : state?.version === 1 && keysAre(state, fields)) ||
+  const portable = state?.version === 3;
+  const maxVisits = planned ? planVisitLimit() : 15;
+  if (!(planned ? keysAre(state, [...fields, 'plan', 'decisions', 'retry'])
+    : portable ? keysAre(state, [...fields, 'platform']) : state?.version === 1 && keysAre(state, fields)) ||
       !keysAre(state.mission, ['kind', 'input']) ||
       !Array.isArray(state.pins) || state.pins.length > 12 || new Set(state.pins).size !== state.pins.length ||
       state.pins.some((pin) => !matches(SHA256, pin)) || !Array.isArray(state.attempts) || state.attempts.length > 64 ||
@@ -75,6 +78,12 @@ export function requireCapabilityState(state) {
         !matches(SHA256, decision.finding) || (decision.catalog !== null && !matches(SHA256, decision.catalog)) ||
         decision.outputs === null || typeof decision.outputs !== 'object' || Array.isArray(decision.outputs);
     })) fail('The saved step decisions are invalid.');
+  } else if (portable) {
+    if (state.mission.kind !== 'agent' || state.visas.some(({ payload }) => payload.capability.id !== AGENT_CAPABILITY)) {
+      fail('A portable checkpoint requires its approved agent operation.');
+    }
+    validateAgentRequest(state.mission.input);
+    requireProgress(state.platform, state.mission.input);
   } else {
     validateMission(state.mission.kind, state.mission.input);
     if (state.visas.some(({ payload }) => payload.capability.plan)) fail('A planned Visa requires a pinned mission definition.');
@@ -94,6 +103,8 @@ export function checkCapabilityLeg(checkpoint, passport, visa, permit) {
     if (visa.capability.plan?.step !== step.id || visa.capability.plan.digest !== recordDigest(state.plan) ||
         !requestedCapability(step, visa.capability)) throw new StationError('VISA', 'The Visa does not match the active plan step.');
   }
+  if (state.platform) requireAgentLeg(checkpoint, passport.payload, visa.capability.input);
+  else if (visa.capability.id === AGENT_CAPABILITY || passport.payload.agentPackage) fail('An agent package requires a portable checkpoint.');
 }
 
 export function verifyCapabilityFinding(record, visa) {
@@ -133,6 +144,11 @@ export function checkCapabilityReturn(before, after, permit) {
     throw new StationError('CHECKPOINT', 'The capability return would change the approved itinerary.');
   }
   const finding = capabilityFindingFor(after, visa);
+  if (previous.platform && (incoming.platform.turn < previous.platform.turn ||
+      canonical(incoming.platform.journal.slice(0, previous.platform.turn)) !== canonical(previous.platform.journal) ||
+      incoming.platform.packageBytes < previous.platform.packageBytes || incoming.platform.transferBytes < previous.platform.transferBytes)) {
+    fail('The returned agent cannot replace its committed work.');
+  }
   if (incoming.findings.length > previous.findings.length && incoming.findings.at(-1) !== finding) {
     fail('The returned finding belongs to another visit.');
   }

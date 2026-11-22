@@ -1,7 +1,12 @@
 #!/usr/bin/env node
+import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { END_STATES } from './capability-records.js';
+import { keyFingerprint } from './bridge-crypto.js';
 import { listMissionPlans, planSummary, readMissionPlan } from './mission-plans.js';
 import { operatorHistory, operatorVisits, readOperatorRunRecord } from './operator-run.js';
 import { operatorAction, startOperator } from './operator-service.js';
@@ -10,11 +15,15 @@ import { verifyMissionRecord } from './run-record.js';
 import { StationError } from './station.js';
 import { withStationLock } from './station-lock.js';
 import { exportRecord, readRecord, requireOutput } from './travel.js';
+import { signAgentPackage, verifyAgentPackage } from './platform/packages.js';
+import { packageInventory } from './platform/store.js';
+import { createAnthropicProvider } from './platform/anthropic.js';
+import { isSlug } from './platform/contracts.js';
 
 const help = `SuperAgent operator
 
   init --name <name> [--folder <absolute-path>]
-  serve [--port <bridge-port>] [--console-port <port>]
+  serve [--port <bridge-port>] [--console-port <port>] [--anthropic <provider.json>]
   identity [--endpoint <advertised-origin>]
   pair --file <peer.json> --pin <independently-verified-fingerprint>
   approve --file <capability-policy.json>
@@ -32,6 +41,13 @@ const help = `SuperAgent operator
   retry --id <mission-id> | cancel --id <mission-id>
   schedule --file <schedule.json> | unschedule --id <schedule-id>
   release-visit --id <visit-id>
+  package-key --out <publisher.pem>
+  package-build --file <manifest.json> --source <controller.js> --key <publisher.pem> --out <package.json>
+  package-inspect --file <package.json> [--pin <publisher-fingerprint>]
+  package-install --file <package.json> --pin <publisher-fingerprint>
+  package-list | package-approve --file <scope.json> | package-revoke --file <scope.json>
+  worker-reside --file <worker.json> | resource-policy --file <resources.json>
+  app-scaffold --out <new-application-directory>
 
 Pass --state-dir <profile-directory> or set SUPERAGENT_STATE_DIR.
 An HTTPS Bridge accepts --host <bind-IP> --cert <file> --key <file>.
@@ -44,7 +60,7 @@ try {
     options: {
       ...Object.fromEntries([
         'state-dir', 'name', 'folder', 'endpoint', 'port', 'console-port', 'host', 'cert', 'key', 'file', 'pin', 'id', 'slot', 'seconds',
-        'plan', 'revision', 'interval', 'out', 'trust',
+        'plan', 'revision', 'interval', 'out', 'trust', 'source', 'anthropic',
       ].map((name) => [name, { type: 'string' }])),
       wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' },
     },
@@ -55,6 +71,30 @@ try {
   if (values.help || !command) process.stdout.write(help);
   else if (positionals.length !== 1) throw new StationError('CONFIG', 'Choose one operator command.');
   else if (command === 'verify-record') print(verifyMissionRecord(readRecord(values.file), readRecord(values.trust)));
+  else if (command === 'package-key') {
+    if (!values.out) throw new StationError('CONFIG', 'Choose a new private publisher key file.');
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    fs.writeFileSync(values.out, privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx', mode: 0o600 });
+    print({ publisherPin: keyFingerprint(publicKey), keyFile: path.resolve(values.out) });
+  } else if (command === 'package-build') {
+    if (!values.source || !values.key || !values.out || fs.statSync(values.source).size > 48 * 1024 || fs.statSync(values.key).size > 4096) {
+      throw new StationError('CONFIG', 'Supply a bounded controller file, a private publisher key and an output file.');
+    }
+    const record = signAgentPackage({ manifest: readRecord(values.file), source: fs.readFileSync(values.source, 'utf8'),
+      privateKey: createPrivateKey(fs.readFileSync(values.key)) });
+    exportRecord(path.resolve(values.out), record);
+    const { ref, publisherPin } = verifyAgentPackage(record);
+    print({ ref, publisherPin, file: path.resolve(values.out) });
+  } else if (command === 'package-inspect') {
+    const { ref, manifest, publisherPin } = verifyAgentPackage(readRecord(values.file), values.pin);
+    print({ ref, manifest, publisherPin });
+  } else if (command === 'app-scaffold') {
+    if (!values.out || fs.existsSync(values.out)) throw new StationError('CONFIG', 'Choose a new directory for the reviewable application starter.');
+    fs.cpSync(fileURLToPath(new URL('../examples/', import.meta.url)), path.resolve(values.out), {
+      recursive: true, force: false, errorOnExist: true,
+    });
+    print({ directory: path.resolve(values.out), entry: 'project-notebook/app.mjs' });
+  }
   else if (!root) throw new StationError('CONFIG', 'Specify a Station state directory.');
   else if (command === 'init') {
     const op = await withStationLock(root, () => openOperator(root, {
@@ -62,14 +102,26 @@ try {
     }));
     print({ stationFingerprint: op.pin, profile: op.config() });
   } else if (command === 'serve') {
+    let models;
+    if (values.anthropic) {
+      const { id, model, system, tools, history, cache } = readRecord(values.anthropic);
+      if (!isSlug(id)) throw new StationError('CONFIG', 'Provide a model adapter ID.');
+      models = [createAnthropicProvider({ id, model, system, tools, history, cache,
+        receiptDir: path.resolve(root, 'operator', 'model-receipts', id) })];
+    }
     const service = await startOperator(root, {
       host: values.host, port: Number(values.port ?? 23119), consolePort: Number(values['console-port'] ?? 0),
-      cert: values.cert, key: values.key,
+      cert: values.cert, key: values.key, models,
     });
     process.stdout.write(`Bridge ${service.origin}\nConsole ${service.console}/\nPrivate link ${service.op.identity.file('operator-link.txt')}\n`);
     await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
     await service.close();
   } else if (command === 'identity') print(peerRecord(openOperator(root), values.endpoint));
+  else if (command === 'package-list') print(packageInventory(openOperator(root)));
+  else if (command === 'package-install') print(await operatorAction(root, command, { record: readRecord(values.file), publisherPin: values.pin }));
+  else if (['package-approve', 'package-revoke', 'worker-reside', 'resource-policy'].includes(command)) {
+    print(await operatorAction(root, command, readRecord(values.file)));
+  }
   else if (command === 'plan-list') print(listMissionPlans(openOperator(root)));
   else if (command === 'plan-read') print(planSummary(readMissionPlan(openOperator(root), values.id, revision)));
   else if (command === 'plan-preview' || command === 'plan-save') {

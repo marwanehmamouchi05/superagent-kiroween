@@ -8,7 +8,7 @@ On Windows PowerShell, from the directory containing the release archive:
 
 ```powershell
 $prefix = Join-Path $env:LOCALAPPDATA 'SuperAgentRuntime'
-npm install --global --prefix $prefix .\superagent-station-0.3.0.tgz
+npm install --global --prefix $prefix .\superagent-station-0.4.0.tgz
 $sa = Join-Path $prefix 'superagent.cmd'
 $state = Join-Path $env:LOCALAPPDATA 'SuperAgent\operator-home'
 & $sa init --state-dir $state --name 'Home'
@@ -18,7 +18,7 @@ $state = Join-Path $env:LOCALAPPDATA 'SuperAgent\operator-home'
 On Ubuntu:
 
 ```sh
-npm install --global --prefix "$HOME/.local" ./superagent-station-0.3.0.tgz
+npm install --global --prefix "$HOME/.local" ./superagent-station-0.4.0.tgz
 export PATH="$HOME/.local/bin:$PATH"
 export SUPERAGENT_STATE_DIR="$HOME/.local/state/superagent/home"
 superagent init --name Home
@@ -123,6 +123,8 @@ Schedule a mission from its launch form or pass a mission file with `interval` i
 Restart `serve` with the same state directory and Bridge port to resume saved work. Run it as your account under your normal Windows Task Scheduler or Ubuntu systemd user service if you want automatic startup. Keep the node runtime, state directory, approved folders, and TLS configuration accessible to that account.
 
 ## Upgrade existing Station state
+
+For an existing 0.3.0 deployment, keep a backup of the Station and Lighthouse directories, stop the service processes, and install 0.4.0. Start with the same directories and Bridge addresses. Confirm the Station fingerprints, approvals and current missions in `identity`, `history` and the console. The platform records new approvals and packages in the existing signed profile and package store. [Platform CLI and upgrade reference](platform-cli.md)
 
 For a 0.2.0 deployment, stop `serve` and Lighthouse, keep an operator-owned backup of each state directory, and install the 0.3.0 package. Start the new binaries with the same state directories and Bridge ports. Confirm the Station fingerprint with `identity` and existing history with `history`. The 0.2.0 profile, approvals, schedules, and standalone checkpoints use the same formats. Builder plans are added when first saved. Upgrade all participants before launching protected builder missions so each can honor plan-scoped Visas and the Lighthouse run attestation.
 

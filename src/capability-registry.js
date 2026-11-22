@@ -1,6 +1,7 @@
 // Built-in versioned capabilities: exact IDs, one local operation each, and the
 // registered input and output schemas the runtime enforces on every visit.
 import { StationError } from './station.js';
+import { AGENT_CAPABILITY, validateAgentFinding, validateAgentScope } from './platform/contracts.js';
 
 export const CATALOG = 'backup.catalog.v1';
 export const RESTORE = 'backup.restore.sqlite.v1';
@@ -142,6 +143,7 @@ function passes(check, ...args) {
 }
 
 export function requireCapability(id) {
+  if (id === AGENT_CAPABILITY) return { id, operation: id };
   if (typeof id !== 'string' || !Object.hasOwn(CAPABILITIES, id)) {
     throw new StationError('CAPABILITY', 'The capability is not registered.');
   }
@@ -149,6 +151,7 @@ export function requireCapability(id) {
 }
 
 export function validateCapabilityInput(id, value) {
+  if (id === AGENT_CAPABILITY) return validateAgentScope(value);
   const schema = SCHEMAS.get(requireCapability(id).id);
   if (!passes(schema.input, value)) {
     throw new StationError('CAPABILITY', `The ${schema.label} input does not match its registered schema.`);
@@ -157,6 +160,7 @@ export function validateCapabilityInput(id, value) {
 }
 
 export function validateCapabilityOutput(id, input, value) {
+  if (id === AGENT_CAPABILITY) return validateAgentFinding(input, value);
   validateCapabilityInput(id, input);
   const schema = SCHEMAS.get(id);
   if (!passes(schema.output, input, value)) {

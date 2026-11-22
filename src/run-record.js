@@ -1,7 +1,7 @@
 import { requireApprovedRelease } from './airport.js';
 import { keysAre, matches, SHA256 } from './backup-records.js';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
-import { CAPABILITY_JOB, CATALOG, PLAN_VISITS, RESTORE, RUN_ID, SEARCH, verifyCapabilityFinding } from './capability-records.js';
+import { CAPABILITY_JOB, CATALOG, RESTORE, RUN_ID, SEARCH, planVisitLimit, verifyCapabilityFinding } from './capability-records.js';
 import { recordDigest, verifyCustody } from './custody.js';
 import { lighthouseRequest } from './lighthouse-wire.js';
 import { deriveMissionOutputs, resolveMissionStep } from './mission-definition.js';
@@ -10,6 +10,7 @@ import { verifyRecoveryPlan } from './recovery-policy.js';
 import { pulseRecovery } from './recovery.js';
 import { canonical, publicKeyFromWire, StationError } from './station.js';
 import { localTravel, requireVisa } from './travel.js';
+import { verifyPlatformRun } from './platform/records.js';
 
 const RESULTS = new Set(['completed', 'unverified', 'cancelled']);
 
@@ -17,13 +18,13 @@ function invalid(message) {
   throw new StationError('RUN_RECORD', message);
 }
 
-function stationKey(wire, pins) {
+export function stationKey(wire, pins) {
   const key = publicKeyFromWire(wire, 'ed25519');
   if (!pins.includes(keyFingerprint(key))) throw new StationError('TRUST', 'The record references an untrusted signing identity.');
   return key;
 }
 
-function validTrust(trust) {
+export function validTrust(trust) {
   return keysAre(trust, ['stations', 'lighthouses']) && Array.isArray(trust.stations) && trust.stations.length > 0 &&
     Array.isArray(trust.lighthouses) && [trust.stations, trust.lighthouses].every((list) =>
       list.length <= 64 && new Set(list).size === list.length && list.every((pin) => matches(SHA256, pin)));
@@ -47,7 +48,7 @@ export async function sealMissionRecord(station, cp) {
   return station.sign({ type: 'operator-mission-run', version: 1, run, authority });
 }
 
-function checkAuthority(proof, run, identity, trust) {
+export function checkAuthority(proof, run, identity, trust) {
   const { passport, holder, head } = identity;
   if (!passport.recovery) {
     if (proof !== null) invalid('This Passport does not authorize a Lighthouse.');
@@ -64,7 +65,7 @@ function checkAuthority(proof, run, identity, trust) {
   }
 }
 
-function checkVisits(run, visas, trust, identity) {
+export function checkVisits(run, visas, trust, identity) {
   const visited = new Map();
   let last = identity.passport.issuerPublicKey;
   let active;
@@ -187,12 +188,13 @@ export function verifyCheckpointDecisions(state, signedPassport, missionId) {
 }
 
 export function verifyMissionRecord(record, trust) {
+  if (record?.payload?.type === 'operator-platform-run') return verifyPlatformRun(record, trust);
   if (!validTrust(trust)) throw new StationError('TRUST', 'Supply independently verified Station and Lighthouse fingerprints.');
   const run = record?.payload?.run;
   if (!keysAre(run, ['missionId', 'passport', 'plan', 'outcome', 'decisions', 'visas', 'findings', 'custody', 'sealedAt']) ||
       !matches(RUN_ID, run.missionId) || !RESULTS.has(run.outcome) || !Number.isFinite(Date.parse(run.sealedAt)) ||
       !Array.isArray(run.decisions) || run.decisions.length > 8 ||
-      ![run.visas, run.findings].every((list) => Array.isArray(list) && list.length <= PLAN_VISITS) || !Array.isArray(run.custody)) {
+      ![run.visas, run.findings].every((list) => Array.isArray(list) && list.length <= planVisitLimit()) || !Array.isArray(run.custody)) {
     invalid('The signed mission record format is invalid.');
   }
   const identity = verifyCustody(run.passport, run.custody);
