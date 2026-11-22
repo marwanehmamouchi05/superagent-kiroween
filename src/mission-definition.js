@@ -42,12 +42,6 @@ export const STEP_OUTPUTS = deepFreeze({
   search: { matchCount: 'integer', firstPath: 'string', partial: 'boolean' },
 });
 
-const CAPABILITY_FOR = Object.freeze({
-  restore: RESTORE,
-  catalog: CATALOG,
-  search: SEARCH,
-});
-
 function fail(message) {
   throw new StationError('MISSION_PLAN', message);
 }
@@ -313,8 +307,9 @@ export function resolveMissionStep(definition, index, decisions) {
 // envelope signatures before calling in. We still re-check each payload against
 // its registered schema so a derived output can only contain approved fields.
 function requireFinding(finding, kind) {
+  const capability = { restore: RESTORE, catalog: CATALOG, search: SEARCH }[kind];
   if (!isRecord(finding) || !isRecord(finding.terms) || !Object.hasOwn(finding, 'result') ||
-      finding.terms.id !== CAPABILITY_FOR[kind] || !Object.hasOwn(finding.terms, 'input')) {
+      finding.terms.id !== capability || !Object.hasOwn(finding.terms, 'input')) {
     fail('The finding does not match the expected capability step.');
   }
   viaRegistry(() => validateCapabilityOutput(finding.terms.id, finding.terms.input, finding.result));
@@ -371,7 +366,7 @@ function deriveSearch(finding) {
 }
 
 export function deriveMissionOutputs(kind, sources) {
-  if (!Object.hasOwn(CAPABILITY_FOR, kind)) fail('Unknown mission step kind.');
+  if (!KINDS.includes(kind)) fail('Unknown mission step kind.');
   if (!isRecord(sources)) fail('Mission outputs need a verified finding.');
   const finding = requireFinding(sources.finding, kind);
   if (kind === 'restore') return deriveRestore(finding, sources.catalog);

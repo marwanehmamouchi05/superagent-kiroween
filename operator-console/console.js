@@ -1,3 +1,5 @@
+import { wireMissionBuilder } from './mission-builder.js';
+
 const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
 if (/^#[a-f0-9]{64}$/.test(location.hash)) {
@@ -79,11 +81,26 @@ function currentRun() {
   return snapshot?.runs.find(({ id }) => id === selected);
 }
 
+function signedDetails(id, values, render) {
+  const wrapper = element(id);
+  const open = new Set([...wrapper.querySelectorAll('details[open]')].map(({ dataset }) => dataset.signature));
+  const records = values.map((record) => {
+    const details = render(record);
+    details.dataset.signature = record.signature;
+    details.open = open.has(record.signature);
+    return details;
+  });
+  wrapper.replaceChildren(...records);
+  return records.length;
+}
+
 function renderRun(run) {
   const detail = element('run');
   detail.hidden = !run;
   if (!run) return;
-  element('run-heading').textContent = run.mission?.kind === 'restore' ? 'Verified restore mission' : run.mission?.kind === 'search' ? 'Library search mission' : 'Queued mission';
+  if (run.state !== 'queued' && element('notice').textContent === 'Mission queued.') report('');
+  element('run-heading').textContent = run.planVersion?.definition.name ?? (run.mission?.kind === 'restore'
+    ? 'Restore mission' : run.mission?.kind === 'search' ? 'Library search mission' : 'Queued mission');
   const pairs = [
     ['State', run.cancellation ? 'Cancellation requested' : run.state],
     ['Mission ID', run.id],
@@ -91,34 +108,61 @@ function renderRun(run) {
     ['Authority holder', label(run.holder)],
     ['Epoch', run.authorityEpoch ?? 'Local'],
   ];
+  if (run.planVersion) pairs.push(['Plan revision', run.planVersion.revision], ['Plan fingerprint', run.planVersion.digest]);
   if (run.pending) pairs.push(['Active Visa', run.pending.visa.payload.capability.id], ['Approved target', run.pending.target]);
   element('run-facts').replaceChildren(...pairs.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   element('run-error').textContent = run.error ? run.error.code + '. ' + run.error.message : '';
   element('retry').hidden = run.state !== 'paused';
   element('cancel').hidden = ['verified', 'completed', 'unverified', 'cancelled'].includes(run.state);
-  setList('route', run.attempts ?? [], (step) => text('li', label(step.pin) + ' · ' + step.target + ' · ' + step.status + ' (' + step.code + ')'));
-  const records = (run.findings ?? []).map((receipt) => {
+  element('download-record').hidden = !run.downloadable;
+  setList('step-progress', run.steps ?? [], (step) => {
+    const row = text('li', '', 'step');
+    row.dataset.state = step.state;
+    row.append(text('strong', step.id + ' · ' + step.state));
+    if (step.outputs && Object.keys(step.outputs).length) {
+      row.append(text('p', Object.entries(step.outputs).map(([name, value]) => name + ' = ' + value).join(' · ')));
+    }
+    if (step.state === 'skipped') row.append(text('p', 'The condition evaluated to false.', 'muted'));
+    return row;
+  });
+  setList('route', run.attempts ?? [], (step) => text('li', [step.step, label(step.pin), step.target,
+    step.status + ' (' + step.code + ')'].filter(Boolean).join(' · ')));
+  signedDetails('visas', run.visas ?? [], (visa) => {
     const pane = document.createElement('details');
-    const result = receipt.payload.result;
-    const heading = result.status === 'restored' ? 'SQLite opened and probe matched'
-      : result.status ?? (result.matches ? result.matches.length + ' library matches' : 'Catalog finding');
-    const visa = run.visas?.find((item) => item.payload.capability.id === receipt.payload.terms.id &&
-      JSON.stringify(item.payload.capability.input) === JSON.stringify(receipt.payload.terms.input));
-    pane.append(text('summary', heading), text('pre', JSON.stringify({ receipt, visa }, null, 2)));
-    if (result.record) pane.prepend(text('p', result.record.id + ' = ' + result.record.value, 'probe'));
+    const terms = visa.payload.capability;
+    const requested = run.planVersion?.definition.steps.find(({ id }) => id === terms.plan?.step)?.input.report ?? run.mission?.input.report;
+    const narrowed = requested === 'record' && terms.input.report === 'checks';
+    const pin = run.visaStations?.[visa.payload.receiverPublicKey];
+    const receiver = pin && label(pin);
+    pane.append(text('summary', ['Signed Visa', receiver, terms.id, terms.input.backupId,
+      narrowed ? 'Narrowed to checks only' : terms.input.report].filter(Boolean).join(' · ')), text('pre', JSON.stringify(visa, null, 2)));
     return pane;
   });
-  element('findings').replaceChildren(...(records.length ? records : [text('p', 'Findings appear after an approved visit returns.', 'muted')]));
+  const records = signedDetails('findings', run.findings ?? [], (receipt) => {
+    const pane = document.createElement('details');
+    const result = receipt.payload.result;
+    const heading = result.status === 'restored' ? 'SQLite opened and probe matched · ' + receipt.payload.terms.input.backupId
+      : result.status ?? (result.matches ? result.matches.length + ' library matches' : 'Catalog finding');
+    pane.append(text('summary', heading));
+    if (result.record) pane.append(text('p', result.record.id + ' = ' + result.record.value, 'probe'));
+    if (result.matches?.length) pane.append(text('p', result.matches.map(({ path }) => path).join(', '), 'probe'));
+    pane.append(text('pre', JSON.stringify(receipt, null, 2)));
+    return pane;
+  });
+  if (!records) element('findings').append(text('p', 'Findings appear after an approved visit returns.', 'muted'));
 }
 
 function render(state) {
   snapshot = state;
+  updateBuilder(state.plans, state.stepOutputs);
   element('station-name').textContent = state.identity.label;
   element('identity').textContent = JSON.stringify(state.identity, null, 2);
   setList('peers', state.profile.peers, (peer) => text('li', peer.label + ' · ' + peer.endpoint));
   setList('approvals', state.profile.approvals, (grant) => text('li', grant.id + ' · ' + grant.folder));
   setList('schedules', state.profile.schedules, (schedule) => {
-    const row = text('li', schedule.kind + ' every ' + schedule.interval / 60 + ' min ');
+    const plan = schedule.plan?.payload;
+    const title = plan ? `${plan.definition.name} · revision ${plan.revision}` : schedule.kind;
+    const row = text('li', title + ' every ' + schedule.interval / 60 + ' min ');
     row.append(button('Remove', () => action('unschedule', { id: schedule.id })));
     return row;
   });
@@ -128,7 +172,7 @@ function render(state) {
     : 'Choose paired Stations to protect a mission.';
   if (!currentRun()) selected = state.runs[0]?.id;
   setList('runs', state.runs, (run) => {
-    const control = button(run.id.slice(0, 8) + ' · ' + run.state, () => {
+    const control = button([run.planVersion?.definition.name, run.id.slice(0, 8), run.state].filter(Boolean).join(' · '), () => {
       selected = run.id;
       render(snapshot);
     }, 'run-choice');
@@ -144,6 +188,11 @@ function render(state) {
       text('p', 'Mission ' + visit.capability.missionId, 'muted'));
     if (visit.stage) card.append(text('p', 'Checkpoint saved at ' + visit.stage.committedAt));
     if (visit.error) card.append(text('p', visit.error.code, 'failure'));
+    if (visit.retirement) {
+      const receipt = document.createElement('details');
+      receipt.append(text('summary', 'Signed retirement'), text('pre', JSON.stringify(visit.retirement, null, 2)));
+      card.append(receipt);
+    }
     if (visit.state === 'checkpointed') card.append(button('Continue verification', () => action('release-visit', { id: visit.id })));
     return card;
   });
@@ -197,5 +246,21 @@ for (const command of ['retry', 'cancel']) {
     if (run) void action(command, { id: run.id, slot: run.slot });
   });
 }
+element('download-record').addEventListener('click', async () => {
+  const run = currentRun();
+  if (!run?.downloadable) return;
+  try {
+    const record = await api('/api/run-record/' + run.id);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(record, null, 2) + '\n'], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'superagent-' + run.id + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    report(error.message, true);
+  }
+});
+const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 void refresh();
 if (bearer) setInterval(refresh, 1300);

@@ -18,7 +18,9 @@ import { recordDigest, verifyCustody } from '../src/custody.js';
 import { operatorHistory, operatorVisits } from '../src/operator-run.js';
 import { operatorAction } from '../src/operator-service.js';
 import { openOperator, peerRecord } from '../src/operator-store.js';
+import { verifyMissionRecord } from '../src/run-record.js';
 import { openStation } from '../src/station.js';
+import { exportRecord } from '../src/travel.js';
 
 const CLI = fileURLToPath(new URL('../src/operator-cli.js', import.meta.url));
 const LIGHTHOUSE = fileURLToPath(new URL('../src/lighthouse-cli.js', import.meta.url));
@@ -51,7 +53,7 @@ function processFor(script, args) {
   };
 }
 
-async function waitFor(get, label, seconds = 40) {
+export async function waitFor(get, label, seconds = 40) {
   const deadline = Date.now() + seconds * 1000;
   do {
     const value = get();
@@ -81,6 +83,7 @@ async function pair(node, ...peers) {
 }
 
 export async function startOperatorSample({ mode, output = console.log }) {
+  const builder = mode.startsWith('builder');
   const base = fs.realpathSync(os.tmpdir());
   const root = fs.realpathSync(fs.mkdtempSync(path.join(base, 'superagent-release-')));
   const nodes = ['Home', 'Catalog', 'Archive', 'Replica', 'Standby'].map((name) => {
@@ -118,27 +121,34 @@ export async function startOperatorSample({ mode, output = console.log }) {
       const staging = path.join(folder, 'restore-trials');
       fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
       fs.copyFileSync(older, path.join(folder, 'older.sqlite'));
-      if (mode === 'fallback' && node === archive) fs.writeFileSync(path.join(folder, 'newest.sqlite'), 'damaged backup');
+      if (['fallback', 'builder', 'builder-mirror'].includes(mode) && node === archive) {
+        fs.writeFileSync(path.join(folder, 'newest.sqlite'), 'damaged backup');
+      }
       else fs.copyFileSync(newest, path.join(folder, 'newest.sqlite'));
       await operatorAction(node.root, 'approve', {
-        id: RESTORE, project: PROJECT, folder, staging, owners, probe, report: 'record',
+        id: RESTORE, project: PROJECT, folder, staging, owners, probe, report: builder && node === replica ? 'checks' : 'record',
         archives: [{ backupId: 'newest', file: 'newest.sqlite' }, { backupId: 'older', file: 'older.sqlite' }],
         catalogs: [catalog.peer.pin], hold: mode === 'outage' && node === archive,
+        ...(mode === 'builder' && node === archive ? { holdBackupId: 'older' } : {}),
       });
     }
     const library = path.join(root, 'approved-library');
     fs.mkdirSync(library);
     fs.writeFileSync(path.join(library, 'rotation.txt'), 'The project backup rotation runs every Wednesday.\n');
     fs.writeFileSync(path.join(library, 'unrelated.txt'), 'This file is a travel itinerary.\n');
-    await operatorAction(archive.root, 'approve', { id: SEARCH, folder: library, owners });
+    if (builder) {
+      for (const id of ['newest', 'older']) fs.writeFileSync(path.join(library, id + '-recovery.txt'), `Recovery instructions for backup ${id}. Validate the restored database before service restart.\n`);
+    }
+    await operatorAction(builder ? replica.root : archive.root, 'approve', { id: SEARCH, folder: library, owners });
     const catalogFolder = path.join(root, 'approved-catalog');
     fs.mkdirSync(catalogFolder);
-    const copies = mode === 'outage' ? [archive.peer.pin, replica.peer.pin] : [archive.peer.pin];
+    const copies = ['outage', 'builder-mirror'].includes(mode) ? [archive.peer.pin, replica.peer.pin] : [archive.peer.pin];
     await operatorAction(catalog.root, 'approve', {
       id: CATALOG, project: PROJECT, folder: catalogFolder, owners,
       backups: [
         { backupId: 'newest', checksum: latestChecksum, createdAt: '2026-11-20T00:00:00.000Z', copies },
-        { backupId: 'older', checksum: olderChecksum, createdAt: '2026-11-19T00:00:00.000Z', copies: [archive.peer.pin] },
+        { backupId: 'older', checksum: olderChecksum, createdAt: '2026-11-19T00:00:00.000Z',
+          copies: mode === 'builder' ? [archive.peer.pin, replica.peer.pin] : [archive.peer.pin] },
       ],
     });
     output('Home private console link ' + path.join(home.root, 'operator-link.txt'));
@@ -165,7 +175,7 @@ export async function startOperatorSample({ mode, output = console.log }) {
       await node.process.stop();
       await startNode(node, port);
     }
-    return { root, nodes, home, archive, standby, replica, lighthouse: lpeer, close, launch, complete, runRestore, runSearch, visits, find, restart };
+    return { root, nodes, home, catalog, archive, standby, replica, lighthouse: lpeer, close, launch, complete, runRestore, runSearch, visits, find, restart };
   } catch (error) {
     await close();
     throw error;
@@ -236,13 +246,95 @@ export async function runOperatorDemo({ mode, pause, output = console.log }) {
   }
 }
 
+export function builderSamplePlan() {
+  return {
+    version: 1, name: 'Restore and find recovery instructions', steps: [
+      { id: 'restore', kind: 'restore', input: { project: PROJECT, probe, report: 'record' } },
+      { id: 'search', kind: 'search', input: { query: { from: 'restore', field: 'backupId' }, limit: 1 },
+        when: { from: 'restore', field: 'older', equals: true } },
+    ],
+  };
+}
+
+export function builderSampleTrust(sample) {
+  return { stations: sample.nodes.map(({ peer }) => peer.pin), lighthouses: [sample.lighthouse.pin] };
+}
+
+export async function runBuilderDemo({ pause, directory, output = console.log }) {
+  const sample = await startOperatorSample({ mode: 'builder', output });
+  try {
+    let run;
+    if (pause) {
+      output('Open the Home private console link and build a mission. Add a restore step with project kiroween, probe release, and expected value SQLite restore verified.');
+      output('Add library search. Set Search query source to restore.backupId and Run when to restore.older equals True.');
+      output('Enable Lighthouse protection. Preview, save, and launch the revision.');
+      run = await waitFor(() => operatorHistory(openOperator(sample.home.root)).find(({ planVersion }) => planVersion),
+        'the console-built mission', 600);
+    } else {
+      const plan = await operatorAction(sample.home.root, 'plan-save', { definition: builderSamplePlan() });
+      run = await sample.launch({ planId: plan.id, revision: plan.revision, protected: true });
+    }
+    output(`Mission ${run.id} · Passport ${run.agentId}`);
+    const checkpoint = await waitFor(() => {
+      const state = sample.find(sample.home, run.id);
+      if (state?.error) throw new Error(state.error.code + ' ' + state.error.message);
+      return sample.visits(sample.archive).find((visit) => visit.stage?.missionId === run.id && visit.state === 'checkpointed' &&
+        visit.capability.input.backupId === 'older');
+    }, 'the older backup checkpoint');
+    output('Archive committed an older-backup checkpoint at ' + checkpoint.stage.committedAt + ' under Visa ' + checkpoint.stage.permit + '.');
+    await pause?.('Press Enter to stop the checkpointed Archive. ');
+    await sample.archive.process.stop();
+    output('Archive stopped. Waiting for Lighthouse to transfer authority.');
+    const recovered = await waitFor(() => {
+      const view = sample.find(sample.standby, run.id);
+      return view?.custody?.some(({ payload }) => payload.type === 'custody-recovery') && view;
+    }, 'the standby authority');
+    assert.equal(recovered.agentId, run.agentId);
+    output(`Standby acquired epoch ${recovered.authorityEpoch} for mission ${recovered.id}.`);
+    await sample.restart(sample.archive);
+    const stale = await waitFor(() => sample.visits(sample.archive).find((visit) => visit.id === checkpoint.id && visit.state === 'fenced'),
+      'the former archive to be fenced');
+    output('The restarted Archive was fenced. Its console shows the signed retirement.');
+    const result = await sample.complete(run.id);
+    assert.equal(result.state, 'completed');
+    assert.equal(result.id, run.id);
+    assert.equal(result.agentId, run.agentId);
+    assert.equal(result.holder, sample.standby.peer.pin);
+    assert.deepEqual(result.decisions.map(({ state }) => state), ['complete', 'complete']);
+    assert.equal(result.decisions[0].outputs.backupId, 'older');
+    assert.equal(result.decisions[0].outputs.older, true);
+    assert.equal(result.decisions[1].outputs.firstPath, 'older-recovery.txt');
+    assert.equal(result.findings.filter(({ payload }) => payload.terms.id === CATALOG).length, 1);
+    const trust = builderSampleTrust(sample);
+    const verified = verifyMissionRecord(result.runRecord, trust);
+    const out = path.resolve(directory ?? 'superagent-demo-evidence');
+    fs.mkdirSync(out, { recursive: true });
+    const record = path.join(out, 'run-' + run.id + '.json');
+    const pins = path.join(out, 'trust-' + run.id + '.json');
+    exportRecord(record, result.runRecord);
+    exportRecord(pins, trust);
+    output('Replica opened the older SQLite backup and matched the probe. The library returned older-recovery.txt.');
+    output(`Verify offline with superagent verify-record --file "${record}" --trust "${pins}"`);
+    output('RESULT ' + JSON.stringify({
+      verified, checkpoint, stale, topology: [...sample.nodes.map(({ peer }) => peer), sample.lighthouse],
+      record, pins, platform: process.platform, node: process.version,
+    }));
+    await pause?.('Press Enter to close the trial Stations. ');
+    return { result, verified, checkpoint, stale, record, pins };
+  } finally {
+    await sample.close();
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { values } = parseArgs({ options: { mode: { type: 'string' }, automatic: { type: 'boolean' } } });
+  const { values } = parseArgs({ options: { mode: { type: 'string' }, automatic: { type: 'boolean' }, 'out-dir': { type: 'string' } } });
   const mode = values.mode ?? 'outage';
-  if (!['fallback', 'outage', 'search'].includes(mode)) throw new Error('Choose fallback, outage, or search.');
+  if (!['fallback', 'outage', 'search', 'builder'].includes(mode)) throw new Error('Choose fallback, outage, search, or builder.');
   const input = values.automatic ? null : terminal({ input: process.stdin, output: process.stdout });
   try {
-    await runOperatorDemo({ mode, pause: input ? (prompt) => input.question(prompt) : undefined });
+    const pause = input ? (prompt) => input.question(prompt) : undefined;
+    if (mode === 'builder') await runBuilderDemo({ pause, directory: values['out-dir'] });
+    else await runOperatorDemo({ mode, pause });
   } finally {
     input?.close();
   }

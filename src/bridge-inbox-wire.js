@@ -28,6 +28,7 @@ const MAX_IDENTITY_BYTES = 4 * 1024;
 const MAX_CAPSULE_BYTES = 2 * 1024 * 1024;
 const MAX_REPLY_BYTES = 16 * 1024;
 const MAX_BACKUP_BYTES = 64 * 1024;
+const MAX_OPERATOR_BYTES = 768 * 1024;
 
 // One finite budget per request that also covers reading the response body.
 const FETCH_TIMEOUT_MS = 20000;
@@ -75,7 +76,8 @@ async function readBoundedBody(body, limit) {
 
 function bodyLimit(path) {
   if (path === IDENTITY_PATH) return MAX_IDENTITY_BYTES;
-  return path === BACKUP_PATH || path === OPERATOR_PATH ? MAX_BACKUP_BYTES : MAX_CAPSULE_BYTES;
+  if (path === OPERATOR_PATH) return MAX_OPERATOR_BYTES;
+  return path === BACKUP_PATH ? MAX_BACKUP_BYTES : MAX_CAPSULE_BYTES;
 }
 
 async function bridgePost(origin, path, body, maxReply, timeoutMs = FETCH_TIMEOUT_MS) {
@@ -133,7 +135,7 @@ async function exchangeStation(path, endpoint, pin, { action, project, request }
   const nonce = crypto.randomBytes(32).toString('hex');
   const record = await bridgePost(origin, path, {
     version: 1, nonce, recipientStation: pin, action, project, ...(request ? { request } : {}),
-  }, MAX_BACKUP_BYTES, 4000);
+  }, bodyLimit(path), 4000);
   const key = publicKeyFromWire(record?.payload?.station, 'ed25519');
   if (keyFingerprint(key) !== pin) throw new StationError('TRUST', 'The backup reply came from a different Station.');
   const reply = verifyBridgeRecord(record, key);
@@ -285,7 +287,7 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
       }
       if (backup || operator) {
         const handler = backup ? station.backup : station.operator;
-        const actions = backup ? ['discover', 'negotiate'] : ['discover', 'negotiate', 'standby', 'status', 'cancel-visit', 'cancel-run'];
+        const actions = backup ? ['discover', 'negotiate'] : ['discover', 'negotiate', 'standby', 'status', 'cancel-visit', 'cancel-run', 'retry-run'];
         if (!handler || !actions.includes(message.action) ||
             typeof message.project !== 'string' || message.project.length > 64) {
           return unsigned(404, 'backup capability unavailable');

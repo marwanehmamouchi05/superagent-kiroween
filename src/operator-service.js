@@ -3,17 +3,21 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import { isIP } from 'node:net';
+import { keyFingerprint } from './bridge-crypto.js';
 import { createBridgeInboxServer } from './bridge-inbox-wire.js';
 import { END_STATES } from './capability-records.js';
+import { STEP_OUTPUTS } from './mission-definition.js';
+import { listMissionPlans } from './mission-plans.js';
 import { advanceCapabilityVisit, handleOperatorExchange, receiveOperatorCapsule } from './operator-peer.js';
-import { advanceOperatorRun, operatorHistory, operatorVisits } from './operator-run.js';
+import { advanceOperatorRun, operatorHistory, operatorVisits, previewOperatorPlan, readOperatorRunRecord } from './operator-run.js';
 import {
   configureOperator, dueRuns, editOperator, openOperator, openSlot, peerRecord, queueRun, readSlot, saveSlot, slotIds, slotPath,
 } from './operator-store.js';
-import { StationError, writeAtomic } from './station.js';
+import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
 
 export async function operatorAction(root, action, data = {}) {
+  if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
   if (!['cancel', 'retry', 'release-visit'].includes(action)) {
     return editOperator(root, (op, config) => action === 'launch'
       ? queueRun(op, config, data) : configureOperator(op, config, action, data));
@@ -33,14 +37,21 @@ export async function operatorAction(root, action, data = {}) {
       throw new StationError('OPERATOR', 'This run is settled. Launch a fresh mission to run again.');
     }
     if (action === 'cancel') saveSlot(station, 'operator-cancel', { requestedAt: new Date().toISOString() });
+    if (action === 'retry') saveSlot(station, 'operator-retry', { id: crypto.randomUUID() });
     if (station.has('operator-error.json')) fs.unlinkSync(station.file('operator-error.json'));
     return { id, status: action === 'cancel' ? 'cancellation-requested' : 'queued' };
-  });
+  }, { waitMs: 2500 });
 }
 
 function json(res, status, value) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(value));
+}
+
+function consoleRun({ runRecord, ...run }) {
+  const keys = new Set((run.visas ?? []).map(({ payload }) => payload.receiverPublicKey));
+  const visaStations = Object.fromEntries([...keys].map((wire) => [wire, keyFingerprint(publicKeyFromWire(wire, 'ed25519'))]));
+  return { ...run, downloadable: Boolean(runRecord), visaStations };
 }
 
 async function body(req) {
@@ -79,6 +90,7 @@ export async function startOperator(root, { host = '127.0.0.1', port = 23119, co
   const publicFiles = new Map([
     ['/', ['index.html', 'text/html']],
     ['/console.js', ['console.js', 'text/javascript']],
+    ['/mission-builder.js', ['mission-builder.js', 'text/javascript']],
     ['/console.css', ['console.css', 'text/css']],
   ]);
   let consoleOrigin;
@@ -99,7 +111,17 @@ export async function startOperator(root, { host = '127.0.0.1', port = 23119, co
     if (!secret || !crypto.timingSafeEqual(Buffer.from(secret, 'hex'), token)) return json(res, 403, { error: 'Open the current private console link.' });
     try {
       if (req.method === 'GET' && req.url === '/api/state') {
-        return json(res, 200, { identity: peerRecord(op, origin), profile: op.config(), runs: operatorHistory(op).slice(0, 40), visits: operatorVisits(op).slice(-40) });
+        return json(res, 200, {
+          identity: peerRecord(op, origin), profile: op.config(), plans: listMissionPlans(op), stepOutputs: STEP_OUTPUTS,
+          runs: operatorHistory(op).slice(0, 40).map(consoleRun),
+          visits: operatorVisits(op).slice(-40),
+        });
+      }
+      const runId = /^\/api\/run-record\/([a-f0-9-]{36})$/.exec(req.url)?.[1];
+      if (req.method === 'GET' && runId) {
+        const record = readOperatorRunRecord(op, runId);
+        res.setHeader('Content-Disposition', 'attachment; filename="superagent-' + runId + '.json"');
+        return json(res, 200, record);
       }
       if (req.method === 'POST' && req.url === '/api/action' && req.headers.origin === consoleOrigin) {
         const { action, data } = await body(req);

@@ -6,6 +6,7 @@ import { BACKUP_ID, SHA256, keysAre, matches } from './backup-records.js';
 import { CATALOG, RESTORE, RUN_ID, SEARCH, validateMission } from './capability-records.js';
 import { requireCapability, validateCapabilityInput, validateCapabilityOutput } from './capability-registry.js';
 import { recordDigest } from './custody.js';
+import { publishMissionPlan, readMissionPlan, verifyMissionPlan } from './mission-plans.js';
 import { endpointUrl } from './recovery-policy.js';
 import { openStation, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
@@ -93,6 +94,7 @@ function approvedPins(config, pins) {
 }
 
 export function configureOperator(op, config, action, data) {
+  if (action === 'plan-save') return publishMissionPlan(op, data);
   if (action === 'pair') {
     const { peer, verifiedPin } = data;
     if (!keysAre(peer, ['label', 'pin', 'endpoint']) || !matches(SHA256, verifiedPin) || peer.pin !== verifiedPin || peer.pin === op.pin) {
@@ -125,7 +127,11 @@ export function configureOperator(op, config, action, data) {
       }
       const staging = directory(data.staging);
       if (staging === folder || !within(folder, staging)) error('Choose a private staging subdirectory in the archive folder.');
-      approval = { ...common, project, probe, report, archives, catalogs, staging, hold: data.hold === true };
+      if (data.holdBackupId !== undefined && !archives.some(({ backupId }) => backupId === data.holdBackupId)) {
+        error('Choose an approved backup ID for the verification hold.');
+      }
+      approval = { ...common, project, probe, report, archives, catalogs, staging, hold: data.hold === true,
+        ...(data.holdBackupId ? { holdBackupId: data.holdBackupId } : {}) };
     } else {
       approval = common;
     }
@@ -147,12 +153,12 @@ export function configureOperator(op, config, action, data) {
     return config.recovery;
   }
   if (action === 'schedule') {
-    validateMission(data.kind, data.input);
+    const mission = configuredMission(op, config, data);
     if (!Number.isInteger(data.interval) || data.interval < 60 || data.interval > 86400 || config.schedules.length >= 32) {
       error('Choose an interval from 60 seconds to one day. A Station supports up to 32 schedules.');
     }
     const schedule = {
-      id: crypto.randomUUID(), kind: data.kind, input: data.input, interval: data.interval,
+      id: crypto.randomUUID(), ...mission, interval: data.interval,
       protected: data.protected === true, nextAt: Date.now() + data.interval * 1000,
     };
     config.schedules.push(schedule);
@@ -191,13 +197,22 @@ export function slotIds(op, kind) {
     entry.isDirectory() && matches(kind === 'visits' ? SHA256 : RUN_ID, entry.name)).map(({ name }) => name);
 }
 
-export function queueRun(op, config, data, id = crypto.randomUUID()) {
-  const input = validateMission(data.kind, data.input);
+function configuredMission(op, config, data) {
   if (data.protected && !config.recovery) error('Authorize a standby and Lighthouse before starting a protected run.');
+  if (data.planId !== undefined || data.plan !== undefined) {
+    const plan = data.planId !== undefined ? readMissionPlan(op, data.planId, data.revision) : data.plan;
+    verifyMissionPlan(plan, op.identity.publicKeyB64);
+    return { kind: 'plan', input: {}, plan };
+  }
+  return { kind: data.kind, input: validateMission(data.kind, data.input) };
+}
+
+export function queueRun(op, config, data, id = crypto.randomUUID()) {
+  const mission = configuredMission(op, config, data);
   const station = openSlot(op, 'runs', id, config.folder, true);
   if (station.has('run.json')) return readSlot(station, 'run');
   const run = {
-    id, agentId: crypto.randomUUID(), kind: data.kind, input, folder: config.folder,
+    id, agentId: crypto.randomUUID(), ...mission, folder: config.folder,
     protected: data.protected === true, peers: config.peers, recovery: data.protected ? config.recovery : null,
     createdAt: new Date().toISOString(),
   };

@@ -2,9 +2,9 @@
 // registered input and output schemas the runtime enforces on every visit.
 import { StationError } from './station.js';
 
-const CATALOG = 'backup.catalog.v1';
-const RESTORE = 'backup.restore.sqlite.v1';
-const SEARCH = 'library.search.v1';
+export const CATALOG = 'backup.catalog.v1';
+export const RESTORE = 'backup.restore.sqlite.v1';
+export const SEARCH = 'library.search.v1';
 
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -163,4 +163,14 @@ export function validateCapabilityOutput(id, input, value) {
     throw new StationError('CAPABILITY', `The ${schema.label} result is outside its registered schema.`);
   }
   return value;
+}
+
+export function validateMission(kind, input) {
+  if (kind === 'catalog') return validateCapabilityInput(CATALOG, input);
+  if (kind === 'search') return validateCapabilityInput(SEARCH, input);
+  if (kind !== 'restore' || !jsonRecord(input, ['project', 'probe', 'report'])) {
+    throw new StationError('CAPABILITY', 'Choose a restore or library search mission.');
+  }
+  validateCapabilityInput(RESTORE, { ...input, backupId: 'validation', checksum: '0'.repeat(64) });
+  return input;
 }

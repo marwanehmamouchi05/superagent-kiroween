@@ -16,8 +16,34 @@
     <p id="notice" role="status"></p>
     <div class="layout">
       <div class="controls">
+        <section class="panel" aria-labelledby="builder-title">
+          <h2 id="builder-title">Mission builder</h2>
+          <form id="builder">
+            <fieldset id="builder-fields">
+              <label>Saved mission<select id="saved-plan"><option value="">New mission plan</option></select></label>
+              <label>Mission name<input id="plan-name" maxlength="80"></label>
+              <div id="plan-steps"></div>
+              <div class="schedule plan-add">
+                <label>Capability<select id="step-kind"><option value="restore">Restore newest usable backup</option><option value="search">Search approved library</option><option value="catalog">List catalog backups</option></select></label>
+                <button type="button" id="add-step" class="secondary">Add step</button>
+              </div>
+              <label class="check"><input type="checkbox" id="plan-protected"> Protect with Lighthouse standby</label>
+              <div class="actions plan-actions">
+                <button type="submit" class="secondary">Preview plan</button>
+                <button type="button" id="save-plan">Save revision</button>
+              </div>
+              <p id="plan-revision" class="muted" role="status"></p>
+              <div id="plan-preview" aria-live="polite" hidden></div>
+              <button type="button" id="launch-plan" disabled>Launch saved revision</button>
+              <div class="schedule">
+                <label>Interval in minutes<input id="plan-interval" type="number" min="1" max="1440" value="60"></label>
+                <button type="button" id="schedule-plan" class="secondary" disabled>Schedule revision</button>
+              </div>
+            </fieldset>
+          </form>
+        </section>
         <section class="panel" aria-labelledby="launch-title">
-          <h2 id="launch-title">New mission</h2>
+          <h2 id="launch-title">Standalone mission</h2>
           <form id="launch">
             <label>Mission<select name="kind" id="kind"><option value="restore">Verify a SQLite restore</option><option value="search">Search an approved library</option></select></label>
             <fieldset id="restore-fields">
@@ -84,8 +110,11 @@
             <div class="actions">
               <button id="retry" type="button" class="secondary">Retry paused run</button>
               <button id="cancel" type="button" class="secondary">Cancel run</button>
+              <button id="download-record" type="button" class="secondary" hidden>Download signed run record</button>
             </div>
+            <ol id="step-progress" class="items"></ol>
             <ol id="route"></ol>
+            <div id="visas"></div>
             <h3>Signed findings</h3>
             <div id="findings"></div>
           </article>

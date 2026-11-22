@@ -213,6 +213,20 @@ function apply(identity, request, now, owners) {
       holder: caller, lighthouse: identity.publicKeyB64, expiresAt: new Date(expires).toISOString(),
     });
   }
+  if (op === 'run-attestation') {
+    if (p.job !== 'capability-mission' || ledger.released || ledger.ticket || ledger.leaseUntil <= now ||
+        ['reserved', 'admitted'].includes(trip?.status) || !FINGERPRINT.test(data.digest ?? '') ||
+        !AGENT_ID.test(data.missionId ?? '')) {
+      throw new StationError('FENCED', 'the holder needs a current settled Lighthouse checkpoint to seal a run');
+    }
+    return identity.sign({
+      type: 'lighthouse-mission-record', version: 1, agentId, missionId: data.missionId,
+      passport: recordDigest(passport), digest: data.digest, holder: caller, lighthouse: identity.publicKeyB64,
+      custodyHead: verifyCustody(passport, ledger.custodyHops ?? []).head,
+      epoch: ledger.epoch, revision: ledger.revision, snapshot: recordDigest(ledger.snapshot),
+      issuedAt: new Date(now).toISOString(), leaseUntil: new Date(ledger.leaseUntil).toISOString(),
+    });
+  }
   const motion = { ...data, op };
   if (op === 'visit-open') {
     motion.trip = openTrip(data, caller, passport, trip, now);

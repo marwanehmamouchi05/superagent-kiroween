@@ -5,9 +5,11 @@ import { SHA256, matches } from './backup-records.js';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { receiveAtStation, resendOverBridge, returnOverBridge } from './bridge-delivery.js';
 import { exchangeOperator } from './bridge-inbox-wire.js';
-import { CATALOG, CAPABILITY_JOB, RESTORE, RUN_ID, SEARCH, checkCapabilityLeg, verifyCapabilityFinding } from './capability-records.js';
+import { CATALOG, CAPABILITY_JOB, END_STATES, RESTORE, RUN_ID, SEARCH, checkCapabilityLeg, verifyCapabilityFinding } from './capability-records.js';
 import { validateCapabilityInput, validateCapabilityOutput } from './capability-registry.js';
 import { recordDigest, verifyCustody } from './custody.js';
+import { validPlanBinding } from './mission-plans.js';
+import { runStatus } from './operator-run.js';
 import { scanCatalogue, searchCatalogue } from './file-catalogue.js';
 import { prepareStandby } from './recovery-policy.js';
 import { pulseRecovery } from './recovery.js';
@@ -77,6 +79,7 @@ function checkCatalog(op, policy, data, passport) {
   const { input } = data;
   if (!policy.catalogs.includes(pin) || proof.terms.id !== CATALOG || proof.agentId !== passport.agentId ||
       proof.terms.missionId !== data.missionId || proof.terms.passport !== recordDigest(data.travel.passport) ||
+      canonical(proof.terms.plan) !== canonical(data.plan) ||
       proof.terms.input.project !== input.project || !proof.result.backups.some((backup) =>
         backup.backupId === input.backupId && backup.checksum === input.checksum && backup.copies.includes(op.pin))) {
     deny('The named backup and checksum require a finding from an approved catalog.');
@@ -101,13 +104,15 @@ export function registerReturn(op, kind, id, departure) {
 
 async function negotiate(op, { body, pin, config }) {
   const data = body.data;
-  const { travel, capability: id, input, missionId } = data;
+  const { travel, capability: id, input, missionId, plan, retryId } = data;
   const { passport, holder, head } = verifyCustody(travel?.passport, travel?.hops);
   if (holder !== body.caller || passport.job !== CAPABILITY_JOB || !matches(RUN_ID, missionId)) {
     throw new StationError('TRUST', 'The requester does not hold this mission Passport.');
   }
   attestHolder(data, passport, travel, holder);
   validateCapabilityInput(id, input);
+  if (plan !== undefined && !validPlanBinding(plan)) deny('Request the exact pinned plan and step.');
+  if (retryId !== undefined && (!plan || !matches(RUN_ID, retryId))) deny('Use a saved retry request for this plan step.');
   const offer = verifySignedRecord(data.offer, op.identity.publicKey);
   if (offer.type !== 'capability-offer' || offer.requester !== pin || !offer.capabilities?.includes(id) ||
       !(Date.parse(offer.expiresAt) > Date.now())) deny('Request a current offer from this Station.');
@@ -122,8 +127,8 @@ async function negotiate(op, { body, pin, config }) {
         canonical(policy.probe) !== canonical(input.probe)) deny('The backup ID or restore probe is outside the archive policy.');
     if (policy.report === 'checks') approved = { ...input, report: 'checks' };
   }
-  const terms = { id, input: approved, missionId, passport: recordDigest(travel.passport) };
-  const slot = recordDigest([terms, head]);
+  const terms = { id, input: approved, missionId, passport: recordDigest(travel.passport), ...(plan ? { plan } : {}) };
+  const slot = recordDigest(retryId ? [terms, head, retryId] : [terms, head]);
   return withStationLock(slotPath(op, 'visits', slot), () => {
     const visit = openSlot(op, 'visits', slot, policy.folder, true);
     const visa = reserveVisa(visit, { bundle: travel, pin, returnOnExpiry: true, minutes: 2, capability: terms });
@@ -176,7 +181,9 @@ function cancelVisit(op, { body, config, pin }) {
 export async function handleOperatorExchange(op, { action, request }) {
   const auth = authenticate(op, action, request);
   if (action === 'discover') {
-    const capabilities = [...new Set(auth.config.approvals.filter(({ owners }) => owners.includes(auth.pin)).map(({ id }) => id))];
+    const project = auth.body.data.project;
+    const capabilities = [...new Set(auth.config.approvals.filter((entry) =>
+      entry.owners.includes(auth.pin) && (!project || entry.id === SEARCH || entry.project === project)).map(({ id }) => id))];
     return { status: 'available', offer: op.identity.sign({
       type: 'capability-offer', version: 1, requester: auth.pin, station: op.identity.publicKeyB64,
       capabilities, expiresAt: new Date(Date.now() + OFFER_LIFETIME).toISOString(),
@@ -195,7 +202,20 @@ export async function handleOperatorExchange(op, { action, request }) {
       return { status: 'closing' };
     });
   }
-  const record = slot.has('status.json') ? readSlot(slot, 'status') : undefined;
+  if (action === 'retry-run') {
+    const { retryId } = auth.body.data;
+    if (!matches(RUN_ID, retryId)) deny('Supply a retry request ID.');
+    return withStationLock(slotPath(op, 'standbys', runId), () => {
+      const settled = slot.has('status.json') && END_STATES.includes(readSlot(slot, 'status').state);
+      const previous = slot.has('operator-retry.json') && readSlot(slot, 'operator-retry');
+      if (!settled && previous?.id !== retryId) {
+        saveSlot(slot, 'operator-retry', { id: retryId });
+        if (slot.has('operator-error.json')) fs.unlinkSync(slot.file('operator-error.json'));
+      }
+      return { status: 'retry-received' };
+    });
+  }
+  const record = slot.has('status.json') ? runStatus(slot, readSlot(slot, 'status')) : undefined;
   return { status: 'available', ...(record ? { run: record } : {}) };
 }
 
@@ -279,7 +299,8 @@ export async function advanceCapabilityVisit(op, id) {
       if (!station.has('operator-stage.json')) {
         saveSlot(station, 'operator-stage', { agentId: cp.agentId, missionId: cp.missionId, ...state.stage });
       }
-      if (policy.hold && !station.has('operator-release.json')) {
+      if ((policy.hold || (visa.capability.id === RESTORE && policy.holdBackupId === visa.capability.input.backupId)) &&
+          !station.has('operator-release.json')) {
         if (context.passport.recovery) await pulseRecovery(station);
         return;
       }

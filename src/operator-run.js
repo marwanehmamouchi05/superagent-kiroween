@@ -1,14 +1,17 @@
 import fs from 'node:fs';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { departOverBridge, inspectBridge, resolveBridgeVisit, resendOverBridge } from './bridge-delivery.js';
-import { CATALOG, CAPABILITY_JOB, END_STATES, RESTORE, SEARCH, capabilityFindingFor, requireCapabilityState, verifyCapabilityFinding } from './capability-records.js';
+import { CATALOG, CAPABILITY_JOB, END_STATES, PLAN_VISITS, RESTORE, SEARCH, capabilityFindingFor, requireCapabilityState, verifyCapabilityFinding } from './capability-records.js';
 import { requireCapability } from './capability-registry.js';
 import { recordDigest, verifyCustody } from './custody.js';
 import { lighthouseRequest } from './lighthouse-wire.js';
+import { deriveMissionOutputs, resolveMissionStep, validateMissionDefinition } from './mission-definition.js';
+import { planSummary, previewMissionPlan } from './mission-plans.js';
 import { requestOperator, registerReturn } from './operator-peer.js';
 import { openSlot, readSlot, saveSlot, slotIds, slotPath } from './operator-store.js';
 import { buildRecoveryPlan } from './recovery-policy.js';
 import { pulseRecovery, recover } from './recovery.js';
+import { sealMissionRecord, verifyCheckpointDecisions, verifyMissionRecord } from './run-record.js';
 import { canonical, publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { withStationLock } from './station-lock.js';
 import { localTravel, requireVisa } from './travel.js';
@@ -40,9 +43,10 @@ async function initialize(op, station, run) {
     });
   }
   const capabilityState = {
-    version: 1, mission: { kind: run.kind, input: run.input }, pins: run.peers.filter(({ pin }) =>
+    version: run.plan ? 2 : 1, mission: { kind: run.kind, input: run.input }, pins: run.peers.filter(({ pin }) =>
       !run.recovery || ![run.recovery.standby, run.recovery.lighthouse].includes(pin)).map(({ pin }) => pin),
     attempts: [], visas: [], findings: [], pending: null, stage: null, outcome: null,
+    ...(run.plan ? { plan: run.plan, decisions: [], retry: null } : {}),
   };
   requireCapabilityState(capabilityState);
   await station.start({ job: CAPABILITY_JOB, agentId: run.agentId, missionId: run.id, recovery, capabilityState });
@@ -59,8 +63,20 @@ async function save(context, capability, label) {
 }
 
 function finishAttempt(state, status, code) {
-  const { pin, target } = state.pending;
-  return { ...state, pending: null, stage: null, attempts: [...state.attempts, { pin, target, status, code }] };
+  const { pin, target, visa } = state.pending;
+  const step = visa.payload.capability.plan?.step;
+  const attempt = { pin, target, status, code, ...(step ? { step } : {}) };
+  return { ...state, pending: null, stage: null, attempts: [...state.attempts, attempt] };
+}
+
+function phases(state) {
+  const { definition } = state.plan.payload;
+  const completed = new Map(state.decisions.map((decision) => [decision.id, decision]));
+  return definition.steps.map(({ id, kind, when }, index) => {
+    const saved = completed.get(id);
+    const next = state.outcome === 'unverified' ? 'blocked' : state.outcome === 'cancelled' ? 'cancelled' : 'running';
+    return { id, kind, when: when ?? null, ...(saved ?? { state: index === state.decisions.length ? next : 'pending' }) };
+  });
 }
 
 function runView(op, station, run, fallback) {
@@ -74,13 +90,14 @@ function runView(op, station, run, fallback) {
     holder: handoff ? handoff.receiverFingerprint ?? null : op.pin,
     state: capability?.outcome ?? (handoff ? 'visiting' : 'routing'), authorityEpoch: station.visit()?.epoch ?? null,
     recovered: Boolean(fallback), ...(capability ? { ...capability } : {}),
+    ...(capability?.plan ? { planVersion: planSummary(capability.plan), steps: phases(capability) } : {}),
   };
 }
 
-async function acquireOffers(op, peers) {
+async function acquireOffers(op, peers, project) {
   const responses = await Promise.all(peers.map(async (peer) => {
     try {
-      const { key, station, offer } = await requestOperator(op, peer, 'discover');
+      const { key, station, offer } = await requestOperator(op, peer, 'discover', project ? { project } : {});
       const body = verifySignedRecord(offer, key);
       if (body.type !== 'capability-offer' || body.requester !== op.pin || body.station !== station ||
           !Array.isArray(body.capabilities) || body.capabilities.length > 3 || !(Date.parse(body.expiresAt) > Date.now())) {
@@ -93,6 +110,17 @@ async function acquireOffers(op, peers) {
     }
   }));
   return responses.filter(Boolean);
+}
+
+export async function previewOperatorPlan(op, definition, protectedRun) {
+  validateMissionDefinition(definition);
+  const { peers: configured, recovery } = op.config();
+  if (protectedRun && !recovery) throw new StationError('RECOVERY', 'Authorize a standby and Lighthouse before using protection.');
+  const peers = protectedRun ? configured.filter(({ pin }) => ![recovery.standby, recovery.lighthouse].includes(pin)) : configured;
+  const projects = [...new Set(definition.steps.map(({ input }) => typeof input.project === 'string' ? input.project : null))];
+  const offers = new Map();
+  for (const project of projects) offers.set(project, await acquireOffers(op, peers, project));
+  return previewMissionPlan(definition, peers, offers);
 }
 
 function verifyRecoveredStatus(run) {
@@ -112,15 +140,16 @@ function verifyRecoveredStatus(run) {
   if (run.state === 'verified' && !restored) throw new StationError('TRUST', 'The standby report is missing a signed restore result.');
 }
 
-function findLatest(state, id) {
-  const record = state.findings.find((item) => item.payload.terms.id === id);
+function findLatest(state, id, step, predicate = () => true) {
+  const record = state.findings.find((item) => item.payload.terms.id === id && item.payload.terms.plan?.step === step && predicate(item));
   if (!record) return undefined;
   const visa = state.visas.find((entry) => recordDigest(entry) === record.payload.permit);
   if (!visa) throw new StationError('CHECKPOINT', 'The signed finding has no saved Visa.');
-  return { record, visa, result: verifyCapabilityFinding(record, visa).result };
+  const body = verifyCapabilityFinding(record, visa);
+  return { record, visa, body, result: body.result };
 }
 
-async function reserve(op, station, context, peer, candidate, offer, catalog) {
+async function reserve(op, station, context, peer, candidate, offer, catalog, plan, retryId) {
   const cp = context.checkpoint;
   const travel = localTravel(station);
   const authority = context.passport.recovery && await lighthouseRequest(
@@ -130,10 +159,12 @@ async function reserve(op, station, context, peer, candidate, offer, catalog) {
     travel, missionId: cp.missionId, capability: candidate.capability, input: candidate.input, offer,
     ...(authority ? { authority } : {}),
     ...(candidate.capability === RESTORE ? { catalog: catalog.record, catalogVisa: catalog.visa } : {}),
+    ...(plan ? { plan } : {}), ...(retryId ? { retryId } : {}),
   });
   const terms = requireVisa(visa, key);
   const granted = terms.capability;
-  const expected = { id: candidate.capability, missionId: cp.missionId, passport: recordDigest(travel.passport), input: candidate.input };
+  const expected = { id: candidate.capability, missionId: cp.missionId, passport: recordDigest(travel.passport), input: candidate.input,
+    ...(plan ? { plan } : {}) };
   const narrow = candidate.capability === RESTORE && candidate.input.report === 'record' && granted?.input?.report === 'checks'
     ? { ...expected, input: { ...expected.input, report: 'checks' } } : expected;
   if (terms.agentId !== cp.agentId || terms.senderPublicKey !== station.publicKeyB64 ||
@@ -141,6 +172,15 @@ async function reserve(op, station, context, peer, candidate, offer, catalog) {
     throw new StationError('VISA', 'The returned Visa changes this mission or action.');
   }
   return visa;
+}
+
+function settleStep(context, state, step, result, catalog) {
+  if (!step.id) return save(context, { ...state, outcome: step.mission.kind === 'restore' ? 'verified' : 'completed' }, 'complete');
+  const decision = {
+    id: step.id, state: 'complete', finding: result.body.permit, catalog: step.mission.kind === 'restore' ? catalog.body.permit : null,
+    outputs: deriveMissionOutputs(step.mission.kind, { finding: result.body, catalog: catalog?.result }),
+  };
+  return save(context, { ...state, decisions: [...state.decisions, decision] }, 'step-' + step.id);
 }
 
 async function advanceRouting(op, station, run, kind) {
@@ -157,10 +197,22 @@ async function advanceRouting(op, station, run, kind) {
       if (view.custodyHops?.some(({ payload }) => payload.type === 'custody-recovery' && payload.to === standbyKey)) {
         const standby = configuredPeer(profile, run.recovery.standby);
         if (cancelled) await requestOperator(op, standby, 'cancel-run', { id: run.id }).catch(() => {});
+        const retry = station.has('operator-retry.json') && readSlot(station, 'operator-retry');
+        const sent = station.has('operator-retry-forwarded.json') && readSlot(station, 'operator-retry-forwarded');
+        if (!cancelled && retry && retry.id !== sent?.id) {
+          await requestOperator(op, standby, 'retry-run', { id: run.id, retryId: retry.id });
+          saveSlot(station, 'operator-retry-forwarded', retry);
+        }
         const { run: recovered } = await requestOperator(op, standby, 'status', { id: run.id });
         if (recovered?.id === cp.missionId && recovered.agentId === cp.agentId &&
             recordDigest(recovered.passport) === recordDigest(localTravel(station).passport)) {
           verifyRecoveredStatus(recovered);
+          if (cp.capability?.plan && END_STATES.includes(recovered.state)) {
+            verifyMissionRecord(recovered.runRecord, {
+              stations: [...new Set([op.pin, ...run.peers.map(({ pin }) => pin)])],
+              lighthouses: [passport.recovery.pin],
+            });
+          }
           saveSlot(station, 'status', { ...recovered, authorityEpoch: view.epoch, recovered: true });
         }
         return;
@@ -207,30 +259,55 @@ async function advanceRouting(op, station, run, kind) {
     return;
   }
   if (cancelled) return save(context, { ...state, outcome: 'cancelled' }, 'cancelled');
-  if (state.mission.kind === 'search' && findLatest(state, SEARCH)) return save(context, { ...state, outcome: 'completed' }, 'complete');
-  if (state.findings.some((entry) => entry.payload.terms.id === RESTORE && entry.payload.result.status === 'restored')) {
-    return save(context, { ...state, outcome: 'verified' }, 'verified');
+  const definition = state.plan && verifyCheckpointDecisions(state, localTravel(station).passport, cp.missionId);
+  if (definition && state.decisions.length === definition.steps.length) return save(context, { ...state, outcome: 'completed' }, 'complete-plan');
+  const step = definition ? resolveMissionStep(definition, state.decisions.length, state.decisions) : { state: 'ready', mission: state.mission };
+  if (step.state === 'skipped') {
+    const decision = { id: step.id, state: 'skipped', outputs: {} };
+    return save(context, { ...state, decisions: [...state.decisions, decision] }, 'skip-' + step.id);
   }
+  if (step.state === 'blocked') throw new StationError('MISSION_BLOCKED', step.reason + ' Edit the inputs or condition and launch a new revision.');
+  const retry = state.plan && station.has('operator-retry.json') && readSlot(station, 'operator-retry');
+  if (retry && retry.id !== state.retry?.id) {
+    return save(context, { ...state, retry: { id: retry.id, step: step.id, offset: state.attempts.length } }, 'retry-' + retry.id);
+  }
+  const catalog = findLatest(state, CATALOG, step.id);
+  const { kind: action, input } = step.mission;
+  const result = action === 'catalog' ? catalog : action === 'search' ? findLatest(state, SEARCH, step.id)
+    : findLatest(state, RESTORE, step.id, (entry) => entry.payload.result.status === 'restored');
+  if (result) return settleStep(context, state, step, result, catalog);
   const peers = profile.peers.filter(({ pin }) => state.pins.includes(pin));
-  const offers = await acquireOffers(op, peers);
-  const catalog = findLatest(state, CATALOG);
+  const offers = await acquireOffers(op, peers, input.project);
+  const attempts = state.attempts.filter((entry, index) => entry.step === step.id &&
+    !(state.retry && state.retry.step === step.id && index < state.retry.offset && ['declined', 'offline', 'reclaimed', 'no-finding'].includes(entry.status)));
   const controller = await station.loadController(passport);
-  const candidate = controller.nextCapability({ offers, mission: state.mission, catalog: catalog?.result, attempts: state.attempts });
-  if (!candidate || state.attempts.length >= 64 || state.visas.length >= 15) {
+  const candidate = controller.nextCapability({ offers, mission: step.mission, catalog: catalog?.result, attempts });
+  const maxVisits = state.plan ? PLAN_VISITS : 15;
+  if (!candidate || state.attempts.length >= 64 || state.visas.length >= maxVisits) {
+    if (state.plan && state.attempts.length < 64 && state.visas.length < maxVisits) {
+      const needed = action === 'search' ? SEARCH : catalog ? RESTORE : CATALOG;
+      if (!offers.some(({ capabilities }) => capabilities.includes(needed)) ||
+          attempts.some(({ status }) => ['declined', 'offline'].includes(status))) {
+        throw new StationError('APPROVAL_REQUIRED', 'Check the paired Station and approve ' + needed + ' for this input, then retry this step.');
+      }
+    }
     if (!state.findings.length && !offers.length) throw new StationError('PEERS_UNAVAILABLE', 'Check the paired Bridge listeners, then retry.');
     if (!candidate && catalog?.result.backups.some((backup) => backup.copies.some((pin) =>
       state.pins.includes(pin) && !offers.some((offer) => offer.pin === pin) &&
-      !state.attempts.some((attempt) => attempt.pin === pin && attempt.target === backup.backupId)))) {
+      !attempts.some((attempt) => attempt.pin === pin && attempt.target === backup.backupId)))) {
       throw new StationError('REPLICA_UNAVAILABLE', 'An untried archive is offline. Restore its Bridge connection and retry this mission.');
     }
     return save(context, { ...state, outcome: 'unverified' }, 'exhausted');
   }
   try {
     const peer = peers.find(({ pin }) => pin === candidate.pin);
-    const visa = await reserve(op, station, context, peer, candidate, offers.find(({ pin }) => pin === peer.pin).offer, catalog);
+    const binding = step.id ? { digest: recordDigest(state.plan), step: step.id } : undefined;
+    const retryId = state.retry?.step === step.id ? state.retry?.id : undefined;
+    const visa = await reserve(op, station, context, peer, candidate, offers.find(({ pin }) => pin === peer.pin).offer, catalog, binding, retryId);
     held = { pin: candidate.pin, target: candidate.target, visa };
   } catch (error) {
-    const failure = { pin: candidate.pin, target: candidate.target, status: error.code === 'BRIDGE_OFFLINE' ? 'offline' : 'declined', code: errorCode(error) };
+    const failure = { pin: candidate.pin, target: candidate.target,
+      status: error.code === 'BRIDGE_OFFLINE' ? 'offline' : 'declined', code: errorCode(error), ...(step.id ? { step: step.id } : {}) };
     return save(context, { ...state, attempts: [...state.attempts, failure] }, 'declined');
   }
   return save(context, { ...state, pending: held, visas: [...state.visas, held.visa] }, 'approved');
@@ -259,7 +336,14 @@ export async function advanceOperatorRun(op, kind, id) {
       await advanceRouting(op, station, run, kind);
       const current = station.has('status.json') && readSlot(station, 'status');
       if (!standby && current?.recovered) return;
-      saveSlot(station, 'status', runView(op, station, run, standby));
+      const view = runView(op, station, run, standby);
+      if (view.plan && END_STATES.includes(view.state)) {
+        const cp = station.requireCheckpoint(station.loadPassport());
+        view.runRecord = station.has('operator-run-record.json') ? readSlot(station, 'operator-run-record') : await sealMissionRecord(station, cp);
+        if (!station.has('operator-run-record.json')) saveSlot(station, 'operator-run-record', view.runRecord);
+        view.authorityEpoch = view.runRecord.payload.authority?.payload.epoch ?? view.authorityEpoch;
+      }
+      saveSlot(station, 'status', view);
     } catch (error) {
       if (retryable.has(error.code) || (standby && !station.visit() && error.code === 'RECOVERY')) return;
       saveSlot(station, 'operator-error', { code: errorCode(error), message: error.message, at: new Date().toISOString() });
@@ -277,13 +361,27 @@ export function operatorHistory(op, onlyId) {
       const run = readSlot(station, 'run');
       const status = station.has('status.json') ? readSlot(station, 'status') : {
         id, agentId: run.agentId, state: kind === 'standbys' ? 'standby-approved' : 'queued', createdAt: run.createdAt,
+        ...(run.plan ? { planVersion: planSummary(run.plan) } : {}),
       };
-      const error = station.has('operator-error.json') ? readSlot(station, 'operator-error') : null;
-      const cancellation = station.has('operator-cancel.json') && !END_STATES.includes(status.state);
-      runs.push({ ...status, slot: kind, cancellation, ...(error ? { state: 'paused', error } : {}) });
+      runs.push({ ...runStatus(station, status), slot: kind });
     }
   }
   return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function runStatus(station, status) {
+  const error = station.has('operator-error.json') ? readSlot(station, 'operator-error') : null;
+  const cancellation = (status.cancellation || station.has('operator-cancel.json')) && !END_STATES.includes(status.state);
+  return { ...status, cancellation, ...(error ? { state: 'paused', error,
+    ...(status.steps ? { steps: status.steps.map((step) => step.state === 'running' ? { ...step, state: 'blocked' } : step) } : {}),
+  } : {}) };
+}
+
+export function readOperatorRunRecord(op, id) {
+  if (!id) throw new StationError('CONFIG', 'Supply the settled mission ID.');
+  const run = operatorHistory(op, id).find((entry) => entry.runRecord);
+  if (!run) throw new StationError('RUN_RECORD', 'Choose a settled mission builder run with a signed record.');
+  return run.runRecord;
 }
 
 export function operatorVisits(op) {
