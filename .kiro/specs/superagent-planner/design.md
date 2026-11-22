@@ -1,0 +1,13 @@
+# Goal-oriented planning design
+
+## Package and execution
+
+`compileAgentPlan({manifest, operation, facts, slots, actions, goal, output, costLimit})` returns the signed package inputs and an empty initial state. The `quickjs-planner-v1` manifest pins the generated controller with its typed action models. Facts and typed slots declare `mission` or `host` scope. Each action names a package command or delegation and declares cost, required facts, typed input bindings, expected observations and fields to save. The planner compares required scalar result fields with typed constants. Expected truth values exist only during search. Actual facts and slots come from the last committed signed turn. Required fields are bound from constants, launch input or observed slots with matching types.
+
+`findPlan({facts, goal, actions, maxSteps, maxCost, maxStates})` is a self-contained ESM function embeddable as source in QuickJS. `facts` and `goal` are maps of atom to boolean. `actions` is an array of `{id, cost, requires, effects}` with positive integer costs, boolean requirements and boolean or null effects. Null removes an observation. Unknown only satisfies an absent requirement. Search returns `{status: 'found', actions: [id, ...], cost}` or `{status: 'unreachable'|'limit', actions: [], cost: null}`. Search prefers lower cost and then fewer actions and uses input action order to break remaining ties. Count the initial search state toward `maxStates`. The caller validates inputs and supplies an upper bound of 256 states. Planning must preserve alternatives that use different numbers of turns to reach the same facts.
+
+A planner receives the effective scope and Station and authority revision identity as a digest, with a limited number of turns. The controller records the action it awaits in existing checkpoint state. A committed write action ID can run once in a mission. A write expires host observations unless it verifies them again. An unavailable prepared action can be dropped under changed authority before any effect or work order, using a checkpoint commit that is fenced by Lighthouse. A write exception can represent unfinished work. Existing effect recovery retains that work for reconciliation.
+
+## Goal selection
+
+Use existing pinned saved procedures. An exact goal uses local lookup. An optional expressly enabled interpretation takes bounded goal text and candidate identifiers and labels, then proposes a single existing planner procedure or asks the operator to clarify. Existing preview and launch decide execution. Model output is treated as an untrusted choice with no runtime permissions.
