@@ -6,6 +6,7 @@ import { requireApprovedRelease } from '../airport.js';
 import { recordDigest, verifyCustody } from '../custody.js';
 import { lighthouseRequest } from '../lighthouse-wire.js';
 import { requestOperator } from '../operator-peer.js';
+import { peerRecord } from '../operator-store.js';
 import { verifyRecoveryPlan } from '../recovery-policy.js';
 import { publicKeyFromWire, writeAtomic } from '../station.js';
 import { withStationLock } from '../station-lock.js';
@@ -56,6 +57,17 @@ export function verifyPlatformOffer(record, key, caller, query) {
   return proof;
 }
 
+async function discoverLocal(op, query) {
+  if (!op.platform && op.identity.has('operator-bridge.txt')) {
+    try {
+      return (await requestOperator(op, peerRecord(op), 'platform-discover', query)).offer;
+    } catch (error) {
+      if (error.code !== 'BRIDGE_OFFLINE') throw error;
+    }
+  }
+  return platformOffer(op, op.config(), op.pin, query);
+}
+
 export async function collectPlatformOffers(op, peers, query, { local = false } = {}) {
   const calls = peers.map(async (peer) => {
     try {
@@ -68,7 +80,7 @@ export async function collectPlatformOffers(op, peers, query, { local = false } 
   if (local) calls.push((async () => {
     const peer = { pin: op.pin, label: op.config().name, local: true };
     try {
-      const offer = await platformOffer(op, op.config(), op.pin, query);
+      const offer = await discoverLocal(op, query);
       return { peer, offer, ...verifyPlatformOffer(offer, op.identity.publicKey, op.pin, query) };
     } catch (error) {
       return { peer, declined: error.code ?? 'RESOURCE' };

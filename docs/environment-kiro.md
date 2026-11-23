@@ -13,3 +13,9 @@ superagent kiro-review-cancel --state-dir STATION_STATE --id WORK_ID
 ~~~
 
 Keep the signed work result with the patch review and test outcome. A resumed operator can inspect the original work ID. An interrupted turn remains marked for reconciliation and its credit reservation is retained. Reconcile the account's actual posted charges before releasing outstanding capacity. A reservation is an operator allocation. Kiro's own metering determines the charge.
+
+## Environment preview contributions
+
+Kiro work orders ENV-C01 and ENV-T02 ran on Claude Opus 5.5 through the signed-in CLI with the approved Ponytail guidance. ENV-C01 returned the Codex JSONL transport and 21 tests in `fc0d5d6`. Codex integrated the transport, tightened output and environment bounds, and wired the review into the console and CLI. The original 21 tests passed. The installed Windows console completed an actual subscription-backed review and replayed the same signed result under its original review ID.
+
+ENV-T02 proposed the loopback provider outage workload in `845fe7f`. Its original test failed because it did not initialize a real Station and used incompatible SDK calls. Codex adapted the fixture to the installed SDK. The adapted test exposed that CLI batch previews could miss models loaded by the running Station. The fixed preview reads the Station's signed live offer. The verified outage test leaves independent work intact and completes the recovered branch with one model-fixture invocation under the original Passport.

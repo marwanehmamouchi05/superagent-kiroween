@@ -52,7 +52,7 @@ function authenticate(op, action, request) {
   const key = publicKeyFromWire(request?.payload?.caller, 'ed25519');
   const pin = keyFingerprint(key);
   const config = op.config();
-  const peer = peerByPin(config, pin);
+  const peer = action === 'platform-discover' && pin === op.pin ? { pin } : peerByPin(config, pin);
   const body = verifySignedRecord(request, key);
   const age = Date.now() - Date.parse(body.issuedAt);
   if (body.type !== 'operator-request' || body.version !== 1 || body.action !== action ||
