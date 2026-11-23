@@ -11,6 +11,8 @@ export { scheduleStationBatch } from '../src/platform/batch-schedule.js';
 export { createMaintenanceHost, evaluateMaintenance, verifyMaintenanceFinding } from '../src/workspace/maintenance.js';
 export { defaultBudget } from '../src/platform/contracts.js';
 export { signAgentPackage, verifyAgentPackage, validatePackageManifest } from '../src/platform/packages.js';
+export { signSharedBundle, verifySharedBundle } from '../src/environment/share-bundle.js';
+export { verifyAutomationReceipt } from '../src/environment/automation.js';
 export { validateSchema, validateValue } from '../src/platform/schemas.js';
 export { operatorAction as stationAction, previewAgentGoal, startOperator as startStation } from '../src/operator-service.js';
 export { openOperator as openStationProfile, peerRecord as stationIdentity } from '../src/operator-store.js';

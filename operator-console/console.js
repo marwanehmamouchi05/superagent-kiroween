@@ -6,6 +6,7 @@ import { wireShell } from './shell.js';
 import { wireCreator } from './creator.js';
 import { wireAutomation } from './automation.js';
 import { wireConnections } from './connections.js';
+import { wireLibrary } from './library.js';
 
 const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
@@ -64,7 +65,7 @@ async function action(name, data, { quiet = false } = {}) {
       selected = result.id;
       shell.inspect('run', !matchMedia('(max-width: 55rem)').matches);
     }
-    if (!['workspace-list', 'project-read', 'project-context'].includes(name)) {
+    if (!['workspace-list', 'project-read', 'project-context', 'share-list'].includes(name)) {
       const message = ['launch', 'dot-launch', 'skill-launch'].includes(name) ? 'Mission queued.'
         : name === 'workspace-consult' ? 'Model response ready.'
           : name === 'project-handoff' ? 'Continuation ready.'
@@ -271,6 +272,7 @@ async function refresh() {
   try {
     const state = await api('/api/state');
     updateWorkspace(state);
+    updateLibrary(state.packages);
     const serialized = JSON.stringify(state);
     if (serialized !== lastState) {
       lastState = serialized;
@@ -337,6 +339,7 @@ const automation = wireAutomation({ request: (name, data) => api('/api/action', 
   button, report, text, enabled: Boolean(bearer) });
 wireConnections({ request: (name, data) => api('/api/action', { action: name, data }),
   button, report, text, enabled: Boolean(bearer) });
+const updateLibrary = wireLibrary({ action, button, report, text, enabled: Boolean(bearer) });
 const batchConsole = wireBatch({ action, button, report, text, openRun(id) {
   if (!snapshot?.runs.some((run) => run.id === id)) return report('Open this mission by ID through the CLI.');
   selected = id;

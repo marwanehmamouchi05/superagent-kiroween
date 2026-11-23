@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { openStationProfile, startStation, stationAction } from '../sdk/index.js';
+import { openStationProfile, signAgentPackage, signSharedBundle, startStation, stationAction, verifyAgentPackage } from '../sdk/index.js';
 import { verifyAutomationReceipt } from '../src/environment/automation.js';
 
 const { values } = parseArgs({ options: { playwright: { type: 'string' }, out: { type: 'string' }, channel: { type: 'string' } } });
@@ -96,9 +96,30 @@ try {
     assert.equal(overflow, false);
     viewports.push({ ...viewport, overflow });
   }
+  const empty = { type: 'object', properties: {}, required: [] };
+  const standalone = signAgentPackage({ privateKey: op.identity.privateKey, manifest: {
+    id: 'reference.order-audit', version: '1.0.0', title: 'Order audit', role: 'agent', runtime: 'quickjs-v1', checkpoint: 1,
+    operations: { check: { input: empty, output: empty } }, state: empty,
+    hosts: { app: null, cpu: 1, memoryMiB: 16, gpu: false, model: null, data: [] },
+    commands: {}, delegates: {}, limits: { turns: 4, scriptMs: 150 },
+  }, source: 'function main({state}) { return {type:"finish",state,output:{}}; }' });
+  const app = signSharedBundle(op.identity, { kind: 'app', id: 'audit-app', version: '1.0.0', title: 'Order review app',
+    author: 'Verification fixture', license: 'MIT', entry: { ref: verifyAgentPackage(standalone).ref, operation: 'check' },
+  }, [standalone]);
+  await page.getByRole('button', { name: 'SuperAgents', exact: true }).click();
+  const importForm = page.locator('#library-import');
+  await importForm.getByLabel('Signed SuperAgent or app bundle').setInputFiles({ name: 'signed-order-review.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(app)) });
+  await importForm.getByLabel('Verified publisher fingerprint').fill(op.pin);
+  await page.getByRole('button', { name: 'Inspect bundle' }).click();
+  await page.getByRole('button', { name: 'Install reviewed bundle' }).click();
+  await page.locator('#library-catalog').getByText('Order review app', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  await page.getByRole('heading', { name: 'Coding environments', exact: true }).waitFor();
+  await page.locator('#connections-coding').getByText('Codex', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   const evidence = { verified: true, browser: browser.version(), platform: process.platform, modelCalls: 0,
-    writes, runId: run.id, result: served[1], viewports };
+    writes, runId: run.id, result: served[1], viewports, bundleInstalled: true, connectionsOpened: true };
   fs.writeFileSync(path.resolve(values.out), JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   console.log(JSON.stringify(evidence));
 } finally {

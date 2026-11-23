@@ -23,6 +23,7 @@
       <nav class="sidebar-nav" aria-label="Tools">
         <button type="button" data-view="dots"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Dots</button>
         <button type="button" data-view="creator"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Creator</button>
+        <button type="button" data-view="library"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>SuperAgents</button>
         <button type="button" data-view="automation"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>Automation</button>
         <button type="button" data-view="connections"><span class="nav-glyph glyph-airport" aria-hidden="true"></span>Connections</button>
         <button type="button" data-view="missions"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>Missions</button>
@@ -147,6 +148,26 @@
             <button type="submit" class="secondary">Check build</button>
           </form>
           <div class="workspace-review" id="creator-result" aria-live="polite" hidden></div>
+        </section>
+      </section>
+      <section class="page page-columns" data-page="library" aria-label="SuperAgents" hidden>
+        <section class="panel" aria-labelledby="library-installed-title">
+          <h2 id="library-installed-title">Installed packages</h2>
+          <ul class="dot-list" id="library-packages"></ul>
+          <button class="secondary" type="button" data-view="creator">Create a SuperAgent</button>
+        </section>
+        <section class="panel" aria-labelledby="library-share-title">
+          <h2 id="library-share-title">Import a private bundle</h2>
+          <form id="library-import" class="stack">
+            <label>Signed SuperAgent or app bundle<input name="bundle" type="file" accept=".json,application/json" required></label>
+            <label>Verified publisher fingerprint<input name="publisher" required maxlength="64" pattern="[a-f0-9]{64}"></label>
+            <button type="submit" class="primary">Inspect bundle</button>
+          </form>
+          <div id="library-review" class="workspace-review" aria-live="polite" hidden></div>
+        </section>
+        <section class="panel" aria-labelledby="library-catalog-title">
+          <h2 id="library-catalog-title">Private catalog</h2>
+          <ul class="dot-list" id="library-catalog"></ul>
         </section>
       </section>
       <section class="page page-columns" data-page="connections" aria-label="Connections" hidden>

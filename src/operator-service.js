@@ -34,6 +34,7 @@ import { stationKiroBudget } from './environment/kiro-budget.js';
 import { advanceAutomations, automationAction } from './environment/automation.js';
 import { listModelConnections, modelConnectionAction, savedModelProviders, stationModelProvider } from './environment/model-connections.js';
 import { savedCodexConnection } from './environment/codex-connection.js';
+import { sharingAction } from './environment/sharing.js';
 
 export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('creator-')) return creatorAction(root, action, data);
@@ -44,6 +45,7 @@ export async function operatorAction(root, action, data = {}, options = {}) {
   if (action === 'kiro-budget-status') return stationKiroBudget(root);
   if (action === 'kiro-budget-update') return stationKiroBudget(root, data);
   if (action.startsWith('automation-')) return automationAction(root, action, data);
+  if (action.startsWith('share-')) return sharingAction(root, action, data);
   if (['model-save', 'model-disconnect', 'model-connections', 'model-test'].includes(action)) {
     return modelConnectionAction(openOperator(root), action, data);
   }
@@ -194,6 +196,7 @@ async function startAirport(op, root, {
     ['/creator.js', ['creator.js', 'text/javascript']],
     ['/automation.js', ['automation.js', 'text/javascript']],
     ['/connections.js', ['connections.js', 'text/javascript']],
+    ['/library.js', ['library.js', 'text/javascript']],
     ['/shell.js', ['shell.js', 'text/javascript']],
   ]);
   let consoleOrigin;
