@@ -17,6 +17,7 @@ const finalStates = new Set(['completed', 'failed', 'cancelled']);
 const maxRecordBytes = 512 * 1024;
 const archiveLimit = 40;
 const verifiedReceipts = new WeakMap();
+const finishedChildren = new WeakMap();
 
 const directory = (op, type) => path.join(op.storage, 'batches', type);
 const fail = (code, message) => { throw platformError(code, message); };
@@ -79,9 +80,25 @@ function receiptFor(op, saved, view, job) {
   return digest;
 }
 
+function terminalStamp(root) {
+  const run = path.join(root, 'run.json');
+  const status = path.join(root, 'status.json');
+  if (!fs.existsSync(status) || fs.existsSync(path.join(root, 'operator-error.json')) ||
+      fs.existsSync(path.join(root, 'operator-wait.json'))) return;
+  if ([run, status].some((file) => fs.statSync(file).size > maxRecordBytes)) return;
+  return recordDigest([fs.readFileSync(run, 'utf8'), fs.readFileSync(status, 'utf8')]);
+}
+
 function inspectRun(op, batch, job) {
-  const file = path.join(slotPath(op, 'runs', job.missionId), 'run.json');
-  if (!fs.existsSync(file)) return;
+  const root = slotPath(op, 'runs', job.missionId);
+  if (!fs.existsSync(path.join(root, 'run.json'))) return;
+  let cache = finishedChildren.get(op);
+  if (!cache) { cache = new Map(); finishedChildren.set(op, cache); }
+  const stamp = terminalStamp(root);
+  const jobDigest = recordDigest([batch.id, job]);
+  const cached = cache.get(job.missionId);
+  if (stamp && cached?.stamp === stamp && cached.jobDigest === jobDigest) return cached.row;
+  cache.delete(job.missionId);
   const saved = readSlot(openSlot(op, 'runs', job.missionId, op.config().folder), 'run');
   if (!same(saved.workspace?.batch ?? null, assignment(batch, job)) || saved.kind !== 'agent' ||
       !same(saved.input, job.request.input) || saved.protected !== job.request.protected) {
@@ -96,6 +113,10 @@ function inspectRun(op, batch, job) {
     catch { /* Unverified evidence keeps dependents blocked. */ }
   }
   if (row.state === 'completed' && !row.receipt) row.message = 'The signed run evidence failed verification.';
+  if (row.receipt && stamp && stamp === terminalStamp(root)) {
+    if (cache.size >= 1024) cache.delete(cache.keys().next().value);
+    cache.set(job.missionId, { stamp, jobDigest, row });
+  }
   return row;
 }
 

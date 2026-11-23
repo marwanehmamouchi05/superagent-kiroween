@@ -5,6 +5,7 @@ import { wireWorkspace } from './workspace.js';
 import { wireShell } from './shell.js';
 import { wireCreator } from './creator.js';
 import { wireAutomation } from './automation.js';
+import { wireConnections } from './connections.js';
 
 const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
@@ -333,6 +334,8 @@ const updatePlatform = wirePlatform({ action, report, text });
 const shell = wireShell();
 wireCreator({ action, button, report, text });
 const automation = wireAutomation({ request: (name, data) => api('/api/action', { action: name, data }),
+  button, report, text, enabled: Boolean(bearer) });
+wireConnections({ request: (name, data) => api('/api/action', { action: name, data }),
   button, report, text, enabled: Boolean(bearer) });
 const batchConsole = wireBatch({ action, button, report, text, openRun(id) {
   if (!snapshot?.runs.some((run) => run.id === id)) return report('Open this mission by ID through the CLI.');

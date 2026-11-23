@@ -31,6 +31,7 @@ import { createMaintenanceHost, evaluateMaintenance, verifyMaintenanceFinding } 
 import { createLocalSemanticRanker } from './environment/semantic-provider.js';
 import { verifyAutomationReceipt } from './environment/automation.js';
 import { kiroReviewStatus, requestKiroReviewCancellation, runKiroReview, verifyKiroConnection } from './environment/kiro-work.js';
+import { verifyCodexConnection } from './environment/codex-connection.js';
 
 const help = `SuperAgent operator
 
@@ -56,6 +57,8 @@ const help = `SuperAgent operator
   project-context | project-handoff --file <request.json> [--semantic-profile <local-minilm.json>]
   kiro-budget-status | kiro-budget-update --file <approved-credit-reading-or-event.json>
   kiro-probe --file <kiro-profile.json>
+  codex-probe --file <codex-profile.json>
+  model-connections | model-save | model-test | model-disconnect --file <model-profile-or-request.json>
   kiro-review --file <approved-review.json> | kiro-review-status | kiro-review-cancel --id <work-id>
   automation-list | automation-run --id <run-id>
   automation-account-approve | automation-account-revoke | automation-account-test --file <account-request.json>
@@ -252,9 +255,13 @@ try {
   else if (command === 'kiro-budget-status') print(await operatorAction(root, command));
   else if (command === 'kiro-budget-update') print(await operatorAction(root, command, readRecord(values.file)));
   else if (command === 'kiro-probe') print(await verifyKiroConnection(root, readRecord(values.file)));
+  else if (command === 'codex-probe') print(await verifyCodexConnection(root, readRecord(values.file)));
   else if (command === 'kiro-review') print(await runKiroReview(root, readRecord(values.file)));
   else if (command === 'kiro-review-status') print(await kiroReviewStatus(root, values.id));
   else if (command === 'kiro-review-cancel') print(requestKiroReviewCancellation(root, values.id));
+  else if (['model-connections', 'model-save', 'model-test', 'model-disconnect'].includes(command)) {
+    print(await operatorAction(root, command, values.file ? readRecord(values.file) : {}));
+  }
   else if (command.startsWith('automation-')) {
     const input = values.file ? readRecord(values.file) : values.id ? { id: values.id } : {};
     const result = await operatorAction(root, command, input);

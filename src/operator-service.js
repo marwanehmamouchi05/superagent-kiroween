@@ -20,7 +20,6 @@ import {
 import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { acquireStationLock, withStationLock } from './station-lock.js';
 import { createHostRuntime, installedPackage, liveResources, packageInventory } from './platform/store.js';
-import { createModelProvider } from './platform/model-provider.js';
 import { isId, isSlug } from './platform/contracts.js';
 import { selectAgentGoal } from './platform/goal-selection.js';
 import { PLANNER_RUNTIME } from './platform/packages.js';
@@ -33,6 +32,8 @@ import { createCreatorHost } from './creator/workbench.js';
 import { createLocalSemanticRanker } from './environment/semantic-provider.js';
 import { stationKiroBudget } from './environment/kiro-budget.js';
 import { advanceAutomations, automationAction } from './environment/automation.js';
+import { listModelConnections, modelConnectionAction, savedModelProviders, stationModelProvider } from './environment/model-connections.js';
+import { savedCodexConnection } from './environment/codex-connection.js';
 
 export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('creator-')) return creatorAction(root, action, data);
@@ -43,6 +44,9 @@ export async function operatorAction(root, action, data = {}, options = {}) {
   if (action === 'kiro-budget-status') return stationKiroBudget(root);
   if (action === 'kiro-budget-update') return stationKiroBudget(root, data);
   if (action.startsWith('automation-')) return automationAction(root, action, data);
+  if (['model-save', 'model-disconnect', 'model-connections', 'model-test'].includes(action)) {
+    return modelConnectionAction(openOperator(root), action, data);
+  }
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
   if (action === 'goal-preview') return previewAgentGoal(root, data);
   if (action === 'procedure-preview') {
@@ -167,7 +171,7 @@ async function startAirport(op, root, {
     throw new StationError('CONFIG', 'Use a loopback Bridge or supply a TLS key and certificate for a remote bind.');
   }
   const tls = cert ? { cert: fs.readFileSync(cert), key: fs.readFileSync(key) } : undefined;
-  op.platform = createHostRuntime({ applications, models });
+  op.platform = createHostRuntime({ applications, models: savedModelProviders(op, models) });
   const bridge = createBridgeInboxServer({ tls, stations: new Map([[op.pin, {
     publicKey: op.identity.publicKeyB64, sign: (payload) => op.identity.sign(payload),
     receive: (request) => receiveOperatorCapsule(op, request),
@@ -189,6 +193,7 @@ async function startAirport(op, root, {
     ['/conversation.js', ['conversation.js', 'text/javascript']],
     ['/creator.js', ['creator.js', 'text/javascript']],
     ['/automation.js', ['automation.js', 'text/javascript']],
+    ['/connections.js', ['connections.js', 'text/javascript']],
     ['/shell.js', ['shell.js', 'text/javascript']],
   ]);
   let consoleOrigin;
@@ -247,9 +252,15 @@ async function startAirport(op, root, {
         if (action.startsWith('creator-')) return json(res, 200, await creatorAction(root, action, data, op.platform));
         if (action === 'assistant-grant') return json(res, 403, { error: 'Save assistant credentials through the local CLI.' });
         if (action === 'batch-preview') return json(res, 200, await previewWorkspaceBatch(op, data));
+        if (action === 'connections-list') return json(res, 200, { models: listModelConnections(op),
+          active: [...op.platform.models.values()].map(({ id, digest }) => ({ id, digest })),
+          codex: savedCodexConnection(op), kiro: await stationKiroBudget(root) });
+        if (['model-save', 'model-disconnect', 'model-test'].includes(action)) {
+          return json(res, 200, await modelConnectionAction(op, action, data));
+        }
         if (action === 'model-connect') {
           if (!isSlug(data.id)) throw new StationError('MODEL_CONFIG', 'Choose a model ID.');
-          const provider = createModelProvider(data, { receiptDir: path.join(op.storage, 'model-receipts', data.id) });
+          const provider = stationModelProvider(op, data);
           const prior = op.platform.models.get(provider.id);
           if (!prior && op.platform.models.size >= 8) throw new StationError('MODEL_CONFIG', 'A Station supports up to eight active models.');
           if (prior && prior.digest !== provider.digest) {
@@ -320,6 +331,7 @@ async function startAirport(op, root, {
   let automating;
   let closing = false;
   const runWarnings = new Map();
+  const settledRuns = new Set();
   const timer = setInterval(() => {
     if (!closing && !automating) {
       automating = advanceAutomations(op).catch((error) => {
@@ -352,8 +364,12 @@ async function startAirport(op, root, {
         for (const id of slotIds(op, kind)) {
           if (closing) return;
           const key = kind + '/' + id;
+          if (settledRuns.has(key)) continue;
           try {
-            await advanceOperatorRun(op, kind, id);
+            if (await advanceOperatorRun(op, kind, id)) {
+              if (settledRuns.size >= 4096) settledRuns.delete(settledRuns.values().next().value);
+              settledRuns.add(key);
+            }
             runWarnings.delete(key);
           } catch (error) {
             if (error.code === 'BUSY') continue;

@@ -410,18 +410,22 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     if (!el('compose-send').disabled) composer.requestSubmit();
   });
 
-  connect.elements.provider.addEventListener('change', () => {
+  function updateConnectionFields() {
     const local = connect.elements.provider.value === 'llama';
     el('model-local').hidden = !local;
-    el('model-credential').hidden = local;
+    el('model-credential').hidden = local || connect.elements.remember.checked;
+    el('model-credential-reference').hidden = local || !connect.elements.remember.checked;
     connect.elements.apiKey.value = '';
-  });
+  }
+  connect.elements.provider.addEventListener('change', updateConnectionFields);
+  connect.elements.remember.addEventListener('change', updateConnectionFields);
   connect.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const { provider, id, model, endpoint, weights, apiKey } = values(connect);
+    const { provider, id, model, endpoint, weights, apiKey, keyEnvironment } = values(connect);
     connect.elements.apiKey.value = '';
-    const result = await action('model-connect', { id, provider, model, ...(provider === 'llama'
-      ? { endpoint, weights, chatTemplate: true } : apiKey ? { apiKey } : {}) });
+    const remember = connect.elements.remember.checked;
+    const result = await action(remember ? 'model-save' : 'model-connect', { id, provider, model, ...(provider === 'llama'
+      ? { endpoint, weights, chatTemplate: true } : remember && keyEnvironment ? { keyEnvironment } : !remember && apiKey ? { apiKey } : {}) });
     if (!result) return;
     if (![...composer.elements.model.options].some(({ value }) => value === result.id)) {
       composer.elements.model.add(new Option(result.id, result.id));
@@ -429,8 +433,9 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     composer.elements.model.value = result.id;
     composer.elements.purpose.value = 'ask';
     el('model-settings').close();
-    shell.show('chat');
     updateComposer();
+    if (!document.querySelector('[data-page="connections"]').hidden) return;
+    shell.show('chat');
     prompt.focus();
   });
   el('project-decision').addEventListener('submit', async (event) => {

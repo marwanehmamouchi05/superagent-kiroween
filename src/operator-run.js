@@ -347,7 +347,7 @@ export async function advanceOperatorRun(op, kind, id) {
     const station = openSlot(op, kind, id, run.folder);
     const standby = kind === 'standbys';
     const saved = station.has('status.json') && readSlot(station, 'status');
-    if (saved && END_STATES.includes(saved.state)) return;
+    if (saved && END_STATES.includes(saved.state)) return true;
     try {
       if (run.workspace?.batch && !station.has('operator-cancel.json')) {
         const cancellation = readBatchCancellation(op, run.workspace.batch.id);
@@ -368,7 +368,7 @@ export async function advanceOperatorRun(op, kind, id) {
       } else if (!standby && !station.has('checkpoint.json')) {
         if (station.has('operator-cancel.json')) {
           saveSlot(station, 'status', { id, agentId: run.agentId, state: 'cancelled', createdAt: run.createdAt });
-          return;
+          return true;
         }
         await initialize(op, station, run);
       }
@@ -385,6 +385,7 @@ export async function advanceOperatorRun(op, kind, id) {
         view.authorityEpoch = view.runRecord.payload.authority?.payload.epoch ?? view.authorityEpoch;
       }
       saveSlot(station, 'status', view);
+      return END_STATES.includes(view.state);
     } catch (error) {
       if (error.code === 'WAITING_STATION') {
         saveSlot(station, 'operator-wait', { code: error.code, message: error.message, at: new Date().toISOString(),

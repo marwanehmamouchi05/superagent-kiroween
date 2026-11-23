@@ -131,6 +131,15 @@ export function createAnthropicProvider({ id, model, apiKey = process.env.ANTHRO
   }
   return {
     id, digest, bytes: 0, probe: async () => ({ loaded: true, digest, accelerator: 'remote', verified: false }),
+    async testConnection() {
+      let response;
+      try { response = await fetchImpl('https://api.anthropic.com/v1/models/' + encodeURIComponent(model), {
+        method: 'GET', redirect: 'error', headers, signal: AbortSignal.timeout(10000),
+      }); } catch { throw platformError('MODEL_OFFLINE', 'The approved Anthropic provider is unavailable.'); }
+      await response.body?.cancel().catch(() => {});
+      if (!response.ok) throw platformError('MODEL_HTTP', `Anthropic returned HTTP ${response.status}.`);
+      return { verified: true, modelCalls: 0 };
+    },
     async countTokens(prompt) {
       const { body } = makeBody(model, prefix, prompt, false);
       const response = await post(API + '/count_tokens', body);

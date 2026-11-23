@@ -24,6 +24,7 @@
         <button type="button" data-view="dots"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Dots</button>
         <button type="button" data-view="creator"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Creator</button>
         <button type="button" data-view="automation"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>Automation</button>
+        <button type="button" data-view="connections"><span class="nav-glyph glyph-airport" aria-hidden="true"></span>Connections</button>
         <button type="button" data-view="missions"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>Missions</button>
         <button type="button" data-view="airport"><span class="nav-glyph glyph-airport" aria-hidden="true"></span>Airport</button>
         <button type="button" data-view="activity"><span class="nav-glyph glyph-activity" aria-hidden="true"></span>Activity</button>
@@ -146,6 +147,17 @@
             <button type="submit" class="secondary">Check build</button>
           </form>
           <div class="workspace-review" id="creator-result" aria-live="polite" hidden></div>
+        </section>
+      </section>
+      <section class="page page-columns" data-page="connections" aria-label="Connections" hidden>
+        <section class="panel" aria-labelledby="connections-models-title">
+          <h2 id="connections-models-title">Models</h2>
+          <ul id="connections-models" class="dot-list"></ul>
+          <button class="secondary" type="button" data-dialog="model-settings">Add model</button>
+        </section>
+        <section class="panel" aria-labelledby="connections-coding-title">
+          <h2 id="connections-coding-title">Coding environments</h2>
+          <ul class="dot-list" id="connections-coding"></ul>
         </section>
       </section>
       <section class="page page-columns" data-page="automation" aria-label="Automation" hidden>
@@ -473,6 +485,8 @@
         <label>Model weights SHA-256<input name="weights" maxlength="64"></label>
       </div>
       <label id="model-credential" hidden>API key for this session<input name="apiKey" type="password" autocomplete="off"></label>
+      <label><input type="checkbox" name="remember"> Save profile on this Station</label>
+      <label id="model-credential-reference" hidden>Station credential variable<input name="keyEnvironment" autocomplete="off" placeholder="SUPERAGENT_MODEL_API_KEY"></label>
       <p class="failure dialog-error" role="status" hidden></p>
       <div class="actions"><button type="submit">Connect model</button></div>
     </form>

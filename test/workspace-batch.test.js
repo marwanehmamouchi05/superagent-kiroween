@@ -8,7 +8,8 @@ import test from 'node:test';
 import { exportRun, openStationProfile, signAgentPackage, startStation, stationAction,
   stationHistory, stationIdentity, verifyAgentPackage, verifyRun } from '../sdk/index.js';
 import { previewWorkspaceBatch } from '../src/workspace/batch.js';
-import { advanceWorkspaceBatches } from '../src/workspace/batch-execution.js';
+import { advanceWorkspaceBatches, listWorkspaceBatches } from '../src/workspace/batch-execution.js';
+import { openSlot, readSlot, saveSlot } from '../src/operator-store.js';
 
 const port = (service) => Number(new URL(service.origin).port);
 const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
@@ -142,6 +143,24 @@ test('launch rejects changed or stale approvals and a cancelled queued batch nev
   assert.equal((await home.action('batch-status', { id: launched.id })).state, 'cancelled');
   const replay = await home.action('batch-launch', { ...input, approval });
   assert.deepEqual(replay.jobs.map(({ missionId }) => missionId), launched.jobs.map(({ missionId }) => missionId));
+});
+
+test('a changed signed status invalidates a cached batch finding', { timeout: 20000 }, async (t) => {
+  const { home, reviewer, input, preview } = await fixture(t);
+  const { approval } = (await preview()).payload;
+  await reviewer.service.close();
+  const launched = await home.action('batch-launch', { ...input, approval });
+  const op = home.service.op;
+  const read = () => listWorkspaceBatches(op).find(({ id }) => id === launched.id);
+  await until(read, ({ jobs }) => jobs[0].state === 'completed', 'First checked finding completed');
+  await home.service.close();
+  assert.equal(read().jobs[0].state, 'completed');
+  const station = openSlot(op, 'runs', launched.jobs[0].missionId, op.config().folder);
+  const status = readSlot(station, 'status');
+  status.runRecord.payload.run.result.output.name = 'changed';
+  saveSlot(station, 'status', status);
+  assert.equal(read().jobs[0].state, 'failed');
+  assert.equal(read().jobs[0].code, 'RUN_EVIDENCE');
 });
 
 test('revoked pairing delays dispatch and cancellation settles a waiting child without launching its dependent', { timeout: 18000 }, async (t) => {

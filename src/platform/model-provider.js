@@ -152,6 +152,13 @@ export function createModelProvider(config, { environment = process.env, fetchIm
   };
   return {
     id, digest, bytes: 0,
+    async testConnection() {
+      const result = await post(local ? '/health' : `/v1/models/${encodeURIComponent(model)}`);
+      if (local ? result.status !== 'ok' : result.id !== model) {
+        throw platformError('MODEL_RESPONSE', 'The approved model was unavailable during the connection check.');
+      }
+      return { verified: true, modelCalls: 0 };
+    },
     async probe() {
       if (local) {
         const health = await post('/health').catch(() => null);
