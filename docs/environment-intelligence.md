@@ -21,6 +21,12 @@ The Windows source baseline passed 350 tests with one platform-only skip. In an 
 
 The native Kiro IDE ran Claude Opus 5.5 for the relevance module and focused tests. Codex independently checked the scores and corrected one test constant to its documented value of ln(2) × 22/31. The implementation and evaluation inputs retain their original expected behavior.
 
+On the clean `1.4.0-foundation.1` package, Windows passed 370 tests with one platform skip. Ubuntu initially passed 369 with two recovery timeouts during concurrent validation. The two affected test files passed all five checks in a separate run. The full records preserve both results. Node.js 24.19.0 ran on Windows 11 and the Ubuntu 24.04.5 VirtualBox guest.
+
+Installed Creator learned a recipe with one local Qwen call using 129 input and 24 output tokens. It then completed held-out work using the approved recipe with zero model calls. The standalone model-free recovery check stopped the Ubuntu Station after its committed build checkpoint. The Windows standby completed the original mission, the restarted Ubuntu Station was fenced, and offline verification accepted the signed result with one recovery hop. Windows hosted the owner, standby, and Lighthouse. The guest shared the same laptop's power supply.
+
+Kiro also wrote the signed continuation retry logic and ten focused tests in ENV-I03, integrated in `0477d2e`. Kiro's ACP transport and tests in ENV-I02 were preserved at `7d9d0f7` and integrated in `ea06be2`. The live CLI review ENV-I04 diagnosed the delayed rejection fixture. The integration passed 67 transport, budget and continuation checks on Windows. The independent evidence for test failures, fixes, native Kiro edits and the live review is retained with the private release artifacts.
+
 Run these checks from the installed package directory. Use a new output name for each benchmark.
 
 ~~~text

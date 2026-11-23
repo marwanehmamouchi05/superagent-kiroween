@@ -26,7 +26,7 @@ function oauthEnvironment() {
 async function checkProfile(op, input) {
   if (typeof input.executable !== 'string' || !path.isAbsolute(input.executable) ||
       !/^kiro-cli(?:\.exe)?$/i.test(path.basename(input.executable)) || typeof input.model !== 'string' ||
-      !/^[a-z0-9-]{1,80}$/.test(input.model)) fail('Supply the absolute Kiro CLI path and exact model ID.');
+      !/^[a-z0-9][a-z0-9.-]{0,79}$/.test(input.model)) fail('Supply the absolute Kiro CLI path and exact model ID.');
   const home = path.join(op.storage, 'kiro');
   const cwd = path.join(home, 'review');
   fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });

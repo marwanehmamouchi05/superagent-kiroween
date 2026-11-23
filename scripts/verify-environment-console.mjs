@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import { createServer } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { openStationProfile, startStation, stationAction } from '../sdk/index.js';
+import { verifyAutomationReceipt } from '../src/environment/automation.js';
+
+const { values } = parseArgs({ options: { playwright: { type: 'string' }, out: { type: 'string' }, channel: { type: 'string' } } });
+if (!values.playwright || !values.out) throw Error('Supply the installed Playwright module path and a new evidence path.');
+const { chromium } = await import(pathToFileURL(path.resolve(values.playwright)));
+const temp = fs.realpathSync(os.tmpdir());
+const root = fs.mkdtempSync(path.join(temp, 'superagent-console-verification-'));
+const op = openStationProfile(root, { init: 'Installed Environment verification' });
+const sourceToken = 'verify-source-bearer';
+const targetToken = 'verify-destination-bearer';
+process.env.SUPERAGENT_ACCOUNT_BROWSER_SOURCE = sourceToken;
+process.env.SUPERAGENT_ACCOUNT_BROWSER_DESTINATION = targetToken;
+const schema = { order: { type: 'string', maxLength: 64 } };
+const served = [{ order: 'accepted', private: 'unapproved fixture value' }, null];
+let writes = 0;
+const servers = [];
+let service;
+let browser;
+try {
+  for (const [index, token] of [sourceToken, targetToken].entries()) {
+    const server = createServer(async (req, res) => {
+      if (req.headers.authorization !== 'Bearer ' + token) return res.writeHead(403).end();
+      if (req.url !== '/orders/order-1') return res.writeHead(404).end();
+      if (req.method === 'GET' && served[index]) {
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(served[index]));
+      }
+      if (req.method === 'GET') return res.writeHead(404).end();
+      if (req.method !== 'PUT' || index !== 1 || req.headers['if-none-match'] !== '*') return res.writeHead(403).end();
+      if (served[index]) return res.writeHead(412).end();
+      const body = [];
+      for await (const part of req) body.push(part);
+      served[index] = JSON.parse(Buffer.concat(body));
+      writes++;
+      return res.writeHead(201).end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    servers.push(server);
+  }
+  service = await startStation(root, { port: 0, consolePort: 0 });
+  const link = fs.readFileSync(op.identity.file('operator-link.txt'), 'utf8').trim();
+  browser = await chromium.launch({ ...(values.channel ? { channel: values.channel } : {}), headless: true,
+    args: ['--disable-background-networking'] });
+  const page = await browser.newPage({ viewport: { width: 1400, height: 850 } });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(link);
+  await page.getByRole('button', { name: 'Automation', exact: true }).click();
+  await page.getByText('Approve an account', { exact: true }).click();
+  const account = page.locator('#automation-account');
+  for (const [index, title] of ['Sales source', 'Order ledger'].entries()) {
+    const confirmation = page.waitForResponse((response) => response.url().endsWith('/api/action') &&
+      response.request().postDataJSON()?.action === 'automation-account-approve');
+    await account.getByLabel('Account name').fill(title);
+    await account.getByLabel('Account ID').fill(index ? 'ledger' : 'sales');
+    await account.getByLabel('Allowed operation').selectOption(index ? 'create' : 'read');
+    await account.getByLabel('Collection URL').fill(`http://127.0.0.1:${servers[index].address().port}/orders`);
+    await account.getByLabel('Station credential variable').fill('SUPERAGENT_ACCOUNT_BROWSER_' + (index ? 'DESTINATION' : 'SOURCE'));
+    await account.getByLabel('Approved field schemas').fill(JSON.stringify(schema));
+    await account.getByRole('button', { name: 'Approve account' }).click();
+    assert.equal((await confirmation).status(), 200);
+  }
+  const workflow = page.locator('#automation-plan');
+  await workflow.getByLabel('Workflow name').fill('Copy approved order');
+  await workflow.getByLabel('Workflow ID').fill('copy-order');
+  await workflow.getByLabel('Read from').selectOption('sales');
+  await workflow.getByLabel('Copy to').selectOption('ledger');
+  await workflow.getByLabel('Record key').fill('order-1');
+  await workflow.getByRole('checkbox', { name: 'order', exact: true }).check();
+  await workflow.getByRole('button', { name: 'Review workflow' }).click();
+  await page.getByRole('button', { name: 'Approve revision' }).click();
+  await page.getByRole('button', { name: 'Run now' }).click();
+  await page.locator('#automation-history').getByText(/completed · 2 steps/).waitFor({ timeout: 15000 });
+  const [run] = (await stationAction(root, 'automation-list')).runs;
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Receipt', exact: true }).click()]);
+  const receipt = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
+  const verified = verifyAutomationReceipt(receipt, op.pin);
+  assert.equal(verified.run.id, run.id);
+  assert.equal(verified.modelCalls, 0);
+  assert.equal(writes, 1);
+  assert.deepEqual(served[1], { order: 'accepted' });
+  assert.ok(!JSON.stringify(receipt).includes('unapproved fixture value'));
+  const viewports = [];
+  for (const viewport of [{ width: 1400, height: 850 }, { width: 1024, height: 760 }]) {
+    await page.setViewportSize(viewport);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    assert.equal(overflow, false);
+    viewports.push({ ...viewport, overflow });
+  }
+  assert.deepEqual(errors, []);
+  const evidence = { verified: true, browser: browser.version(), platform: process.platform, modelCalls: 0,
+    writes, runId: run.id, result: served[1], viewports };
+  fs.writeFileSync(path.resolve(values.out), JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  console.log(JSON.stringify(evidence));
+} finally {
+  await browser?.close();
+  await service?.close();
+  await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); })));
+  const safe = fs.realpathSync(root);
+  if (path.dirname(safe) === temp && path.basename(safe).startsWith('superagent-console-verification-')) {
+    fs.rmSync(safe, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
