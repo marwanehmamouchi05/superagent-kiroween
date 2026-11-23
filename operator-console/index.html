@@ -138,6 +138,27 @@
             </fieldset>
           </form>
         </section>
+
+        <section class="panel" aria-labelledby="batch-title">
+          <h2 id="batch-title">Batches</h2>
+          <form id="batch-editor">
+            <label>Batch name<input name="name" maxlength="80" placeholder="Agent batch"></label>
+            <div class="schedule plan-add">
+              <label>Approved Dot<select id="batch-dot"></select></label>
+              <button id="batch-add" type="button" class="secondary">Add job</button>
+            </div>
+            <ol id="batch-draft" class="items"></ol>
+            <div class="actions">
+              <button type="submit" class="secondary" id="batch-preview">Review placement</button>
+              <button type="button" id="batch-launch" disabled>Approve and launch</button>
+            </div>
+          </form>
+          <section id="batch-placement" aria-live="polite" hidden></section>
+          <div class="batch-history">
+            <label>Saved batch<select id="batch-picker"></select></label>
+            <div id="batch-result" hidden></div>
+          </div>
+        </section>
         <section class="panel" aria-labelledby="procedure-title">
           <h2 id="procedure-title">Saved procedures</h2>
           <form data-action="procedure-save">

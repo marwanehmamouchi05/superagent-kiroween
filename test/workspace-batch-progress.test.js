@@ -321,3 +321,14 @@ test('unknown prerequisites and cycles are rejected rather than scheduled', () =
     /cycle through a, b/
   );
 });
+
+test('a policy hold does not consume capacity for an eligible independent job', () => {
+  const result = deriveBatchProgress({
+    jobs: [job('needs-approval'), job('ready'), job('dependent', { after: ['needs-approval'] })],
+    stations: [{ id: 'alpha', slots: 1, cpu: 2, memoryMiB: 4096 }],
+    runs: [],
+    held: ['needs-approval'],
+  });
+  assert.deepEqual(result.ready, ['ready']);
+  assert.deepEqual(result.jobs.map(({ state }) => state), ['waiting-approval', 'ready', 'waiting']);
+});

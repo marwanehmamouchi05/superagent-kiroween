@@ -2,7 +2,7 @@ import { options, wireConversation } from './conversation.js';
 const el = (id) => document.getElementById(id);
 const values = (form) => Object.fromEntries(new FormData(form));
 
-export function wireWorkspace({ action, button, report, text, enabled, shell }) {
+export function wireWorkspace({ action, button, report, text, enabled, shell, onDots }) {
   const dotEditor = el('dot-editor');
   let dotPreview;
   let skillPreview;
@@ -14,6 +14,7 @@ export function wireWorkspace({ action, button, report, text, enabled, shell }) 
     const snapshot = await action('workspace-list', {});
     if (!snapshot) return;
     await conversation.updateProjects(snapshot.projects);
+    onDots(snapshot.dots);
     const mostRecent = new Map();
     for (const dot of snapshot.dots) if (!mostRecent.has(dot.id)) mostRecent.set(dot.id, dot);
     el('dot-list').replaceChildren(...[...mostRecent.values()].map((dot) => {

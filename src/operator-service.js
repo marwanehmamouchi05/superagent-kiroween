@@ -27,10 +27,12 @@ import { PLANNER_RUNTIME } from './platform/packages.js';
 import { trafficMetrics } from './platform/traffic.js';
 import { rememberConsultation, workspaceAction, workspaceChatHistory } from './workspace/operator.js';
 import { previewWorkspaceBatch } from './workspace/batch.js';
+import { advanceWorkspaceBatches, listWorkspaceBatches, workspaceBatchAction } from './workspace/batch-execution.js';
 
 export async function operatorAction(root, action, data = {}) {
   if (action === 'airport-status') return airportStatus(openOperator(root));
   if (action === 'batch-preview') return previewWorkspaceBatch(openOperator(root), data);
+  if (['batch-launch', 'batch-list', 'batch-status', 'batch-cancel'].includes(action)) return workspaceBatchAction(root, action, data);
   if (/^(workspace|project|intent|dot|skill)-/.test(action)) return workspaceAction(root, action, data);
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
   if (action === 'goal-preview') return previewAgentGoal(root, data);
@@ -165,6 +167,7 @@ async function startAirport(op, root, {
     ['/console.css', ['console.css', 'text/css']],
     ['/platform.js', ['platform.js', 'text/javascript']],
     ['/workspace.js', ['workspace.js', 'text/javascript']],
+    ['/batch.js', ['batch.js', 'text/javascript']],
     ['/conversation.js', ['conversation.js', 'text/javascript']],
     ['/shell.js', ['shell.js', 'text/javascript']],
   ]);
@@ -207,7 +210,7 @@ async function startAirport(op, root, {
       if (req.method === 'GET' && req.url === '/api/state') {
         return json(res, 200, {
           identity: peerRecord(op, origin), profile: op.config(), plans: listMissionPlans(op), stepOutputs: STEP_OUTPUTS,
-          runs: operatorHistory(op).slice(0, 40).map(consoleRun),
+          runs: operatorHistory(op, undefined, { tolerateDamage: true }).slice(0, 40).map(consoleRun), batches: listWorkspaceBatches(op),
           visits: operatorVisits(op).slice(-40),
           packages: packageInventory(op), resources: await liveResources(op), traffic: trafficMetrics(),
           models: [...op.platform.models.values()].map(({ id, digest }) => ({ id, digest })),
@@ -294,11 +297,15 @@ async function startAirport(op, root, {
   let busy = false;
   let running;
   let closing = false;
+  const runWarnings = new Map();
   const timer = setInterval(() => {
     if (busy || closing) return;
     busy = true;
     running = (async () => {
       if (op.config().schedules.some(({ nextAt }) => nextAt <= Date.now())) await editOperator(root, dueRuns);
+      await advanceWorkspaceBatches(op).catch((error) => {
+        if (error.code !== 'BUSY') process.stderr.write(`Batch dispatcher waiting [${error.code ?? 'BATCH'}]\n`);
+      });
       for (const id of slotIds(op, 'visits')) {
         if (closing) return;
         const station = openSlot(op, 'visits', id, op.config().folder);
@@ -317,9 +324,16 @@ async function startAirport(op, root, {
       for (const kind of ['runs', 'standbys']) {
         for (const id of slotIds(op, kind)) {
           if (closing) return;
-          await advanceOperatorRun(op, kind, id).catch((error) => {
-            if (error.code !== 'BUSY') process.stderr.write(`Run ${id} waiting [${error.code ?? 'OPERATOR'}]\n`);
-          });
+          const key = kind + '/' + id;
+          try {
+            await advanceOperatorRun(op, kind, id);
+            runWarnings.delete(key);
+          } catch (error) {
+            if (error.code === 'BUSY') continue;
+            const code = error.code ?? 'OPERATOR';
+            if (runWarnings.get(key) !== code) process.stderr.write(`Run ${id} waiting [${code}]\n`);
+            runWarnings.set(key, code);
+          }
         }
       }
     })().catch((error) => {

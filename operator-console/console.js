@@ -1,4 +1,5 @@
 import { wireMissionBuilder } from './mission-builder.js';
+import { wireBatch } from './batch.js';
 import { renderPortable, wirePlatform } from './platform.js';
 import { wireWorkspace } from './workspace.js';
 import { wireShell } from './shell.js';
@@ -181,8 +182,8 @@ function renderRun(run) {
   element('run-facts').replaceChildren(...pairs.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   element('run-error').textContent = run.error ? run.error.code + '. ' + run.error.message : '';
   renderInspector(run, element('run-heading').textContent, pairs[0][1], element('run-error').textContent);
-  element('retry').hidden = run.state !== 'paused';
-  element('cancel').hidden = ['verified', 'completed', 'unverified', 'cancelled'].includes(run.state);
+  element('retry').hidden = run.damaged || run.state !== 'paused';
+  element('cancel').hidden = run.damaged || ['verified', 'completed', 'unverified', 'cancelled'].includes(run.state);
   element('download-record').hidden = !run.downloadable;
   renderPortable(run, label, text);
   setList('step-progress', run.steps ?? [], (step) => {
@@ -205,6 +206,7 @@ function renderRun(run) {
 function render(state) {
   snapshot = state;
   updateBuilder(state.plans, state.stepOutputs);
+  batchConsole.update(state);
   updatePlatform(state);
   element('station-name').textContent = state.identity.label;
   element('identity').textContent = JSON.stringify(state.identity, null, 2);
@@ -327,6 +329,12 @@ element('download-record').addEventListener('click', async () => {
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 const updatePlatform = wirePlatform({ action, report, text });
 const shell = wireShell();
-const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer), shell });
+const batchConsole = wireBatch({ action, button, report, text, openRun(id) {
+  if (!snapshot?.runs.some((run) => run.id === id)) return report('Open this mission by ID through the CLI.');
+  selected = id;
+  render(snapshot);
+  shell.show('activity');
+} });
+const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer), shell, onDots: batchConsole.setDots });
 void refresh();
 if (bearer) setInterval(refresh, 1300);

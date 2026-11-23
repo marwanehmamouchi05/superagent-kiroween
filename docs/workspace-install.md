@@ -3,7 +3,7 @@
 SuperAgent uses Node.js 24 or later. The same release archive contains the full workspace, a headless Airport entry point, Lighthouse, and the SDK. The package bundles the controller sandbox and can install offline.
 
 ```sh
-npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-release ./superagent-station-1.1.0.tgz
+npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-release ./superagent-station-1.2.0.tgz
 ```
 
 Use the launchers in `superagent-release/node_modules/.bin` or invoke the installed files with Node. PowerShell can invoke `superagent.cmd` and `superagent-airport.cmd` from that directory.
@@ -64,7 +64,20 @@ Model exchanges are saved as evidence in the selected project. In a later sessio
 
 `compileAgentPlan` compiles typed actions, observations and goal conditions. Verified writes can declare affected host observations for repair and recheck. `compileHierarchicalPlan` composes bounded tasks with exact typed input and output bindings. Sign the returned controller and manifest with `signAgentPackage` or use `package-hierarchy` from the CLI. `scheduleStationBatch` plans a bounded set of eligible jobs and reports its placement baseline, selected assignment, dependency times, estimated transfer and search limits. The receiving Station remains responsible for live admission.
 
-Use `batch-preview --file jobs.json` to gather signed offers and plan a group of dependent agent jobs. Each job has an `id`, optional `after` list, positive `estimatedMs`, and an approved portable-agent `request`. Treat the preview as valid until its signed expiry. Launch intended jobs through the normal mission controls.
+### Run an approved batch
+
+In Missions, add jobs from approved Dots, set their estimates and dependencies, and review the proposed placements. Approve the review while its signed offers are current. The owner Station records one mission ID per job and queues ready jobs through the normal Bridge and Visa flow. It releases a dependency only after independently verifying that child's signed result. Running and paused jobs reserve the planned Station's capacity within this owner Station's batches. The signed placement is a forecast. The destination's current policy still controls execution, and other owners can use capacity independently.
+
+For automation, prepare a JSON object with a `jobs` array and optional `name`. Each job has `id`, positive `estimatedMs`, an optional `after` array of job IDs, and a normal portable-agent `request` with `kind: "agent"`, typed package inputs and an optional protection choice.
+
+```sh
+superagent batch-preview --state-dir STATE --file jobs.json --out review.json
+superagent batch-launch --state-dir STATE --file jobs.json --approval review.json
+superagent batch-status --state-dir STATE --id BATCH_ID
+superagent batch-cancel --state-dir STATE --id BATCH_ID
+```
+
+Review the assignments and any unscheduled jobs before launch. Runtime placement starts on the approved Station. For protected runs, the preapproved standby can resume using the original custody and recovery rules. After a coordinator restart, a repeated launch of the same approved review resolves to the existing batch. A child waiting for a temporarily offline or busy selected Station retries discovery within its approved time budget. Resolve an approval-related pause and retry the child using its existing mission ID. Cancel a batch to suppress waiting jobs and request cancellation of existing runs. Use Activity to inspect each child's Visa and download its signed result.
 
 `maintenance-evaluate` evaluates candidate replacements of an explicitly pinned source fragment in the bounded controller VM. Give it the baseline digest and independent verification input digest. It prepares a reviewable patch and signed finding. Verify the finding with `maintenance-verify --file finding.json --pin VERIFIED_STATION_FINGERPRINT`.
 

@@ -1,6 +1,6 @@
 {
   "name": "superagent-station",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Portable, operator-approved SuperAgents with a public SDK and signed application recovery",
   "type": "module",
@@ -45,5 +45,8 @@
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "quickjs-emscripten-core": "0.32.0"
   },
-  "bundleDependencies": ["@jitl/quickjs-wasmfile-release-sync", "quickjs-emscripten-core"]
+  "bundleDependencies": [
+    "@jitl/quickjs-wasmfile-release-sync",
+    "quickjs-emscripten-core"
+  ]
 }

@@ -40,6 +40,8 @@ const help = `SuperAgent operator
   unpair --pin <peer-fingerprint>
   workspace-list
   batch-preview --file <dependent-agent-jobs.json>
+  batch-launch --file <jobs.json> --approval <preview.json> | batch-list
+  batch-status --id <batch-id> | batch-cancel --id <batch-id>
   maintenance-evaluate --file <approved-experiment.json> [--out <signed-finding.json>]
   maintenance-verify --file <signed-finding.json> --pin <independently-verified-fingerprint>
   project-create | project-read | project-entry | project-context | project-handoff | project-continue --file <request.json>
@@ -94,7 +96,7 @@ try {
       ...Object.fromEntries([
         'state-dir', 'name', 'folder', 'endpoint', 'port', 'console-port', 'host', 'cert', 'key', 'file', 'pin', 'id', 'slot', 'seconds',
         'plan', 'revision', 'interval', 'out', 'trust', 'source', 'anthropic', 'example', 'from', 'project-dir', 'procedure', 'profile', 'operation',
-        'maintenance-profile',
+        'maintenance-profile', 'approval',
       ].map((name) => [name, { type: 'string' }])),
       wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' }, headless: { type: 'boolean' },
       'model-profile': { type: 'string', multiple: true },
@@ -200,7 +202,18 @@ try {
   else if (command === 'airport-status') print(await operatorAction(root, 'airport-status'));
   else if (command === 'unpair') print(await operatorAction(root, 'unpair', { pin: values.pin }));
   else if (command === 'workspace-list') print(await operatorAction(root, command));
-  else if (command === 'batch-preview') print(await operatorAction(root, command, readRecord(values.file)));
+  else if (command === 'batch-preview') {
+    const preview = await operatorAction(root, command, readRecord(values.file));
+    if (values.out) exportRecord(path.resolve(values.out), preview);
+    else print(preview);
+  } else if (command === 'batch-launch') {
+    const jobs = readRecord(values.file);
+    const review = values.approval && readRecord(values.approval);
+    const approval = review?.payload?.type === 'workspace-batch-preview' ? review.payload.approval : review;
+    print(await operatorAction(root, command, review ? { ...jobs, approval } : jobs));
+  }
+  else if (command === 'batch-list') print(await operatorAction(root, command));
+  else if (['batch-status', 'batch-cancel'].includes(command)) print(await operatorAction(root, command, { id: values.id }));
   else if (command === 'maintenance-evaluate') {
     const finding = await evaluateMaintenance(root, readRecord(values.file));
     if (values.out) exportRecord(path.resolve(values.out), finding);

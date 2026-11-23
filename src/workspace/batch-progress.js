@@ -117,7 +117,7 @@ function fits(capacity, placement) {
     && station.usedMemoryMiB + placement.memoryMiB <= station.memoryMiB;
 }
 
-export function deriveBatchProgress({ jobs, stations, runs, reserved = [], cancelled = false }) {
+export function deriveBatchProgress({ jobs, stations, runs, reserved = [], cancelled = false, held = [] }) {
   const runsByMission = new Map();
   for (const run of runs) {
     if (!runsByMission.has(run.id)) runsByMission.set(run.id, run);
@@ -142,6 +142,7 @@ export function deriveBatchProgress({ jobs, stations, runs, reserved = [], cance
     }
   } else {
     const order = topologicalOrder(jobs, indexById, prerequisites);
+    const waitingApproval = new Set(held);
     const eligible = [];
     for (const index of order) {
       if (launched[index]) continue;
@@ -151,6 +152,7 @@ export function deriveBatchProgress({ jobs, stations, runs, reserved = [], cance
         rows[index].state = 'blocked';
         rows[index].blockedBy = blockedBy;
       } else if (dependencyRows.every((row) => row.state === 'completed')) {
+        if (waitingApproval.has(jobs[index].id)) { rows[index].state = 'waiting-approval'; continue; }
         // Stays non-completed until selection, so dependents keep waiting.
         rows[index].state = 'waiting-capacity';
         eligible.push(index);
@@ -192,7 +194,7 @@ export function deriveBatchProgress({ jobs, stations, runs, reserved = [], cance
     state = 'failed';
   } else if (ready.length > 0 || rows.some((row, index) => isActive(index) && row.state !== 'paused')) {
     state = 'running';
-  } else if (rows.some((row, index) => isActive(index) && row.state === 'paused')) {
+  } else if (rows.some((row, index) => row.state === 'waiting-approval' || (isActive(index) && row.state === 'paused'))) {
     state = 'paused';
   } else {
     state = 'waiting';

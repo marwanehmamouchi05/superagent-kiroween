@@ -417,3 +417,13 @@ dialog form + form { border-top: 1px solid var(--edge); padding-top: .65rem; mar
 
 #inspection-state[data-run-state=completed], #inspection-state[data-run-state=verified] { color: var(--good); }
 #inspection-state[data-run-state=paused], #inspection-state[data-run-state=waiting-authority] { color: var(--warning); }
+
+.batch-job { border-top: 1px solid var(--edge); display: grid; gap: .36rem; }
+.items .batch-job { padding-block: .6rem; }
+.batch-job-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.batch-job-header button, .batch-job > button { justify-self: start; font-size: .79rem; padding: .22rem .47rem; }
+.batch-history, #batch-placement { border-top: 1px solid var(--edge); margin-top: .7rem; padding-top: .7rem; }
+#batch-placement li { padding-block: .18rem; }
+.batch-state { margin-top: .6rem; font-weight: 620; }
+.batch-state[data-state="completed"] { color: var(--good); }
+.batch-state[data-state="paused"], .batch-state[data-state="failed"] { color: var(--warning); }

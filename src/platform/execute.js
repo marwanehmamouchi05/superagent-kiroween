@@ -422,7 +422,7 @@ export async function advancePortableVisit(op, station, context, visaRecord, met
   await step(op, station, context, state, pkg, policy, scope, visaRecord, false, meta.sender);
 }
 
-export async function advancePortableRun(op, station, context, state) {
+export async function advancePortableRun(op, station, context, state, placement) {
   const cp = context.checkpoint;
   const progress = state.platform;
   const request = state.mission.input;
@@ -441,10 +441,13 @@ export async function advancePortableRun(op, station, context, state) {
   const owner = ownerPin(context.passport);
   const profile = op.config();
   const query = { ref: request.ref, project: request.project, operation: request.operation, owner, role: 'agent' };
-  const resources = await liveResources(op);
   let policy;
-  try { policy = requirePolicy(op, profile, request, owner, op.pin); } catch (error) {
-    if (error.code !== 'APPROVAL_REQUIRED') throw error;
+  let resources;
+  if (!placement || placement === op.pin) {
+    try { policy = requirePolicy(op, profile, request, owner, op.pin); } catch (error) {
+      if (error.code !== 'APPROVAL_REQUIRED') throw error;
+    }
+    if (policy) resources = await liveResources(op);
   }
   if (policy && resourceMatch(pkg.manifest.hosts, resources, request.project)) {
     checkPackagePolicy(pkg, policy);
@@ -458,11 +461,22 @@ export async function advancePortableRun(op, station, context, state) {
     }
     return step(op, station, context, state, pkg, policy, scope, existing, true);
   }
+  if (placement === op.pin && policy && resources.capacity === 0 &&
+      resourceMatch(pkg.manifest.hosts, { ...resources, capacity: 1 }, request.project)) {
+    throw platformError('WAITING_STATION', 'Waiting for capacity at the batch’s approved Station.');
+  }
   const tried = new Set(state.attempts.slice(progress.retry?.offset ?? 0).map(({ pin }) => pin));
-  const peers = profile.peers.filter(({ pin }) => state.pins.includes(pin) && !tried.has(pin));
+  const peers = profile.peers.filter(({ pin }) => (!placement || placement === pin) && state.pins.includes(pin) && !tried.has(pin));
   const offers = await collectPlatformOffers(op, peers, query);
   const selected = chooseOffer(offers, pkg.manifest.hosts, request.project);
-  if (!selected || state.visas.length >= 12) throw platformError('APPROVAL_REQUIRED', 'Pair a compatible Station with the project and approve this package operation, then retry.');
+  if (placement && !selected && offers.some(({ declined, resources: offered }) =>
+    ['BRIDGE_OFFLINE', 'BUSY', 'RESOURCE_BUSY'].includes(declined) || (offered?.capacity === 0 &&
+      resourceMatch(pkg.manifest.hosts, { ...offered, capacity: 1 }, request.project)))) {
+    throw platformError('WAITING_STATION', 'Waiting for the batch’s approved Station to become reachable with capacity.');
+  }
+  if (!selected || state.visas.length >= 12) throw platformError('APPROVAL_REQUIRED', placement
+    ? 'Restore access to the batch’s selected Station and approve this operation there, then retry the same mission.'
+    : 'Pair a compatible Station with the project and approve this package operation, then retry.');
   const peer = selected.peer;
   const travel = localTravel(station);
   let packageBytes = 0;

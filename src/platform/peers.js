@@ -31,7 +31,10 @@ export async function platformOffer(op, cfg, caller, query) {
   const pkg = installedPackage(op, query.ref, { optional: true });
   const resources = await liveResources(op);
   if (pkg && (pkg.manifest.role !== query.role || !resourceMatch(pkg.manifest.hosts, resources, query.project))) {
-    throw platformError('RESOURCE', 'The approved package does not fit the live host.');
+    const busy = pkg.manifest.role === query.role && resources.capacity === 0 &&
+      resourceMatch(pkg.manifest.hosts, { ...resources, capacity: 1 }, query.project);
+    throw platformError(busy ? 'RESOURCE_BUSY' : 'RESOURCE',
+      busy ? 'The approved Station has no free execution capacity.' : 'The approved package does not fit the live host.');
   }
   if (pkg) checkPackagePolicy(pkg, policy);
   const worker = query.role === 'worker' ? workerPassport(op, query.ref, query.project) : null;

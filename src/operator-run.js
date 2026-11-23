@@ -20,6 +20,7 @@ import { initialProgress } from './platform/contracts.js';
 import { advancePortableRun } from './platform/execute.js';
 import { publicProgress, sealPlatformRun } from './platform/records.js';
 import { visitPauseFor } from './platform/visit-pause.js';
+import { readBatchCancellation } from './workspace/batch-control.js';
 
 const errorCode = (error) => typeof error.code === 'string' && /^[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : 'ERROR';
 const retryable = new Set(['BUSY', 'BRIDGE_OFFLINE', 'LIGHTHOUSE_OFFLINE', 'STALE', 'ACTIVE', 'FENCED', 'IN_FLIGHT']);
@@ -30,7 +31,15 @@ function configuredPeer(profile, pin) {
   return peer;
 }
 
+function requireBatchRecovery(op, run) {
+  const expected = run.workspace?.batch?.recoveryDigest;
+  if (expected && recordDigest(op.config().recovery) !== expected) {
+    throw new StationError('RECOVERY_CHANGED', 'Restore the approved recovery configuration, then retry this mission.');
+  }
+}
+
 async function initialize(op, station, run) {
+  requireBatchRecovery(op, run);
   let recovery;
   if (run.protected) {
     const profile = op.config();
@@ -54,6 +63,7 @@ async function initialize(op, station, run) {
     ...(run.kind === 'agent' ? { platform: initialProgress(run.input, run.createdAt) } : {}),
   };
   requireCapabilityState(capabilityState);
+  requireBatchRecovery(op, run);
   await station.start({ job: CAPABILITY_JOB, agentId: run.agentId, missionId: run.id, recovery, capabilityState,
     ...(run.kind === 'agent' ? { agentPackage: run.input.ref } : {}) });
 }
@@ -274,7 +284,7 @@ async function advanceRouting(op, station, run, kind) {
     return;
   }
   if (cancelled) return save(context, { ...state, outcome: 'cancelled' }, 'cancelled');
-  if (state.platform) return advancePortableRun(op, station, context, state);
+  if (state.platform) return advancePortableRun(op, station, context, state, run.workspace?.batch?.station);
   const definition = state.plan && verifyCheckpointDecisions(state, localTravel(station).passport, cp.missionId);
   if (definition && state.decisions.length === definition.steps.length) return save(context, { ...state, outcome: 'completed' }, 'complete-plan');
   const step = definition ? resolveMissionStep(definition, state.decisions.length, state.decisions) : { state: 'ready', mission: state.mission };
@@ -338,8 +348,20 @@ export async function advanceOperatorRun(op, kind, id) {
     const standby = kind === 'standbys';
     const saved = station.has('status.json') && readSlot(station, 'status');
     if (saved && END_STATES.includes(saved.state)) return;
-    if (station.has('operator-error.json') && !(standby && !station.visit()?.recovered && readSlot(station, 'operator-error').code === 'UNCERTAIN')) return;
     try {
+      if (run.workspace?.batch && !station.has('operator-cancel.json')) {
+        const cancellation = readBatchCancellation(op, run.workspace.batch.id);
+        if (cancellation) {
+          saveSlot(station, 'operator-cancel', { requestedAt: cancellation.cancelledAt });
+          if (station.has('operator-error.json')) fs.unlinkSync(station.file('operator-error.json'));
+        }
+      }
+      if (station.has('operator-error.json') && !(standby && !station.visit()?.recovered &&
+          readSlot(station, 'operator-error').code === 'UNCERTAIN')) return;
+      if (!station.has('operator-cancel.json') && station.has('operator-wait.json')) {
+        const waiting = readSlot(station, 'operator-wait');
+        if (waiting.code === 'WAITING_STATION' && Date.parse(waiting.retryAt) > Date.now()) return;
+      }
       if (standby && !station.visit()?.recovered) {
         await recover(station, { ...run.lighthouse, agentId: run.agentId });
         if (station.has('operator-error.json')) fs.unlinkSync(station.file('operator-error.json'));
@@ -364,6 +386,11 @@ export async function advanceOperatorRun(op, kind, id) {
       }
       saveSlot(station, 'status', view);
     } catch (error) {
+      if (error.code === 'WAITING_STATION') {
+        saveSlot(station, 'operator-wait', { code: error.code, message: error.message, at: new Date().toISOString(),
+          retryAt: new Date(Date.now() + 1500).toISOString() });
+        return;
+      }
       const effectWaiting = error.code === 'UNCERTAIN' && !standby && station.departure();
       if (error.code === 'LIGHTHOUSE_OFFLINE' || effectWaiting) {
         const wait = station.has('operator-wait.json') && readSlot(station, 'operator-wait');
@@ -378,25 +405,32 @@ export async function advanceOperatorRun(op, kind, id) {
   });
 }
 
-export function operatorHistory(op, onlyId) {
+export function operatorHistory(op, onlyId, { tolerateDamage = false } = {}) {
   const runs = [];
   for (const kind of ['runs', 'standbys']) {
     for (const id of onlyId ? [onlyId] : slotIds(op, kind)) {
       if (!fs.existsSync(slotPath(op, kind, id))) continue;
-      const station = openSlot(op, kind, id, op.config().folder);
-      if (!station.has('run.json')) continue;
-      const run = readSlot(station, 'run');
-      const status = station.has('status.json') ? readSlot(station, 'status') : {
-        id, agentId: run.agentId, state: kind === 'standbys' ? 'standby-approved' : 'queued', createdAt: run.createdAt,
-        ...(run.plan ? { planVersion: planSummary(run.plan) } : {}),
-        ...(run.kind === 'agent' ? { mission: { kind: 'agent', input: { ref: run.input.ref, operation: run.input.operation, project: run.input.project } } } : {}),
-      };
-      runs.push({ ...runStatus(station, status), slot: kind,
-        ...(run.workspace?.skill ? { workspace: run.workspace } : run.workspace
-          ? { workspace: { dotId: run.workspace.dotId, dot: run.workspace.dot, revision: run.workspace.revision,
-            ...(run.workspace.intent ? { intentId: run.workspace.intent.id, intentRevision: run.workspace.intent.revision } : {}) } }
-          : {}),
-      });
+      try {
+        const station = openSlot(op, kind, id, op.config().folder);
+        if (!station.has('run.json')) continue;
+        const run = readSlot(station, 'run');
+        const status = station.has('status.json') ? readSlot(station, 'status') : {
+          id, agentId: run.agentId, state: kind === 'standbys' ? 'standby-approved' : 'queued', createdAt: run.createdAt,
+          ...(run.plan ? { planVersion: planSummary(run.plan) } : {}),
+          ...(run.kind === 'agent' ? { mission: { kind: 'agent', input: { ref: run.input.ref, operation: run.input.operation, project: run.input.project } } } : {}),
+        };
+        runs.push({ ...runStatus(station, status), slot: kind,
+          ...(run.workspace?.batch ? { batch: run.workspace.batch }
+            : run.workspace?.skill ? { workspace: run.workspace } : run.workspace
+            ? { workspace: { dotId: run.workspace.dotId, dot: run.workspace.dot, revision: run.workspace.revision,
+              ...(run.workspace.intent ? { intentId: run.workspace.intent.id, intentRevision: run.workspace.intent.revision } : {}) } }
+            : {}),
+        });
+      } catch (error) {
+        if (!tolerateDamage) throw error;
+        runs.push({ id, slot: kind, state: 'paused', damaged: true, createdAt: '',
+          error: { code: 'RUN_RECORD', message: 'Inspect and restore the signed state for this run.' } });
+      }
     }
   }
   return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -406,7 +440,7 @@ export function runStatus(station, status) {
   const error = station.has('operator-error.json') ? readSlot(station, 'operator-error') : null;
   const waiting = station.has('operator-wait.json') && !END_STATES.includes(status.state) ? readSlot(station, 'operator-wait') : null;
   const cancellation = (status.cancellation || station.has('operator-cancel.json')) && !END_STATES.includes(status.state);
-  return { ...status, cancellation, ...(waiting && !error ? { state: 'waiting-authority', error: waiting } : {}),
+  return { ...status, cancellation, ...(waiting && !error ? { state: waiting.code === 'WAITING_STATION' ? 'waiting-station' : 'waiting-authority', error: waiting } : {}),
     ...(error ? { state: 'paused', error,
     ...(status.steps ? { steps: status.steps.map((step) => step.state === 'running' ? { ...step, state: 'blocked' } : step) } : {}),
   } : {}) };
