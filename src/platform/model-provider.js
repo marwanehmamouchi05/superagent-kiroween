@@ -4,7 +4,7 @@ import { recordDigest } from '../custody.js';
 import { writeAtomic } from '../station.js';
 import { withStationLock } from '../station-lock.js';
 import { createAnthropicProvider } from './anthropic.js';
-import { isDigest, isSlug, platformError } from './contracts.js';
+import { boundedJson, isDigest, isSlug, platformError } from './contracts.js';
 
 const usageCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const modelFailure = (message) => platformError('MODEL_CONFIG', message);
@@ -102,6 +102,10 @@ export function createModelProvider(config, { environment = process.env, fetchIm
     throw modelFailure('Choose a provider ID, an exact model name, and bounded instructions.');
   }
   const { id, model, provider, instructions = '' } = config;
+  if (config.jsonSchema !== undefined && (provider !== 'llama' || !boundedJson(config.jsonSchema, 8192) ||
+      config.jsonSchema?.type !== 'object')) {
+    throw modelFailure('Supply a bounded object schema only for the approved local llama-server.');
+  }
   if (provider === 'anthropic') {
     return createAnthropicProvider({
       id, model, apiKey: apiKey(config, environment), fetchImpl, receiptDir,
@@ -113,7 +117,9 @@ export function createModelProvider(config, { environment = process.env, fetchIm
   const chatTemplate = local && config.chatTemplate === true;
   const origin = local ? loopbackOrigin(config.endpoint) : new URL('https://api.openai.com');
   if (local && !isDigest(config.weights)) throw modelFailure('Enter the SHA-256 of the approved local model weights.');
-  const digest = recordDigest({ provider, model, instructions, ...(local ? { weights: config.weights, chatTemplate } : {}) });
+  const jsonSchema = config.jsonSchema && structuredClone(config.jsonSchema);
+  const digest = recordDigest({ provider, model, instructions, ...(local ? { weights: config.weights, chatTemplate } : {}),
+    ...(jsonSchema ? { jsonSchema } : {}) });
   const post = jsonClient(origin, { 'content-type': 'application/json',
     ...(!local ? { authorization: 'Bearer ' + apiKey(config, environment) } : {}) }, fetchImpl);
   function checkedPrompt(prompt) {
@@ -164,7 +170,8 @@ export function createModelProvider(config, { environment = process.env, fetchIm
       }
       const cap = Math.min(maxOutputTokens, 8192);
       const options = local
-        ? { prompt: await localTokens(prompt), n_predict: cap, stream: false, cache_prompt: false, temperature: 0 }
+        ? { prompt: await localTokens(prompt), n_predict: cap, stream: false, cache_prompt: false, temperature: 0,
+          ...(jsonSchema ? { json_schema: jsonSchema } : {}) }
         : { ...remoteInput(prompt), max_output_tokens: cap, store: false };
       return serializedCall(key, receiptDir, { digest, options }, async () => {
         const body = await post(local ? '/completion' : '/v1/responses', options);

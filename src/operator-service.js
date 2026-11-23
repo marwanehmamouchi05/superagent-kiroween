@@ -28,8 +28,11 @@ import { trafficMetrics } from './platform/traffic.js';
 import { rememberConsultation, workspaceAction, workspaceChatHistory } from './workspace/operator.js';
 import { previewWorkspaceBatch } from './workspace/batch.js';
 import { advanceWorkspaceBatches, listWorkspaceBatches, workspaceBatchAction } from './workspace/batch-execution.js';
+import { creatorAction } from './creator/operator.js';
+import { createCreatorHost } from './creator/workbench.js';
 
 export async function operatorAction(root, action, data = {}) {
+  if (action.startsWith('creator-')) return creatorAction(root, action, data);
   if (action === 'airport-status') return airportStatus(openOperator(root));
   if (action === 'batch-preview') return previewWorkspaceBatch(openOperator(root), data);
   if (['batch-launch', 'batch-list', 'batch-status', 'batch-cancel'].includes(action)) return workspaceBatchAction(root, action, data);
@@ -130,12 +133,20 @@ async function body(req) {
 export async function startOperator(root, options = {}) {
   const op = openOperator(root);
   const release = await acquireStationLock(op.identity.file('airport-service'));
+  let workbench;
   try {
+    if (options.creator === true) {
+      workbench = createCreatorHost(root);
+      options = { ...options, applications: [...(options.applications ?? []), workbench] };
+    }
     const service = await startAirport(op, root, options);
     let stopped;
-    return { ...service, close() { return stopped ??= service.close().finally(release); } };
+    return { ...service, close() {
+      return stopped ??= service.close().finally(() => workbench?.close()).finally(release);
+    } };
   } catch (error) {
-    await release();
+    try { workbench?.close(); }
+    finally { await release(); }
     throw error;
   }
 }
@@ -169,6 +180,7 @@ async function startAirport(op, root, {
     ['/workspace.js', ['workspace.js', 'text/javascript']],
     ['/batch.js', ['batch.js', 'text/javascript']],
     ['/conversation.js', ['conversation.js', 'text/javascript']],
+    ['/creator.js', ['creator.js', 'text/javascript']],
     ['/shell.js', ['shell.js', 'text/javascript']],
   ]);
   let consoleOrigin;
@@ -224,6 +236,7 @@ async function startAirport(op, root, {
       }
       if (req.method === 'POST' && req.url === '/api/action' && req.headers.origin === consoleOrigin) {
         const { action, data } = await body(req);
+        if (action.startsWith('creator-')) return json(res, 200, await creatorAction(root, action, data, op.platform));
         if (action === 'assistant-grant') return json(res, 403, { error: 'Save assistant credentials through the local CLI.' });
         if (action === 'batch-preview') return json(res, 200, await previewWorkspaceBatch(op, data));
         if (action === 'model-connect') {

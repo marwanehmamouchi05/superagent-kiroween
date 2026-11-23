@@ -3,6 +3,7 @@ import { wireBatch } from './batch.js';
 import { renderPortable, wirePlatform } from './platform.js';
 import { wireWorkspace } from './workspace.js';
 import { wireShell } from './shell.js';
+import { wireCreator } from './creator.js';
 
 const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
@@ -329,6 +330,7 @@ element('download-record').addEventListener('click', async () => {
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 const updatePlatform = wirePlatform({ action, report, text });
 const shell = wireShell();
+wireCreator({ action, button, report, text });
 const batchConsole = wireBatch({ action, button, report, text, openRun(id) {
   if (!snapshot?.runs.some((run) => run.id === id)) return report('Open this mission by ID through the CLI.');
   selected = id;

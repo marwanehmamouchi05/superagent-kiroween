@@ -22,6 +22,7 @@
       </div>
       <nav class="sidebar-nav" aria-label="Tools">
         <button type="button" data-view="dots"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Dots</button>
+        <button type="button" data-view="creator"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Creator</button>
         <button type="button" data-view="missions"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>Missions</button>
         <button type="button" data-view="airport"><span class="nav-glyph glyph-airport" aria-hidden="true"></span>Airport</button>
         <button type="button" data-view="activity"><span class="nav-glyph glyph-activity" aria-hidden="true"></span>Activity</button>
@@ -110,6 +111,41 @@
         </div>
       </details>
     </section>
+      </section>
+      <section class="page page-columns" data-page="creator" hidden>
+        <section class="panel" aria-labelledby="creator-title">
+          <h2 id="creator-title">Build a SuperAgent</h2>
+          <form id="creator-form">
+            <label>Goal<textarea name="goal" rows="3" maxlength="900" placeholder="Rank recovery instructions for a search query and return the top 2." required></textarea></label>
+            <div class="form-row">
+              <label>Package ID<input name="id" maxlength="64" pattern="[a-z0-9][a-z0-9._-]*" required></label>
+              <label>Version<input name="version" value="1.0.0" maxlength="20" required></label>
+            </div>
+            <label>Independent cases<textarea name="cases" rows="5" maxlength="3900" spellcheck="false" required></textarea></label>
+            <p class="muted">Supply a JSON array of inputs and expected outputs. Use separate positive and fallback cases.</p>
+            <details>
+              <summary>Profile and permissions</summary>
+              <label>Task<select name="kind"><option value="">Infer from the goal</option><option value="triage">Classify text</option><option value="search">Rank documents</option></select></label>
+              <label>Profile<select name="profile"><option value="">Recommend a profile</option><option value="rules-v1">Ordered rules</option><option value="bm25-v1">BM25 relevance</option><option value="overlap-v1">Term overlap</option></select></label>
+              <label>Approved model ID<input name="model" maxlength="64" placeholder="Optional"></label>
+              <label>Saved skill ID<input name="skill" maxlength="64" placeholder="Optional"></label>
+              <label class="context-toggle"><input type="checkbox" name="protected"> Protect the build with Lighthouse</label>
+            </details>
+            <div class="form-row">
+              <button type="button" id="creator-setup" class="secondary">Set up Creator</button>
+              <button type="submit">Preview build</button>
+            </div>
+          </form>
+          <div class="workspace-review" id="creator-preview" aria-live="polite" hidden></div>
+        </section>
+        <section class="panel" aria-labelledby="creator-review-title">
+          <h2 id="creator-review-title">Build review</h2>
+          <form id="creator-review-form">
+            <label>Creator mission ID<input name="id" maxlength="36" required></label>
+            <button type="submit" class="secondary">Check build</button>
+          </form>
+          <div class="workspace-review" id="creator-result" aria-live="polite" hidden></div>
+        </section>
       </section>
       <section class="page page-columns" data-page="missions" hidden>
         <section class="panel" aria-labelledby="builder-title">

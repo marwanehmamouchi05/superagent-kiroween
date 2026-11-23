@@ -16,3 +16,6 @@ export { operatorAction as stationAction, previewAgentGoal, startOperator as sta
 export { openOperator as openStationProfile, peerRecord as stationIdentity } from '../src/operator-store.js';
 export { operatorHistory as stationHistory, operatorVisits as stationVisits, readOperatorRunRecord as exportRun } from '../src/operator-run.js';
 export { verifyMissionRecord as verifyRun } from '../src/run-record.js';
+export { createCreatorHost, createCreatorPackage } from '../src/creator/workbench.js';
+export { creatorProfiles } from '../src/creator/profiles.js';
+export { compileCreatorRecipe, validateCreatorRecipe } from '../src/creator/recipes.js';

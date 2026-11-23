@@ -32,13 +32,17 @@ import { createMaintenanceHost, evaluateMaintenance, verifyMaintenanceFinding } 
 const help = `SuperAgent operator
 
   init --name <name> [--folder <absolute-path>]
-  serve [--headless] [--port <bridge-port>] [--console-port <port>] [--model-profile <profile.json>]
+  serve [--headless] [--creator] [--port <bridge-port>] [--console-port <port>] [--model-profile <profile.json>]
     [--maintenance-profile <local-approved-experiments.json>]
   identity [--endpoint <advertised-origin>]
   airport-status
   pair --file <peer.json> --pin <independently-verified-fingerprint>
   unpair --pin <peer-fingerprint>
   workspace-list
+  creator-setup | creator-profiles | creator-skills
+  creator-preview | creator-launch | creator-install --file <request.json>
+  creator-status | creator-review --id <mission-id> [--out <review.json>]
+  creator-skill-promote | creator-skill-rollback --file <request.json>
   batch-preview --file <dependent-agent-jobs.json>
   batch-launch --file <jobs.json> --approval <preview.json> | batch-list
   batch-status --id <batch-id> | batch-cancel --id <batch-id>
@@ -98,7 +102,7 @@ try {
         'plan', 'revision', 'interval', 'out', 'trust', 'source', 'anthropic', 'example', 'from', 'project-dir', 'procedure', 'profile', 'operation',
         'maintenance-profile', 'approval',
       ].map((name) => [name, { type: 'string' }])),
-      wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' }, headless: { type: 'boolean' },
+      wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' }, headless: { type: 'boolean' }, creator: { type: 'boolean' },
       'model-profile': { type: 'string', multiple: true },
     },
   });
@@ -189,7 +193,7 @@ try {
     })] : [];
     const service = await startOperator(root, {
       host: values.host, port: Number(values.port ?? 23119), consolePort: Number(values['console-port'] ?? 0),
-      headless: values.headless ?? false, cert: values.cert, key: values.key, models, applications,
+      headless: values.headless ?? false, creator: values.creator ?? false, cert: values.cert, key: values.key, models, applications,
     });
     process.stdout.write(`Bridge ${service.origin}\n`);
     if (service.console) {
@@ -202,6 +206,12 @@ try {
   else if (command === 'airport-status') print(await operatorAction(root, 'airport-status'));
   else if (command === 'unpair') print(await operatorAction(root, 'unpair', { pin: values.pin }));
   else if (command === 'workspace-list') print(await operatorAction(root, command));
+  else if (command.startsWith('creator-')) {
+    const input = values.id ? { id: values.id } : values.file ? readRecord(values.file) : {};
+    const result = await operatorAction(root, command, input);
+    if (values.out) exportRecord(requireOutput(openOperator(root).identity, values.out), result);
+    else print(result);
+  }
   else if (command === 'batch-preview') {
     const preview = await operatorAction(root, command, readRecord(values.file));
     if (values.out) exportRecord(path.resolve(values.out), preview);

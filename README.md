@@ -10,6 +10,8 @@ The Station runs on Node.js 24. Jobs can use the built-in deterministic model or
 
 ## Operator release
 
+[Build a SuperAgent with Creator](docs/creator.md) covers profile selection, verified package review, learned recipes, and the catalog benchmark commands.
+
 Version 0.4 adds publisher-signed agent packages, a WebAssembly controller sandbox, scoped cooperation between agents, a native application SDK, and resource-aware routing and recovery. The installed sample builds independent agent packages and runs them through an editable project notebook. [SDK and app integration](docs/platform-sdk.md) · [CLI reference](docs/platform-cli.md) · [Platform demo and benchmarks](docs/platform-demo.md)
 
 Run `npm run package` to produce the installable archive and its SHA-256 in `dist`. The operator console builds and schedules signed mission revisions from catalog, SQLite restore, and library search capabilities. Stations use scoped Visas and protected checkpoints for the approved steps. The release includes an offline verifier for signed run records and the standalone Station commands. [Operator guide](docs/operator-guide.md) · [Kiroween quickstart](docs/judge-quickstart.md) · [Release notes](docs/release-notes.md)

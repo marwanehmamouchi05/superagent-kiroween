@@ -16,6 +16,8 @@ if (packed.status !== 0) throw new Error(packed.stderr || packed.error?.message 
 const [record] = JSON.parse(packed.stdout);
 const files = new Set(record.files.map(({ path }) => path));
 for (const required of [
+  'src/creator/recipes.js', 'src/creator/operator.js', 'src/creator/workbench.js', 'operator-console/creator.js',
+  'fixtures/ai-architecture-catalog.csv', 'scripts/catalog-benchmark.mjs', '.kiro/specs/superagent-creator/design.md', 'docs/creator.md',
   'src/airport-cli.js', 'src/workspace/operator.js', 'src/workspace/context.js', 'operator-console/workspace.js',
   'src/platform/hierarchy.js', 'src/workspace/maintenance.js',
   'src/workspace/skill-evidence.js', 'src/workspace/batch.js', 'src/workspace/batch-execution.js',

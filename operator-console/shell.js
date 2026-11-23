@@ -1,5 +1,5 @@
 const el = (id) => document.getElementById(id);
-const titles = { dots: 'Dots', missions: 'Missions', airport: 'Airport', activity: 'Activity' };
+const titles = { dots: 'Dots', creator: 'Creator', missions: 'Missions', airport: 'Airport', activity: 'Activity' };
 
 export function wireShell() {
   const narrow = matchMedia('(max-width: 43rem)');

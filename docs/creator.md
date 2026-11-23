@@ -1,0 +1,49 @@
+# SuperAgent Creator
+
+Creator is a signed SDK agent. It turns a reviewed goal and typed examples into a candidate package, runs its checks in QuickJS, and records the result under a Passport. The Station owner can inspect the generated source and approve the exact artifact for installation.
+
+## Install and start
+
+Use Node.js 24 or later and a new npm prefix. The archive includes its runtime dependencies. Choose the existing Station state directory to upgrade from 1.2.0. Keep an ordinary backup of the private state directory while its service is stopped. Existing keys, approvals, and run history use the same format.
+
+```powershell
+npm install --prefix "$installPrefix" --offline --ignore-scripts "$archive"
+$superagent = Join-Path $installPrefix "node_modules/.bin/superagent.cmd"
+& $superagent init --state-dir "$station" --name "Creator Station"
+& $superagent creator-setup --state-dir "$station"
+& $superagent serve --creator --state-dir "$station" --port 0
+```
+
+On Ubuntu use `"$install_prefix/node_modules/.bin/superagent"` with the same arguments. Use `init` for new Station state. Open the private console link printed by `serve` and choose **Creator**. Enter a goal and the expected outputs for independent examples, preview the build, and inspect the recommended profile. If it matches the request, approve the build. Check the mission ID to inspect the signed evidence, permissions, generated source, and exact package digest.
+
+Two available agent families cover ordered whole-phrase classification and retrieval against supplied documents. The search profile compares BM25 and distinct-term overlap on the submitted examples. The operator can set the profile explicitly. For natural-language classification goals, name the matching phrases and labels or select a configured model to propose a recipe. A Creator build may ask for clarification when the task, format, or scope is unresolved.
+
+## CLI and SDK
+
+`creator-setup` installs the workbench package and grants the local owner the build command for that exact package. `creator-preview --file request.json --out preview.json` returns a signed preview. Supply its `preview` value as the `preview` field of the input to `creator-launch`. `creator-status --id MISSION` inspects progress. `creator-review --id MISSION` returns the generated signed package, profile, and verification evidence. Pass `{ "id": "MISSION", "artifact": "REVIEWED_DIGEST" }` to `creator-install --file install.json` to grant the child local run permission. A subsequent ordinary `launch` of the child's `run` operation creates the child Passport.
+
+The SDK exposes these actions through `stationAction`. It also exports `createCreatorPackage`, `createCreatorHost`, `creatorProfiles`, `compileCreatorRecipe`, and `validateCreatorRecipe`. Use `startStation(root, { creator: true })` to register the local workbench. Agents built by this version have empty checkpoint state and finish without application commands, delegations, or model inference.
+
+Search accepts `{ "query": "backup", "documents": [{ "id": "manual", "text": "backup instructions" }] }` and returns `{ "ids": ["manual"] }`. Triage accepts `{ "text": "label printed" }` and returns the approved label. Use the package manifest as the typed contract. Export signed Creator records through `export-run` and verify against independently pinned Station and Lighthouse identities using `verify-record`.
+
+## Learning and recovery
+
+Use `--model-profile` with an explicitly configured provider. Run `creator-setup --file model.json` with `{ "model": "approved-model-id" }` for the model-specific Creator package and choose that ID in the build request. For compatible local llama-server deployments, a model profile can pin a `jsonSchema` for constrained output. The model receives the goal and instructions for a typed recipe. The Station retains the independent examples and verifies the result.
+
+`creator-skill-promote --file promotion.json` takes the completed mission `id`, a `skill` ID, its `expectedRevision`, and distinct new `cases`. Include a successful match and a fallback example. A replacement replays the active skill's signed prior checks and surfaces a contradiction. Use the `skill` name in a future preview to reuse its selected revision. `creator-skill-rollback --file rollback.json` takes the skill ID, `expectedRevision`, and target `revision`. Use revision `0` to deactivate it. The signed snapshot in a queued build retains the original recipe.
+
+For protected builds, pair trusted Stations and configure the owner-approved standby and Lighthouse. Enable the Creator workbench on each compatible host and approve the originating publisher and exact package, project `creator`, `build` operation and command, and checkpoint scope. The workbench uses the existing application snapshot lineage. A recovering Station applies the committed snapshot before finishing.
+
+## Reproduce the verification
+
+Run the checks from the installed `node_modules/superagent-station` directory.
+
+```text
+node --test --test-concurrency=1
+node scripts/catalog-benchmark.mjs --out CATALOG.json
+node scripts/creator-model-verification.mjs --llama LLAMA_SERVER --weights GGUF --sha256 WEIGHTS_SHA256 --out MODEL.json
+```
+
+For the OR-Tools and Z3 measurements, pass `--solver-python` and `--solver-deps` to the catalog runner. Install those Python engines into a dedicated dependency directory. The output records their versions. To attach the installed regression observations to the catalog, pass `--release-log` with the suite output. The report links measurements to source and runner SHA-256 hashes and records every catalog ID.
+
+Benchmark conclusions are scoped to the workloads and settings in the report. For search score ties the Creator defaults to BM25. The operator can choose the alternate profile. The current learner stores tested recipes and signed evidence. The local trial uses model inference with fixed weights.

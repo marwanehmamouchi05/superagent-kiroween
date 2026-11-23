@@ -1,0 +1,300 @@
+﻿id,category,name,score,maturity,compute,effort,risk,application
+01-01,01 Classical planning and control,HTN / hierarchical task networks,10,P,CPU,M,L,Decompose long missions using approved methods
+01-02,01 Classical planning and control,STRIPS / state-space planning,9,P,CPU,M,M,Plan steps from actions with preconditions and effects
+01-03,01 Classical planning and control,PDDL classical planning,9,P,CPU,M,M,Portable typed planning problems and comparative solvers
+01-04,01 Classical planning and control,GOAP,9,P,CPU,M,M,Replan when mission preconditions change
+01-05,01 Classical planning and control,Behavior trees,9,P,CPU,S,L,Reactive retry fallback and cancellation
+01-06,01 Classical planning and control,Finite state machines,8,P,CPU,S,L,Explicit durable mission lifecycle
+01-07,01 Classical planning and control,Hierarchical statecharts,9,P,CPU,M,L,Manage parallel nested workflow states
+01-08,01 Classical planning and control,Utility-based action selection,9,P,CPU,S,M,Choose permitted actions using risk cost and time
+01-09,01 Classical planning and control,A* heuristic search,8,P,CPU,M,M,Find low-cost sequences in bounded state spaces
+01-10,01 Classical planning and control,Weighted A* / anytime planning,8,P,CPU,M,M,Produce quick good plans then improve under a deadline
+01-11,01 Classical planning and control,Monte Carlo tree search,7,P,CPU,L,M,Explore uncertain alternative plans with a simulator
+01-12,01 Classical planning and control,Temporal planning / scheduling,9,P,CPU,M,M,Coordinate actions with windows and deadlines
+01-13,01 Classical planning and control,Contingent planning,9,R,CPU,L,M,Generate plans with branches for possible observations
+01-14,01 Classical planning and control,Partial-order planning,8,R,CPU,M,M,Exploit independent subtask ordering
+01-15,01 Classical planning and control,Model predictive control,8,P,CPU,L,M,Replan periodically from measured system state
+01-16,01 Classical planning and control,Belief-state planning,8,R,CPU,L,M,Plan when a host's real status is unknown
+01-17,01 Classical planning and control,MDP / POMDP,8,P,CPU,L,M,Optimize decisions under probabilistic outcomes
+01-18,01 Classical planning and control,Active inference policies,7,R,CPU,L,M,Prefer additional measurements when uncertainty matters
+02-01,"02 Logic, mathematical reasoning and verification",Production-rule expert systems,9,P,CPU,S,M,Apply explicit domain policies and operations
+02-02,"02 Logic, mathematical reasoning and verification",Datalog / deductive databases,9,P,CPU,M,L,Infer dependencies and eligibility from facts
+02-03,"02 Logic, mathematical reasoning and verification",Prolog / logic programming,8,P,CPU,M,M,Search logical relationships and explanations
+02-04,"02 Logic, mathematical reasoning and verification",SAT solving,9,P,CPU,M,L,Check binary feasibility and contradictions
+02-05,"02 Logic, mathematical reasoning and verification",SMT solving / Z3,10,P,CPU,M,L,Check complex combinations of permissions and resources
+02-06,"02 Logic, mathematical reasoning and verification",Constraint programming / CP-SAT,10,P,CPU,M,L,Schedule tasks across machines subject to quotas
+02-07,"02 Logic, mathematical reasoning and verification",Mixed integer programming,9,P,CPU,M,L,Optimize placement cost and deadlines
+02-08,"02 Logic, mathematical reasoning and verification",Answer set programming,8,R,CPU,M,M,Reason about defaults and alternative action sets
+02-09,"02 Logic, mathematical reasoning and verification",Automated theorem proving,8,P,CPU,L,L,Verify formal claims about mission transitions
+02-10,"02 Logic, mathematical reasoning and verification",Proof assistants / Lean,8,P,CPU,XL,L,Prove critical algorithms and protocol invariants
+02-11,"02 Logic, mathematical reasoning and verification",Abstract interpretation,9,P,CPU,L,L,Statically detect unsafe operation paths
+02-12,"02 Logic, mathematical reasoning and verification",Symbolic execution,9,P,CPU,L,M,Explore code paths and produce counterexamples
+02-13,"02 Logic, mathematical reasoning and verification",Concolic execution,8,P,CPU,L,M,Mix concrete runs with symbolic exploration
+02-14,"02 Logic, mathematical reasoning and verification",Model checking,10,P,CPU,L,L,Check fencing migration and recovery safety properties
+02-15,"02 Logic, mathematical reasoning and verification",Temporal logic / LTL TLA+,9,P,CPU,L,L,Specify always eventually and exclusive-execution conditions
+02-16,"02 Logic, mathematical reasoning and verification",Fuzzy logic,6,P,CPU,S,M,Handle soft thresholds without pretending certainty
+02-17,"02 Logic, mathematical reasoning and verification",Nonmonotonic / default reasoning,7,R,CPU,L,M,Retract conclusions when new facts arrive
+02-18,"02 Logic, mathematical reasoning and verification",Defeasible argumentation,7,R,CPU,L,M,Compare conflicting evidence and exceptions
+02-19,"02 Logic, mathematical reasoning and verification",Causal structural models,8,P,CPU,L,M,Distinguish potential causes from correlations
+02-20,"02 Logic, mathematical reasoning and verification",Counterexample-guided abstraction refinement,9,R,CPU,XL,M,Refine models using failures found by model checkers
+03-01,03 Cognitive architectures and knowledge reasoning,Soar,8,R,CPU,L,M,Persistent working semantic episodic and procedural cognition
+03-02,03 Cognitive architectures and knowledge reasoning,ACT-R,6,R,CPU,XL,M,Experiment with human-inspired memory and attention
+03-03,03 Cognitive architectures and knowledge reasoning,OpenNARS / NARS,7,R,CPU,L,H,Revisable reasoning with incomplete resources and knowledge
+03-04,03 Cognitive architectures and knowledge reasoning,BDI agents,9,P,CPU,M,L,Separate beliefs desires and committed intentions
+03-05,03 Cognitive architectures and knowledge reasoning,CLARION architecture,5,R,CPU,XL,H,Explore implicit and explicit cognition together
+03-06,03 Cognitive architectures and knowledge reasoning,LIDA / global workspace,5,R,CPU,XL,H,Research attention and cognitive cycles
+03-07,03 Cognitive architectures and knowledge reasoning,OpenCog / AtomSpace patterns,6,R,CPU,XL,H,Experimental graph-centered reasoning
+03-08,03 Cognitive architectures and knowledge reasoning,Sigma cognitive architecture,5,R,CPU,XL,H,Unified graphical decision and memory model
+03-09,03 Cognitive architectures and knowledge reasoning,Blackboard cognitive systems,9,P,CPU,M,M,Independent specialists contribute to a shared problem state
+03-10,03 Cognitive architectures and knowledge reasoning,Case-based reasoning,9,P,CPU,S,L,Retrieve and adapt previously verified solutions
+03-11,03 Cognitive architectures and knowledge reasoning,Analogical reasoning / structure mapping,7,R,CPU,L,M,Transfer patterns between related mission domains
+03-12,03 Cognitive architectures and knowledge reasoning,Abductive reasoning,8,R,CPU,L,M,Generate competing explanations for an observed failure
+03-13,03 Cognitive architectures and knowledge reasoning,Bayesian belief networks,8,P,CPU,M,M,Represent uncertain causes of failures
+03-14,03 Cognitive architectures and knowledge reasoning,Truth maintenance systems,8,R,CPU,M,M,Track how conclusions depend on assumptions
+03-15,03 Cognitive architectures and knowledge reasoning,Logical induction,4,T,CPU,XL,H,Explore theoretical beliefs about logical uncertainty
+03-16,03 Cognitive architectures and knowledge reasoning,AIXI / ideal Bayesian agent,2,T,Noncomputable,XL,H,Theoretical limit model not an executable architecture
+03-17,03 Cognitive architectures and knowledge reasoning,Solomonoff induction,2,T,Noncomputable,XL,H,Theory of universal prediction not directly implementable
+03-18,03 Cognitive architectures and knowledge reasoning,Reflective oracles,3,T,Theoretical,XL,H,Reason formally about self-referential predictors
+04-01,"04 Knowledge, memory and retrieval",Knowledge graphs,10,P,CPU,M,L,Track people tools hosts missions facts and evidence
+04-02,"04 Knowledge, memory and retrieval",Temporal knowledge graphs,9,R,CPU,L,M,Track facts as they change across machines
+04-03,"04 Knowledge, memory and retrieval",Event sourcing / append-only state,10,P,CPU,M,L,Reconstruct verified mission history
+04-04,"04 Knowledge, memory and retrieval",Episodic memory,9,P,CPU,M,M,Retrieve earlier missions and associated outcomes
+04-05,"04 Knowledge, memory and retrieval",Semantic memory,9,P,CPU,M,M,Store durable reusable domain facts
+04-06,"04 Knowledge, memory and retrieval",Procedural memory / skill library,10,P,CPU,M,M,Reuse signed approved execution methods
+04-07,"04 Knowledge, memory and retrieval",Case memory with provenance,10,P,CPU,M,L,Link every learned lesson to signed receipts
+04-08,"04 Knowledge, memory and retrieval",Vector retrieval / approximate NN,8,P,CPU,S,M,Find similar logs tasks and descriptions
+04-09,"04 Knowledge, memory and retrieval",BM25 lexical retrieval,9,P,CPU,S,L,Low-cost exact technical search
+04-10,"04 Knowledge, memory and retrieval",Hybrid lexical and semantic retrieval,9,P,CPU,M,M,Retrieve both exact symbols and related wording
+04-11,"04 Knowledge, memory and retrieval",Memory consolidation / summarization,8,R,Optional,M,M,Compress routine history with traceable originals
+04-12,"04 Knowledge, memory and retrieval",Hyperdimensional / VSA memory,7,R,CPU,M,M,Explore fast associative recognition by hypervectors
+04-13,"04 Knowledge, memory and retrieval",Bloom and Cuckoo filters,8,P,CPU,S,L,Compact membership checks and deduplication
+04-14,"04 Knowledge, memory and retrieval",CRDT shared knowledge state,9,P,CPU,L,M,Merge selected replicated data safely after partitions
+04-15,"04 Knowledge, memory and retrieval",Provenance-aware belief revision,9,R,CPU,L,M,Reconsider claims when evidence loses credibility
+04-16,"04 Knowledge, memory and retrieval",Concept lattice / formal concept analysis,7,R,CPU,M,M,Find repeated structure among host and task attributes
+05-01,"05 Small, continual and adaptive learning",Decision trees,9,P,CPU,S,L,Interpretable failure routing rules
+05-02,"05 Small, continual and adaptive learning",Random forests / gradient boosting,9,P,CPU,S,M,Predict task cost outcomes and failure likelihood
+05-03,"05 Small, continual and adaptive learning",Online incremental learning,9,P,CPU,M,M,Adapt predictors as new outcomes arrive
+05-04,"05 Small, continual and adaptive learning",Contextual bandits,10,P,CPU,M,M,Choose host tool or model from measured reward
+05-05,"05 Small, continual and adaptive learning",Bayesian optimization,9,P,CPU,M,M,Tune workflow parameters with few experiments
+05-06,"05 Small, continual and adaptive learning",Tabular Q-learning,7,P,CPU,M,M,Learn small finite-state execution policies
+05-07,"05 Small, continual and adaptive learning",SARSA / eligibility traces,7,P,CPU,M,M,Learn from actual sequential outcomes
+05-08,"05 Small, continual and adaptive learning",Model-based reinforcement learning,7,R,Optional,L,M,Improve decisions using a learned simulator
+05-09,"05 Small, continual and adaptive learning",Offline RL,6,R,Optional,XL,H,Learn candidate policies from safe historical traces
+05-10,"05 Small, continual and adaptive learning",Imitation learning,8,R,Optional,L,M,Extract workflows from approved demonstrations
+05-11,"05 Small, continual and adaptive learning",Apprenticeship inverse RL,5,R,Optional,XL,H,Infer implicit preferences from expert demonstrations
+05-12,"05 Small, continual and adaptive learning",Meta-learning / learning to learn,6,R,Mixed,XL,H,Adapt strategy rapidly to new task families
+05-13,"05 Small, continual and adaptive learning",Continual learning with replay,7,R,Optional,L,M,Avoid regression while adapting small models
+05-14,"05 Small, continual and adaptive learning",Active learning,9,P,CPU,M,L,Ask for labels only where they are informative
+05-15,"05 Small, continual and adaptive learning",Semi-supervised learning,7,P,CPU,M,M,Use unlabeled logs plus a smaller verified set
+05-16,"05 Small, continual and adaptive learning",Self-supervised representation learning,6,P,GPU optional,L,M,Learn task representations from execution streams
+05-17,"05 Small, continual and adaptive learning",Change point detection,9,P,CPU,S,L,Notice host or workload behavior shifts
+05-18,"05 Small, continual and adaptive learning",Anomaly detection / isolation forest,9,P,CPU,S,M,Detect abnormal mission receipts and traces
+05-19,"05 Small, continual and adaptive learning",Kalman and particle filters,8,P,CPU,M,M,Estimate hidden state from noisy telemetry
+05-20,"05 Small, continual and adaptive learning",Bayesian online updating,9,P,CPU,S,L,Keep calibrated uncertainty about outcomes
+05-21,"05 Small, continual and adaptive learning",Drift detectors / ADWIN,9,P,CPU,S,L,Recognize when learned assumptions stop holding
+06-01,06 Self-improving agent systems,Verified reusable skill compilation,10,P,CPU,M,M,Convert successful missions into candidate signed procedures
+06-02,06 Self-improving agent systems,Prompt and instruction optimization / DSPy,9,R,Model-dependent,M,M,Optimize interpretation prompts against held-out tests
+06-03,06 Self-improving agent systems,TextGrad textual feedback,7,R,Model-dependent,M,M,Optimize prompts and agent components using critique signals
+06-04,06 Self-improving agent systems,Self-Taught Optimizer / STOP,7,R,Model-dependent,L,H,Search improvements to optimizer scaffolding
+06-05,06 Self-improving agent systems,AlphaEvolve-style program evolution,9,R,Model-dependent,L,H,Discover faster deterministic components with automated evaluation
+06-06,06 Self-improving agent systems,FunSearch-style program search,9,R,Model-dependent,L,M,Evolve bounded scoring functions or heuristics
+06-07,06 Self-improving agent systems,Darwin Godel Machine-style agent edits,8,R,Model-dependent,XL,H,Generate code variants and measure improvements across tasks
+06-08,06 Self-improving agent systems,Voyager-style curriculum and skills,9,R,Model-dependent,L,M,Expand skill library through sandbox tasks and feedback
+06-09,06 Self-improving agent systems,Reflexion / verbal reinforcement,8,R,Model-dependent,M,M,Use structured failure notes to adjust next attempt
+06-10,06 Self-improving agent systems,Self-refine / iterative critique,7,R,Model-dependent,S,M,Iterate on draft plans with independent checks
+06-11,06 Self-improving agent systems,Test-time search / best-of-N,8,P,Model-dependent,M,M,Compare multiple candidate plans using objective metrics
+06-12,06 Self-improving agent systems,MCTS over program edits,8,R,Model-dependent,L,M,Explore competing code changes while retaining alternatives
+06-13,06 Self-improving agent systems,Evolution strategies / CMA-ES,8,P,CPU,M,M,Tune execution parameters without differentiable models
+06-14,06 Self-improving agent systems,MAP-Elites quality-diversity archive,8,R,CPU,M,M,Keep different strong strategies instead of one winner
+06-15,06 Self-improving agent systems,Adversarial coevolution,7,R,CPU optional,L,H,Improve solutions and challenge generators together
+06-16,06 Self-improving agent systems,Automated repair / generate-and-validate,9,R,Model-dependent,L,M,Propose minimal patches and verify regression suites
+06-17,06 Self-improving agent systems,Counterexample-guided inductive synthesis,9,R,CPU,L,M,Learn programs iteratively from failing cases
+06-18,06 Self-improving agent systems,Neural architecture search,4,R,GPU usually,XL,H,Tune neural structure; poor short-term fit
+06-19,06 Self-improving agent systems,LoRA / PEFT adaptation,6,P,GPU optional,L,H,Tune local adapters from approved datasets
+06-20,06 Self-improving agent systems,Distillation into small specialist models,8,P,GPU optional,L,M,Compress expensive reasoning into bounded classifiers
+06-21,06 Self-improving agent systems,Automatic curriculum generation,8,R,CPU optional,L,M,Generate increasing-difficulty training scenarios
+06-22,06 Self-improving agent systems,Capability regression detection,10,P,CPU,M,L,Reject new version if it breaks past verified tasks
+06-23,06 Self-improving agent systems,Canary and shadow policy deployment,10,P,CPU,M,L,Measure candidate policies without granting authority
+06-24,06 Self-improving agent systems,Population-based training,5,R,GPU optional,XL,H,Search hyperparameters and weights in parallel
+06-25,06 Self-improving agent systems,Godel Machine formal self-rewrite,3,T,Theoretical,XL,H,Study proof-triggered self-rewriting under axiomatic utility
+06-26,06 Self-improving agent systems,OOPS / bias-optimal program search,5,T,CPU,XL,H,Explore theoretical universal program-search principles
+06-27,06 Self-improving agent systems,Self-hosting compiler bootstrapping,7,P,CPU,XL,H,Research upgrading tooling through independently reproducible builds
+07-01,07 Scientific discovery and hypothesis testing,Automated hypothesis generation,9,R,Model-dependent,M,M,Propose causal alternatives for failures and observations
+07-02,07 Scientific discovery and hypothesis testing,Bayesian experimental design,9,P,CPU,M,M,Select informative tests under time limits
+07-03,07 Scientific discovery and hypothesis testing,Active scientific learning,9,R,CPU optional,L,M,Choose tests maximizing expected information gain
+07-04,07 Scientific discovery and hypothesis testing,The AI Scientist-style research loop,8,R,Model-dependent,XL,H,Generate experiments run analyses and critique conclusions
+07-05,07 Scientific discovery and hypothesis testing,Co-Scientist multi-agent research,7,R,Model-dependent,XL,H,Generate and rank competing hypotheses
+07-06,07 Scientific discovery and hypothesis testing,Symbolic regression / genetic programming,8,R,CPU,M,M,Infer compact explanatory equations from telemetry
+07-07,07 Scientific discovery and hypothesis testing,Causal discovery / PC GES,8,R,CPU,L,M,Propose plausible causal graphs from observations
+07-08,07 Scientific discovery and hypothesis testing,DoWhy causal refutation workflow,9,P,CPU,M,M,Explicitly test causal assumptions and alternatives
+07-09,07 Scientific discovery and hypothesis testing,Abductive diagnosis engine,9,R,CPU,M,M,Enumerate explanations consistent with observations
+07-10,07 Scientific discovery and hypothesis testing,Experiment scheduling as optimization,9,P,CPU,M,L,Allocate a test budget across hypotheses
+07-11,07 Scientific discovery and hypothesis testing,Negative control experiments,10,P,CPU,S,L,Distinguish real effects from experimental artifacts
+07-12,07 Scientific discovery and hypothesis testing,Ablation testing,10,P,CPU,S,L,Identify which component caused an improvement
+07-13,07 Scientific discovery and hypothesis testing,Replication and cross-seed testing,10,P,CPU,S,L,Demand repeatability before accepting new knowledge
+07-14,07 Scientific discovery and hypothesis testing,Out-of-distribution validation,9,P,CPU optional,M,M,Find failures on unfamiliar hosts and workflows
+07-15,07 Scientific discovery and hypothesis testing,Uncertainty calibration,9,P,CPU,M,M,Require confidence to match empirical accuracy
+07-16,07 Scientific discovery and hypothesis testing,Sequential probability ratio testing,8,P,CPU,M,M,Reach decisions efficiently using streaming evidence
+07-17,07 Scientific discovery and hypothesis testing,Falsification-oriented conjecture testing,10,R,CPU optional,M,M,Attack each proposed explanation with counterexamples
+07-18,07 Scientific discovery and hypothesis testing,Open-ended novelty search,7,R,CPU,L,M,Explore unusual valid states without a direct score
+07-19,07 Scientific discovery and hypothesis testing,Scientific instrument calibration checking,8,P,CPU,M,M,Recognize misleading observations from faulty measurements
+07-20,07 Scientific discovery and hypothesis testing,Reproducible experiment ledger,10,P,CPU,M,L,Store hypotheses parameters raw outputs and failed attempts
+08-01,08 Contradiction discovery and software testing,Property-based testing / Hypothesis,10,P,CPU,S,L,Generate diverse inputs from invariants
+08-02,08 Contradiction discovery and software testing,Stateful model-based testing,10,P,CPU,M,M,Generate sequences of migrations crashes and retries
+08-03,08 Contradiction discovery and software testing,Coverage-guided fuzzing / AFL++,10,P,CPU,M,M,Probe untested parser and protocol edge cases
+08-04,08 Contradiction discovery and software testing,Structure-aware grammar fuzzing,9,P,CPU,M,M,Generate valid complex inputs with unexpected interactions
+08-05,08 Contradiction discovery and software testing,Differential testing,10,P,CPU,M,L,Compare independent implementations on same inputs
+08-06,08 Contradiction discovery and software testing,Metamorphic testing,10,P,CPU,M,M,Test relations even when expected answers are unknown
+08-07,08 Contradiction discovery and software testing,Mutation testing,9,P,CPU,M,M,Measure whether tests detect deliberately injected faults
+08-08,08 Contradiction discovery and software testing,Fault injection / chaos experiments,10,P,CPU,M,M,Crash hosts and partition networks in controlled replicas
+08-09,08 Contradiction discovery and software testing,Jepsen-style distributed history analysis,9,P,CPU,L,M,Test consistency claims under network partitions
+08-10,08 Contradiction discovery and software testing,Protocol state-space exploration,10,P,CPU,L,M,Search reachable error states in Bridge handoffs
+08-11,08 Contradiction discovery and software testing,Concurrency systematic scheduling,10,P,CPU,L,M,Force rare races and stale-lease conditions
+08-12,08 Contradiction discovery and software testing,Boundary-value and overflow testing,10,P,CPU,S,L,Probe off-by-one extreme size and timestamp assumptions
+08-13,08 Contradiction discovery and software testing,Counterfactual testing,8,R,CPU,M,M,Vary one cause while keeping other conditions fixed
+08-14,08 Contradiction discovery and software testing,Adversarial red-team agents,9,R,Model-dependent,L,H,Challenge claims in authorized test sandboxes
+08-15,08 Contradiction discovery and software testing,Invariant mining,8,R,CPU,M,M,Infer candidate properties from successful traces
+08-16,08 Contradiction discovery and software testing,Metamorphic relation discovery,8,R,Model-dependent,L,M,Suggest relationships that a correct result should preserve
+08-17,08 Contradiction discovery and software testing,Delta debugging / testcase minimization,10,P,CPU,S,L,Reduce complex failures to minimal reproducible examples
+08-18,08 Contradiction discovery and software testing,N-version programming comparisons,9,P,CPU,L,M,Compare two independent implementations
+08-19,08 Contradiction discovery and software testing,Differential model checking,8,R,CPU,L,M,Compare formal protocol model with executable simulation
+08-20,08 Contradiction discovery and software testing,Property discovery / specification mining,8,R,CPU,L,M,Discover undocumented assumptions in running systems
+08-21,08 Contradiction discovery and software testing,Sanitizers and runtime instrumentation,10,P,CPU,M,L,Reveal use-after-free data races and undefined behavior
+08-22,08 Contradiction discovery and software testing,Prompt injection and tool-output adversarial tests,10,P,CPU optional,M,M,Validate authorization when data contains hostile instructions
+08-23,08 Contradiction discovery and software testing,Patch verification and regression replay,10,P,CPU,M,L,Confirm fixes without erasing previous guarantees
+09-01,09 Distributed and collective intelligence,Multi-agent task decomposition,9,P,CPU optional,M,M,Give specialized agents distinct bounded responsibilities
+09-02,09 Distributed and collective intelligence,Contract Net Protocol,9,P,CPU,M,M,Have stations bid for tasks they can execute
+09-03,09 Distributed and collective intelligence,Auction-based task allocation,9,P,CPU,M,M,Allocate work based on resources urgency and cost
+09-04,09 Distributed and collective intelligence,Consensus protocols / Raft style,9,P,CPU,L,M,Maintain durable coordinator state where appropriate
+09-05,09 Distributed and collective intelligence,Gossip protocols,8,P,CPU,M,M,Disseminate non-sensitive capability updates efficiently
+09-06,09 Distributed and collective intelligence,CRDT replication,9,P,CPU,L,M,Replicate mergeable derived knowledge across partitions
+09-07,09 Distributed and collective intelligence,Distributed constraint optimization DCOP,9,R,CPU,L,M,Choose assignments while respecting local limitations
+09-08,09 Distributed and collective intelligence,Swarm optimization / PSO,7,P,CPU,M,M,Explore placement heuristics
+09-09,09 Distributed and collective intelligence,Ant colony optimization,7,P,CPU,M,M,Explore routing and sequence preferences
+09-10,09 Distributed and collective intelligence,Market-based agent coordination,8,R,CPU,M,M,Use local costs to guide decentralized work
+09-11,09 Distributed and collective intelligence,Blackboard specialist competition,9,P,CPU,M,M,Allow independent engines to propose hypotheses
+09-12,09 Distributed and collective intelligence,Federated learning,5,P,CPU optional,XL,H,Aggregate learned predictors without sharing raw private logs
+09-13,09 Distributed and collective intelligence,Federated analytics,8,P,CPU,L,M,Compute aggregate operational patterns with local privacy
+09-14,09 Distributed and collective intelligence,Multi-agent debate,6,R,Model-dependent,M,M,Seek alternative views; must use external verifiers
+09-15,09 Distributed and collective intelligence,Ensemble disagreement routing,9,P,CPU optional,M,M,Escalate when independent models disagree
+09-16,09 Distributed and collective intelligence,Byzantine-resilient observation quorum,8,R,CPU,XL,H,Quorum-source high-integrity facts without conflating with ownership
+10-01,"10 Efficiency, retrieval and neural alternatives",TinyML models,8,P,CPU,M,M,Fast low-power local classification
+10-02,"10 Efficiency, retrieval and neural alternatives",Quantized small language models,9,P,CPU optional,M,M,Natural-language interpretation on modest hardware
+10-03,"10 Efficiency, retrieval and neural alternatives",Sparse mixture-of-experts models,7,P,GPU optional,XL,H,Activate subsets of a trained neural model
+10-04,"10 Efficiency, retrieval and neural alternatives",State-space sequence models / Mamba,6,R,GPU optional,XL,H,Research efficient sequence handling
+10-05,"10 Efficiency, retrieval and neural alternatives",Linear-attention transformers,6,R,GPU optional,XL,H,Explore cheaper long-context processing
+10-06,"10 Efficiency, retrieval and neural alternatives",Recurrent neural networks / GRU,7,P,CPU,M,M,Small temporal event predictors
+10-07,"10 Efficiency, retrieval and neural alternatives",Echo-state networks,7,R,CPU,M,M,Reservoir-based temporal patterns
+10-08,"10 Efficiency, retrieval and neural alternatives",Liquid neural networks,6,R,CPU optional,L,M,Adaptive control for streaming environments
+10-09,"10 Efficiency, retrieval and neural alternatives",Spiking neural networks,6,R,CPU optional,L,M,Event-driven anomaly detection experiments
+10-10,"10 Efficiency, retrieval and neural alternatives",Bayesian neural networks,6,R,GPU optional,L,M,Expose uncertainty estimates on small classifiers
+10-11,"10 Efficiency, retrieval and neural alternatives",Neural-symbolic models,8,R,GPU optional,L,M,Connect learned observations to explicit logic
+10-12,"10 Efficiency, retrieval and neural alternatives",Retrieval-augmented generation,9,P,Model-dependent,M,M,Ground LLM interpretation in signed local evidence
+10-13,"10 Efficiency, retrieval and neural alternatives",Speculative decoding,7,P,GPU optional,L,M,Reduce inference latency for compatible model stacks
+10-14,"10 Efficiency, retrieval and neural alternatives",KV-cache reuse / prompt caching,9,P,Model-dependent,M,L,Reduce repeated model computation in shared contexts
+10-15,"10 Efficiency, retrieval and neural alternatives",Early-exit and cascade classifiers,9,P,CPU,M,M,Use cheap classifier first and escalate uncertain cases
+10-16,"10 Efficiency, retrieval and neural alternatives",Embedding distillation,7,R,GPU optional,L,M,Train tiny retrieval vectors from stronger systems
+10-17,"10 Efficiency, retrieval and neural alternatives",Vowpal Wabbit contextual policies,9,P,CPU,M,L,Cheap online decisions between tools and hosts
+10-18,"10 Efficiency, retrieval and neural alternatives",Bitset and SIMD rule evaluation,9,P,CPU,M,L,Speed many policy matches without neural inference
+11-01,11 Evolutionary and nature-inspired computation,Genetic algorithms,8,P,CPU,M,M,Search many possible schedules and strategies
+11-02,11 Evolutionary and nature-inspired computation,Genetic programming,8,P,CPU,L,M,Discover compact executable strategies
+11-03,11 Evolutionary and nature-inspired computation,CMA-ES,8,P,CPU,M,M,Optimize continuous policy parameters
+11-04,11 Evolutionary and nature-inspired computation,Differential evolution,8,P,CPU,M,M,Tune non-smooth operational parameters
+11-05,11 Evolutionary and nature-inspired computation,Particle swarm optimization,7,P,CPU,M,M,Optimize continuous allocations
+11-06,11 Evolutionary and nature-inspired computation,Ant colony optimization,7,P,CPU,M,M,Find routing and sequencing heuristics
+11-07,11 Evolutionary and nature-inspired computation,Artificial bee colony methods,5,R,CPU,M,M,Alternative search heuristic for benchmark comparison
+11-08,11 Evolutionary and nature-inspired computation,Artificial immune systems,7,R,CPU,M,M,Anomaly recognition and unusual pattern detection
+11-09,11 Evolutionary and nature-inspired computation,Novelty search,7,R,CPU,L,M,Generate diverse surprising but valid test cases
+11-10,11 Evolutionary and nature-inspired computation,Quality-diversity / MAP-Elites,8,R,CPU,M,M,Maintain multiple strategy niches across hosts
+11-11,11 Evolutionary and nature-inspired computation,NEAT neuroevolution,6,R,CPU,L,M,Evolve small network structures for routing
+11-12,11 Evolutionary and nature-inspired computation,Adversarial evolutionary testing,8,R,CPU,L,M,Evolve tests that defeat a candidate planner
+11-13,11 Evolutionary and nature-inspired computation,Memetic algorithms,7,R,CPU,M,M,Combine global evolutionary search with local refinement
+11-14,11 Evolutionary and nature-inspired computation,Simulated annealing,8,P,CPU,S,L,Quickly improve schedules and assignments
+11-15,11 Evolutionary and nature-inspired computation,Tabu search,8,P,CPU,M,L,Avoid cycling in discrete optimization
+11-16,11 Evolutionary and nature-inspired computation,Estimation of distribution algorithms,6,R,CPU,L,M,Model and sample promising solution regions
+12-01,12 Unconventional physical computation,Hyperdimensional / vector symbolic computing,7,R,CPU,M,M,Low-cost associative classification and memory
+12-02,12 Unconventional physical computation,Stochastic bitstream computing,5,R,Special hardware,XL,H,Represent numerical operations using bit statistics
+12-03,12 Unconventional physical computation,In-memory analog computing,4,R,Special hardware,XL,H,Experimental high-efficiency matrix operations
+12-04,12 Unconventional physical computation,Memristor crossbars,4,R,Special hardware,XL,H,Compute in resistance arrays
+12-05,12 Unconventional physical computation,Photonic matrix multiplication,4,R,Special hardware,XL,H,Apply optical transformations to numerical data
+12-06,12 Unconventional physical computation,Free-space optical neural networks,3,R,Special hardware,XL,H,Explore parallel optical transforms
+12-07,12 Unconventional physical computation,Coherent Ising machines,4,R,Special hardware,XL,H,Specialized heuristic optimization
+12-08,12 Unconventional physical computation,Electronic Ising accelerators,5,R,Special hardware,XL,H,Explore specialized combinatorial search
+12-09,12 Unconventional physical computation,Neuromorphic Loihi-like chips,5,R,Special hardware,XL,H,Event-driven inference with specialized processors
+12-10,12 Unconventional physical computation,SpiNNaker-style spiking hardware,5,R,Special hardware,XL,H,Large-scale neural simulation / spike processing
+12-11,12 Unconventional physical computation,Analog resistor-network solving,5,R,Special hardware,XL,H,Physically solve certain linear systems
+12-12,12 Unconventional physical computation,Physical reservoir computing / fluids,3,R,Special hardware,XL,H,Use physical dynamics for temporal classification
+12-13,12 Unconventional physical computation,Mechanical reservoir computation,3,R,Special hardware,XL,H,Exploit vibrating material dynamics
+12-14,12 Unconventional physical computation,Spintronic oscillators,3,R,Special hardware,XL,H,Experimental analog / oscillator processing
+12-15,12 Unconventional physical computation,FPGA custom accelerators,6,P,Special hardware,XL,H,Speed stable deterministic policies and signal processing
+12-16,12 Unconventional physical computation,Reversible computing,3,T,Special hardware,XL,H,Research energy limits of logically reversible circuits
+12-17,12 Unconventional physical computation,Adiabatic optimization devices,4,R,Special hardware,XL,H,Experiment with energy-minimization heuristics
+12-18,12 Unconventional physical computation,Quantum annealing,3,R,Special hardware,XL,H,Compare heuristic optimization on special access hardware
+12-19,12 Unconventional physical computation,Gate-based quantum ML,2,R,Special hardware,XL,H,Long-term exploratory algorithms not core runtime
+12-20,12 Unconventional physical computation,DNA molecular computation,2,R,Special hardware,XL,H,Research massively parallel biochemical encoding
+13-01,"13 Perception, interfaces and embodiment",Computer vision / lightweight detection,7,P,GPU optional,M,M,Recognize approved screen states and diagrams
+13-02,"13 Perception, interfaces and embodiment",OCR and document parsing,9,P,CPU optional,M,M,Read receipts logs and task artifacts
+13-03,"13 Perception, interfaces and embodiment",Speech recognition / small models,7,P,CPU optional,M,M,Voice-to-mission interaction
+13-04,"13 Perception, interfaces and embodiment",UI automation state estimation,9,P,CPU,M,M,Monitor approved desktop task progress
+13-05,"13 Perception, interfaces and embodiment",Event camera perception,4,R,Special hardware,XL,H,Low-latency event stream experimentation
+13-06,"13 Perception, interfaces and embodiment",Robot world-model planning,4,R,GPU optional,XL,H,Future hardware agent control
+13-07,"13 Perception, interfaces and embodiment",Digital twins of host environments,9,P,CPU,L,M,Simulate deployments before touching actual hosts
+13-08,"13 Perception, interfaces and embodiment",Graph neural networks,6,P,GPU optional,L,M,Predict graph-level workload outcomes
+13-09,"13 Perception, interfaces and embodiment",Multimodal small models,7,P,GPU optional,L,M,Interpret mixed screenshot and text task context
+13-10,"13 Perception, interfaces and embodiment",Tool affordance inference,8,R,Model-dependent,L,M,Discover what authorized APIs can accomplish
+13-11,"13 Perception, interfaces and embodiment",Semantic parsing into typed commands,10,P,CPU optional,M,M,Translate language into constrained mission DSL
+13-12,"13 Perception, interfaces and embodiment",Program induction from demonstrations,8,R,Model-dependent,L,M,Recover reusable procedures from approved traces
+14-01,"14 Security, governance and trust",Capability-based authorization,10,P,CPU,M,L,Ensure proposed actions cannot invent new privileges
+14-02,"14 Security, governance and trust",Proof-carrying procedures,9,R,CPU,L,M,Attach verifiable preconditions and guarantees to packages
+14-03,"14 Security, governance and trust",Independent verifier process,10,P,CPU,M,L,Check receipts and safety outside candidate optimizer
+14-04,"14 Security, governance and trust",Reproducible builds and artifact hashing,10,P,CPU,M,L,Prove candidate binaries correspond to reviewed sources
+14-05,"14 Security, governance and trust",Software supply-chain attestations,10,P,CPU,M,L,Bind releases to provenance and test evidence
+14-06,"14 Security, governance and trust",Safety shield / action filter,10,P,CPU,M,L,Reject unsafe planner choices before execution
+14-07,"14 Security, governance and trust",Counterexample replay bank,10,P,CPU,S,L,Never forget failures once fixed
+14-08,"14 Security, governance and trust",Quorum-fenced execution ownership,10,P,CPU,L,M,Prevent conflicting host execution during partitions
+14-09,"14 Security, governance and trust",Information-flow control,9,P,CPU,L,M,Keep company and mission data isolated
+14-10,"14 Security, governance and trust",Sandbox / VM isolated experiments,10,P,CPU,M,L,Run candidate upgrades away from production
+14-11,"14 Security, governance and trust",Resource quotas and compute budgets,10,P,CPU,S,L,Prevent runaway exploration and model spending
+14-12,"14 Security, governance and trust",Human review of privileged changes,10,P,CPU,S,L,Keep installation permissions and promotions authorized
+14-13,"14 Security, governance and trust",Reward tampering and benchmark gaming checks,10,P,CPU,M,M,Keep evaluator and target separation
+14-14,"14 Security, governance and trust",Auditable rollback and version pinning,10,P,CPU,M,L,Restore stable version after experiment failure
+15-01,15 Published conceptual / theoretical directions,Godel machine proof-based self-improvement,3,T,Theoretical,XL,H,Study mathematical prerequisites for safe self-rewrite
+15-02,15 Published conceptual / theoretical directions,AIXI universal RL,2,T,Noncomputable,XL,H,Theory reference not practical module
+15-03,15 Published conceptual / theoretical directions,Solomonoff universal induction,2,T,Noncomputable,XL,H,Understand ideal prediction and computability limits
+15-04,15 Published conceptual / theoretical directions,Logical induction,4,T,CPU theory,XL,H,Explore probabilistic beliefs over logical statements
+15-05,15 Published conceptual / theoretical directions,Reflective oracles,3,T,Theoretical,XL,H,Study agents reasoning about self-prediction
+15-06,15 Published conceptual / theoretical directions,Universal search / Levin search,4,T,CPU theoretical,XL,H,Understand bias-optimal exhaustive program search
+15-07,15 Published conceptual / theoretical directions,Schmidhuber OOPS,5,T,CPU theoretical,XL,H,Explore reuse of previous successful problem-solving programs
+15-08,15 Published conceptual / theoretical directions,Resource-bounded rationality,8,T,CPU,L,M,Treat thinking itself as a costed action
+15-09,15 Published conceptual / theoretical directions,Value of computation / metareasoning,9,T,CPU,L,M,Decide if additional reasoning is worth its price
+15-10,15 Published conceptual / theoretical directions,Logical decision theory / FDT,3,T,Theoretical,XL,H,Investigate reflective decisions conceptually
+15-11,15 Published conceptual / theoretical directions,Counterfactual regret minimization,7,R,CPU,L,M,Learn strategies in explicit multi-agent games
+15-12,15 Published conceptual / theoretical directions,Open-ended learning and artificial life,5,R,CPU optional,XL,H,Explore indefinitely changing curricula in simulations
+15-13,15 Published conceptual / theoretical directions,Self-referential interpreters with proofs,4,T,CPU theoretical,XL,H,Prove bounded self-changes under narrow specifications
+15-14,15 Published conceptual / theoretical directions,Automated ontology evolution,6,R,Model-dependent,L,H,Propose new symbolic concepts when taxonomy fails
+16-01,16 Original speculative SuperAgent experiments,Reality Challenger / falsification engine,10,O,CPU+optional LLM,L,M,Propose explanations and systematically seek disconfirming evidence
+16-02,16 Original speculative SuperAgent experiments,Adversarial digital twin multiverse,9,O,CPU,L,M,Run competing mission histories in isolated simulated environments
+16-03,16 Original speculative SuperAgent experiments,Evolutionary cognitive kernel tournament,9,O,CPU+optional LLM,XL,H,Pit alternative reasoners against identical hidden tests
+16-04,16 Original speculative SuperAgent experiments,Self-invented procedure compiler,9,O,Model-dependent,XL,H,Create candidate procedures then prove sandbox and sign after approval
+16-05,16 Original speculative SuperAgent experiments,Uncertainty debt ledger,10,O,CPU,M,L,Track unresolved beliefs that could invalidate future decisions
+16-06,16 Original speculative SuperAgent experiments,World-model contradiction miner,9,O,CPU+optional LLM,L,M,Detect observations that violate graph assumptions
+16-07,16 Original speculative SuperAgent experiments,Cross-host scientific replication network,9,O,CPU,L,M,Replicate a claimed effect across independent authorized stations
+16-08,16 Original speculative SuperAgent experiments,Causal patch challenger,9,O,CPU+optional LLM,L,M,Ask whether a fix cures the cause or only hides symptoms
+16-09,16 Original speculative SuperAgent experiments,Anti-Goodhart evaluator diversity,10,O,CPU+optional LLM,L,M,Use multiple independent tests to prevent metric gaming
+16-10,16 Original speculative SuperAgent experiments,Evolutionary fault ecology,8,O,CPU,XL,H,Grow diverse failure scenarios against new planner versions
+16-11,16 Original speculative SuperAgent experiments,Memory falsification engine,9,O,CPU,L,M,Retest old conclusions when their evidence expires
+16-12,16 Original speculative SuperAgent experiments,Imagination versus reality ledger,9,O,CPU,M,L,Separate simulations from executed observations
+16-13,16 Original speculative SuperAgent experiments,Reversible skill incubation,9,O,CPU,L,M,Run candidate skills in reversible mock environments before promotion
+16-14,16 Original speculative SuperAgent experiments,Consensus of unlike algorithms,8,O,CPU,L,M,Compare classical planner solver and LLM predictions
+16-15,16 Original speculative SuperAgent experiments,Opportunity cost of curiosity router,9,O,CPU,M,M,Spend research budget only when expected benefit exceeds costs
+16-16,16 Original speculative SuperAgent experiments,Host-diverse adversarial tests,10,O,CPU,L,M,Find assumptions that pass Windows but fail Ubuntu or vice versa
+16-17,16 Original speculative SuperAgent experiments,Computational substrate marketplace,5,O,Mixed,XL,H,Route specialized math to unusual accelerators only if benchmarked
+16-18,16 Original speculative SuperAgent experiments,Bounded self-redesign by modules,9,O,CPU+optional LLM,XL,H,Allow replacement of non-privileged cognitive plugins only
+16-19,16 Original speculative SuperAgent experiments,Competing hypothesis incubator,9,O,CPU+optional LLM,M,M,Keep contradictory candidate explanations until evidence decides
+16-20,16 Original speculative SuperAgent experiments,Discovery-to-verification evidence pipeline,10,O,CPU,L,L,Treat new knowledge as provisional until independently reproduced
+16-21,16 Original speculative SuperAgent experiments,Counterexample-seeking goal generator,9,O,CPU+optional LLM,L,M,Invent tasks specifically designed to break claimed capabilities
+16-22,16 Original speculative SuperAgent experiments,Fail-safely curiosity governor,10,O,CPU,M,L,Limit experimental resources and deny production side effects
+16-23,16 Original speculative SuperAgent experiments,Proof-of-benefit upgrade registry,10,O,CPU,L,M,Store objective evidence justifying every promoted update
+16-24,16 Original speculative SuperAgent experiments,Parallel shadow minds,8,O,CPU+optional LLM,L,M,Compare independent cognitive strategies without executing their actions
+16-25,16 Original speculative SuperAgent experiments,Synthetic physics task lab,6,O,CPU,XL,M,Test uncommon computation analogies in a simulator before hardware
+16-26,16 Original speculative SuperAgent experiments,Trustless upgrade court,9,O,CPU+optional LLM,XL,M,Separate proposal defense adversarial review and release authority
