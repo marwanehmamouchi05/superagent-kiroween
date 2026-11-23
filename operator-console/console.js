@@ -47,8 +47,14 @@ async function action(name, data) {
   try {
     const result = await api('/api/action', { action: name, data });
     if (['launch', 'dot-launch', 'skill-launch'].includes(name)) selected = result.id;
-    report(name === 'launch' ? 'Mission queued.' : name.endsWith('preview') ? 'Access preview ready.' : 'Station saved the request.');
-    await refresh();
+    if (!['workspace-list', 'project-read', 'project-context'].includes(name)) {
+      const message = ['launch', 'dot-launch', 'skill-launch'].includes(name) ? 'Mission queued.'
+        : name === 'workspace-consult' ? 'Model response ready.'
+          : name === 'project-handoff' ? 'Continuation ready.'
+            : name.endsWith('preview') ? 'Preview ready.' : 'Station saved the request.';
+      report(message);
+      await refresh();
+    }
     return result;
   } catch (error) {
     report(error.message, true);

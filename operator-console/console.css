@@ -26,6 +26,7 @@ h3 { font-size: 1rem; margin-bottom: .5rem; }
 .product { font-size: .8rem; margin-bottom: .25rem; }
 .connection { text-align: right; font-size: .88rem; }
 #notice { margin: .7rem 0; font-size: .9rem; color: var(--signal); }
+#notice:empty { display: none; }
 .failure, #notice.failure { color: var(--warn); }
 .layout { display: grid; grid-template-columns: minmax(17rem, .85fr) minmax(0, 1.45fr); gap: .95rem; align-items: start; }
 .controls, .activity { display: grid; align-content: start; gap: .95rem; min-width: 0; }
