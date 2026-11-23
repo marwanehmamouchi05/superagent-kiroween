@@ -1,0 +1,27 @@
+# Workspace and Airport interfaces
+
+## Workspace
+
+The existing operator service remains the local control plane. The workspace console has a loopback listener and an owner session. The Airport listener serves signed peer exchanges. Closing a browser does not close the Station process. A headless installation exposes the same peer protocol and runtime through the CLI without the local console listener. Operator status reports identity, pairing fingerprint, trusted peers, execution capability and configured authority.
+
+Pairing uses an independently checked Station key fingerprint and records the owner’s approval for the requested peer. Each direction owns its own approvals. The Bridge uses the established signed exchanges and encrypted capsule delivery. Pairing grants connectivity. Policy grants Visa terms. Lighthouse grants exclusive execution authority. Peer revocation denies new exchanges and travel while retaining audit evidence. Upgrade fallbacks for older peers require explicit compatible protocol behavior.
+
+Dot definitions are versioned owner records. They pin a signed package reference and version digest and can nominate an approved profile and capabilities. Preview and approval are distinct operations. Queueing a run links immutable versions; an edit creates a later revision. Bridge and runtime permissions remain authoritative.
+
+## Kiro first assignment – intent and context engine
+
+Kiro owns `src/workspace/context.js` and `test/workspace-context.test.js`. Implement a pure JSON-in/JSON-out engine with standard library only. Codex owns storage and integration. The exported functions and call shapes are:
+
+- `createProject({ id, title }) → project`. A project has `format: 1`, `id`, `title`, `revision: 0`, and `entries: []`.
+- `draftIntent({ request, objective, deliverable, mode, acceptance = [], constraints = [], assumptions = [] }) → brief`. Preserve the exact request text, trim/validate other fields, support `test`, `research`, and `build`, classify obvious test-only requests conservatively, and reject an incompatible mode. Omitted objective/deliverable may use the request. An unclassified request should raise a clear decision-required error. This is a draft; server approval creates the context entry.
+- `recordProjectEntry(project, { expectedRevision, entry }) → { project, entry }`. Entry has `id`, `kind` (intent, decision, evidence, task, file, constraint, checkpoint), `text`, `source: { kind, ref }` (owner, mission, repository, tool), `scope: { kind, id? }` (project, agent, mission), optional `links` (entry IDs), `supersedes` (one previous entry ID), and `brief` (only for intent). Add assigned `revision`. Use strict IDs and size limits. Reject wrong revisions, duplicates, dangling links, source impersonation in owner-only kinds, and corrections in a different scope. Evidence may inform decisions but may not revise an approved intent. Preserve history.
+- `retrieveProjectContext(project, { query = '', agentId, missionId, intentId, maxChars = 12000 } = {}) → { revision, entries, omitted, characters, estimatedTokens }`. Project scope is available by default. Agent and mission scope require matching IDs supplied by the authorized caller. Requesting a specific approved intent retrieves that revision for a pinned run. Ordinary retrieval uses the current revision. Give a selection rationale per entry. Enforce the budget including the serialized returned entries and inform the caller of omissions.
+- `prepareProjectHandoff(project, { task, agentId, missionId, intentId, maxChars } = {}) → { projectId, revision, task, intent, context }`. Use the same scope checks and preserve the pinned or current intent plus relevant decisions/evidence. Report insufficient budget for mandatory intent instead of silently truncating it.
+
+Focused tests cover immutable revisions, exact user wording including multisentence requests, user correction vs untrusted evidence, unauthorized scopes and linked entry leakage, stale writers, invalid identifiers and limits, prior pinned intent, and handoff after crowded context. Own source and tests only. Leave execution of terminal commands to Codex in this Windows IDE workstream.
+
+## Integration
+
+Use storage under the operator’s own root and atomic revision-protected updates. Local console operations derive their owner authority from the existing local operator entry point. Model calls require a configured provider and explicit context for the request. Provider keys are referenced through a local credential source and must stay out of records and logs.
+
+Recovery, hierarchy, and the independent maintainer follow the 1.1 contract. Extend versioned records compatibly and keep maintenance candidate execution inside the existing bounded sandbox. Operator verification owns acceptance inputs, policy, and signing.

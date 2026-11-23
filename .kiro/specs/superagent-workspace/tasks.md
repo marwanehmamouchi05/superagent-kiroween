@@ -1,0 +1,8 @@
+# Work and verification
+
+1. Preserve original worktrees. Run the verified baseline with bounded parallelism. Validate actual Kiro environment and record assignment evidence separately.
+2. Kiro implements and corrects the intent/context engine first. Follow with hierarchy, repair-and-recheck and independent difficult-case review under a later explicit assignment. Codex owns operator persists/CLI/console, Airport pairing and service lifecycle, authority repair, verification and packaging.
+3. Rehearse clean install and upgrade with real signed package and Lighthouse records. Check both pack modes, predictable launch/restart, context continuity, actual hosted mission failures, and the exact deployed OS topology.
+4. Assess plain deterministic procedures, hierarchical decomposition over bounded search, case reuse, truth maintenance, and bounded scheduling. Compare matched successes on familiar and held-out tasks. Record run inputs, package versions, comparisons, resource limits, actual costs, negative results, and unresolved cases. Use primary references in the research record. Do not train a model with absent, failed, or inconclusive required dataset validation.
+5. Use a pinned baseline and separately owned checks for a SuperAgent-authored candidate. Archive attempted patch, independently detected counterexample, accepted patch and regression evidence. Approval and release signing stay with the operator.
+6. Assemble the private release. Record checked and outstanding acceptance cells, actual Kiro contributions and credits, installer commands, device and model inventory, and package digest. Keep evidence portable and clear about the topology.
