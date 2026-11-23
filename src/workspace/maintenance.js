@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import { keyFingerprint, verifySignedRecord } from '../bridge-crypto.js';
 import { recordDigest } from '../custody.js';
-import { boundedJson, isDigest, isSlug, platformError, same } from '../platform/contracts.js';
+import { boundedJson, isDigest, isId, isSlug, platformError, same } from '../platform/contracts.js';
 import { evaluateController } from '../platform/sandbox.js';
+import { createDurableApplicationHost } from '../platform/durable-application-host.js';
 import { openOperator } from '../operator-store.js';
-import { publicKeyFromWire } from '../station.js';
+import { publicKeyFromWire, writeAtomic } from '../station.js';
+import { withStationLock } from '../station-lock.js';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const fail = (message) => { throw platformError('MAINTENANCE', message); };
@@ -119,4 +122,62 @@ export function verifyMaintenanceFinding(record, pin) {
     fail('The finding type, version, or Station is invalid.');
   }
   return finding;
+}
+
+export function createMaintenanceHost({ operatorStateDir, hostStateDir, project, experiments }) {
+  if (!isSlug(project) || !Array.isArray(experiments) || !experiments.length || experiments.length > 8 ||
+      experiments.some((experiment) => !isSlug(experiment?.approval?.mission)) ||
+      new Set(experiments.map(({ approval }) => approval.mission)).size !== experiments.length) {
+    fail('Name an approved maintenance project and up to eight pinned experiments.');
+  }
+  const operator = openOperator(operatorStateDir);
+  const entry = new Map(experiments.map((experiment) => [experiment.approval.mission, structuredClone(experiment)]));
+  const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
+  const id = { type: 'string', maxLength: 64 };
+  const findings = new AsyncLocalStorage();
+  const reports = path.join(path.resolve(hostStateDir), 'verified-findings');
+  const host = createDurableApplicationHost({
+    id: 'maintenance-workbench', version: '1.0.0', stateDir: hostStateDir,
+    dataSchema: object({ lastFinding: id }), projects: { [project]: { lastFinding: '' } },
+    commands: {
+      evaluate: {
+        mode: 'write', input: object({ experiment: id }),
+        output: object({ finding: id, selected: id, passed: { type: 'boolean' } }),
+        apply: () => {
+          const finding = findings.getStore();
+          if (!finding) fail('The approved maintenance finding is unavailable.');
+          return { data: { lastFinding: finding.finding }, output: finding, event: 'Recorded independent maintenance checks' };
+        },
+      },
+    },
+  });
+  return {
+    ...host,
+    async execute(request) {
+      const experiment = entry.get(request?.input?.experiment);
+      const actor = request?.actor;
+      if (!experiment || request.project !== project || request.command !== 'evaluate' || !isDigest(request.key) ||
+          !isId(actor?.agentId) || !isId(actor?.missionId) || !isDigest(actor?.packageDigest)) {
+        fail('Choose an approved experiment in this maintenance project.');
+      }
+      const binding = recordDigest([request.project, request.key, actor, request.input, experiment.approval]);
+      fs.mkdirSync(reports, { recursive: true, mode: 0o700 });
+      const file = path.join(reports, request.key + '.json');
+      return withStationLock(file, async () => {
+        let report;
+        if (fs.existsSync(file)) {
+          const cached = JSON.parse(fs.readFileSync(file, 'utf8'));
+          const saved = verifySignedRecord(cached, operator.identity.publicKey);
+          if (saved.binding !== binding) fail('The previous maintenance operation belongs to a different approved experiment.');
+          report = saved.report;
+        } else {
+          report = await evaluateMaintenance(operatorStateDir, experiment);
+          writeAtomic(file, JSON.stringify(operator.identity.sign({ binding, report })), 0o600, { exclusive: true });
+        }
+        const verified = verifyMaintenanceFinding(report, operator.pin);
+        const finding = { finding: recordDigest(report), selected: verified.accepted?.id ?? '', passed: Boolean(verified.accepted) };
+        return findings.run(finding, () => host.execute(request));
+      });
+    },
+  };
 }

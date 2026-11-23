@@ -5,6 +5,7 @@ import http from 'node:http';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { keyFingerprint } from './bridge-crypto.js';
+import { recordDigest } from './custody.js';
 import { keysAre } from './backup-records.js';
 import { createBridgeInboxServer } from './bridge-inbox-wire.js';
 import { END_STATES } from './capability-records.js';
@@ -20,15 +21,17 @@ import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { acquireStationLock, withStationLock } from './station-lock.js';
 import { createHostRuntime, installedPackage, liveResources, packageInventory } from './platform/store.js';
 import { createModelProvider } from './platform/model-provider.js';
-import { isSlug } from './platform/contracts.js';
+import { isId, isSlug } from './platform/contracts.js';
 import { selectAgentGoal } from './platform/goal-selection.js';
 import { PLANNER_RUNTIME } from './platform/packages.js';
 import { trafficMetrics } from './platform/traffic.js';
-import { workspaceAction } from './workspace/operator.js';
+import { rememberConsultation, workspaceAction } from './workspace/operator.js';
+import { previewWorkspaceBatch } from './workspace/batch.js';
 
 export async function operatorAction(root, action, data = {}) {
   if (action === 'airport-status') return airportStatus(openOperator(root));
-  if (/^(workspace|project|intent|dot)-/.test(action)) return workspaceAction(root, action, data);
+  if (action === 'batch-preview') return previewWorkspaceBatch(openOperator(root), data);
+  if (/^(workspace|project|intent|dot|skill)-/.test(action)) return workspaceAction(root, action, data);
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
   if (action === 'goal-preview') return previewAgentGoal(root, data);
   if (action === 'procedure-preview') {
@@ -217,6 +220,7 @@ async function startAirport(op, root, {
       if (req.method === 'POST' && req.url === '/api/action' && req.headers.origin === consoleOrigin) {
         const { action, data } = await body(req);
         if (action === 'assistant-grant') return json(res, 403, { error: 'Save assistant credentials through the local CLI.' });
+        if (action === 'batch-preview') return json(res, 200, await previewWorkspaceBatch(op, data));
         if (action === 'model-connect') {
           if (!isSlug(data.id)) throw new StationError('MODEL_CONFIG', 'Choose a model ID.');
           const provider = createModelProvider(data, { receiptDir: path.join(op.storage, 'model-receipts', data.id) });
@@ -230,9 +234,10 @@ async function startAirport(op, root, {
         }
         if (action === 'workspace-consult') {
           const provider = op.platform.models.get(data.model);
-          if (!provider || typeof data.question !== 'string' || !data.question.trim() || data.question.length > 2800) {
+          if (!provider || !isId(data.id) || typeof data.question !== 'string' || !data.question.trim() || data.question.length > 2800) {
             throw new StationError('MODEL_CONFIG', 'Choose an active model and enter a question.');
           }
+          if (data.saveContext === true) await workspaceAction(root, 'project-read', { projectId: data.projectId });
           let context = '';
           if (data.includeContext === true) {
             const saved = await workspaceAction(root, 'project-context', { projectId: data.projectId,
@@ -246,8 +251,10 @@ async function startAirport(op, root, {
           if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || inputTokens > 8192) {
             throw new StationError('AGENT_BUDGET', 'Reduce the question or project context to fit this request budget.');
           }
-          const result = await provider.invoke({ key: crypto.randomBytes(32).toString('hex'), prompt, maxOutputTokens: 1024 });
-          return json(res, 200, { ...result, model: provider.id });
+          const result = await provider.invoke({ key: recordDigest([op.pin, 'workspace-consult', data.id]), prompt, maxOutputTokens: 1024 });
+          const saved = data.saveContext === true ? await rememberConsultation(op, { projectId: data.projectId, id: data.id,
+            question: data.question, model: provider.id, answer: result.output }) : null;
+          return json(res, 200, { ...result, model: provider.id, saved });
         }
         return json(res, 200, await operatorAction(root, action, data));
       }

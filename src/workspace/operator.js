@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { verifySignedRecord } from '../bridge-crypto.js';
-import { configuredMission, editOperator, openOperator, queueRun } from '../operator-store.js';
+import { readOperatorRunRecord } from '../operator-run.js';
+import { configuredMission, editOperator, openOperator, openSlot, queueRun, readSlot } from '../operator-store.js';
 import { procedure, saveProcedure } from '../operator-procedures.js';
 import { isSlug } from '../platform/contracts.js';
 import { installedPackage } from '../platform/store.js';
@@ -42,6 +43,30 @@ function persistProject(op, file, project, exclusive = false) {
   writeAtomic(file, signed, 0o600, { exclusive });
 }
 
+export async function rememberConsultation(op, { projectId, id, question, model, answer }) {
+  const context = await import('./context.js');
+  const file = projectFile(op, projectId);
+  return withStationLock(file, () => {
+    const initial = readProject(op, projectId);
+    const questionId = 'question-' + id;
+    const answerId = 'answer-' + id;
+    if (initial.entries.some((entry) => entry.id === answerId)) return { id: answerId, revision: initial.revision };
+    const scoped = { scope: { kind: 'project' } };
+    const afterQuestion = context.recordProjectEntry(initial, {
+      expectedRevision: initial.revision, entry: { ...scoped, id: questionId, kind: 'evidence', text: question,
+        source: { kind: 'owner', ref: op.pin } },
+    }).project;
+    const text = (typeof answer === 'string' ? answer : JSON.stringify(answer)).slice(0, context.LIMITS.textLength);
+    const added = context.recordProjectEntry(afterQuestion, {
+      expectedRevision: afterQuestion.revision,
+      entry: { ...scoped, id: answerId, kind: 'evidence', text, source: { kind: 'tool', ref: 'model:' + model },
+        links: [questionId] },
+    });
+    persistProject(op, file, added.project);
+    return { id: answerId, revision: added.project.revision };
+  });
+}
+
 export function workspaceSummary(op, config = op.config()) {
   const dir = projectDirectory(op);
   const projects = fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true })
@@ -56,7 +81,11 @@ export function workspaceSummary(op, config = op.config()) {
       id, title, revision, request, event, dotId: config.dots[id].dotId,
     }));
   });
-  return { projects, dots };
+  const skills = Object.entries(config.skills ?? {}).map(([id, revisions]) => {
+    const approved = procedure(config, id);
+    return { id, title: approved.title, revision: approved.revision, evidence: revisions[approved.revision] };
+  });
+  return { projects, dots, skills };
 }
 
 function signedPreview(op, kind, data) {
@@ -198,6 +227,54 @@ export async function workspaceAction(root, action, data) {
       }
       return queueRun(station, config, approved.request, undefined, undefined, {
         dotId: config.dots[data.id].dotId, dot: data.id, revision: approved.revision, ...(intent ? { intent } : {}),
+      });
+    });
+  }
+  if (action === 'skill-preview') {
+    const id = checkedId(data.id);
+    const config = op.config();
+    if (Object.hasOwn(config.procedures ?? {}, id) && !Object.hasOwn(config.skills ?? {}, id)) {
+      fail('This ID already belongs to an approved Dot or procedure.');
+    }
+    const station = openSlot(op, 'runs', data.sourceRun, config.folder);
+    const run = readSlot(station, 'run');
+    if (run.kind !== 'agent' || !station.has('status.json') || readSlot(station, 'status').state !== 'completed') {
+      fail('Select a completed agent run with signed model-free work.');
+    }
+    const { verifySkillEvidence } = await import('./skill-evidence.js');
+    const record = readOperatorRunRecord(op, data.sourceRun);
+    const evidence = verifySkillEvidence({ record, ownerPin: op.pin, request: run.input,
+      trust: { stations: [...new Set([op.pin, ...run.peers.map(({ pin }) => pin)])],
+        lighthouses: run.recovery ? [run.recovery.lighthouse] : [] } });
+    const request = configuredMission(op, config, { kind: 'agent', input: run.input, protected: run.protected });
+    const definition = saveProcedure({ ...config }, { id, title: data.title, revision: data.revision,
+      request: { ...request, protected: run.protected } });
+    return signedPreview(op, 'workspace-skill', { definition, evidence });
+  }
+  if (action === 'skill-approve') {
+    const { definition, evidence } = approvedPreview(op, 'workspace-skill', data.preview);
+    return editOperator(root, (station, config) => {
+      if (Object.hasOwn(config.procedures ?? {}, definition.id) && !Object.hasOwn(config.skills ?? {}, definition.id)) {
+        fail('This ID already belongs to an approved Dot or procedure.');
+      }
+      configuredMission(station, config, definition.request);
+      const approved = saveProcedure(config, { ...definition, revision: definition.revision - 1 });
+      config.skills = { ...config.skills, [approved.id]: { ...config.skills?.[approved.id], [approved.revision]: evidence } };
+      return { ...approved, evidence };
+    });
+  }
+  if (action === 'skill-launch') {
+    return editOperator(root, (station, config) => {
+      if (!Object.hasOwn(config.skills ?? {}, data.id)) fail('Approve this verified skill before launching it.');
+      if (!Number.isSafeInteger(data.revision)) fail('Choose an approved skill revision.');
+      const approved = procedure(config, data.id, data.revision);
+      const evidence = config.skills[data.id][approved.revision];
+      if (!evidence) fail('Choose a skill revision with verified completion evidence.');
+      const request = data.input === undefined ? approved.request : {
+        ...approved.request, input: { ...approved.request.input, input: data.input },
+      };
+      return queueRun(station, config, request, undefined, undefined, {
+        skill: approved.id, revision: approved.revision, origin: evidence,
       });
     });
   }

@@ -18,6 +18,7 @@ const files = new Set(record.files.map(({ path }) => path));
 for (const required of [
   'src/airport-cli.js', 'src/workspace/operator.js', 'src/workspace/context.js', 'operator-console/workspace.js',
   'src/platform/hierarchy.js', 'src/workspace/maintenance.js',
+  'src/workspace/skill-evidence.js', 'src/workspace/batch.js', 'src/platform/model-provider.js',
   'docs/workspace-install.md',
   '.kiro/specs/superagent-workspace/requirements.md',
   'src/operator-cli.js', 'src/restore-verifier.js', 'src/mission-definition.js', 'src/run-record.js',

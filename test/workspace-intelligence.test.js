@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { recordDigest } from '../src/custody.js';
-import { createModelProvider, evaluateMaintenance, openStationProfile, scheduleStationBatch, verifyMaintenanceFinding } from '../sdk/index.js';
+import { createMaintenanceHost, createModelProvider, evaluateMaintenance, exportRun, openStationProfile, scheduleStationBatch,
+  signAgentPackage, startStation, stationAction, stationHistory, verifyAgentPackage, verifyMaintenanceFinding, verifyRun } from '../sdk/index.js';
 
 function scratch(t) {
   const base = fs.realpathSync(os.tmpdir());
@@ -69,10 +71,11 @@ test('independent checks reject an overfit planner edit and sign the meaningful 
   ].join('\n');
   const approval = { format: 1, entry: 'find-plan', mission: 'planner-dominance', file, sourceDigest,
     fragment, verifierDigest: recordDigest(verifier) };
-  const record = await evaluateMaintenance(stateDir, { root, approval, verifier, candidates: [
+  const experiment = { root, approval, verifier, candidates: [
     { id: 'effects-only', replacement: candidate('action.effects') },
     { id: 'same-prerequisites', replacement: candidate('[action.requires, action.effects]') },
-  ] });
+  ] };
+  const record = await evaluateMaintenance(stateDir, experiment);
   const finding = verifyMaintenanceFinding(record, op.pin);
   assert.deepEqual(finding.baseline.map(({ passed }) => passed), [false, true]);
   assert.deepEqual(finding.candidates[0].trial.map(({ passed }) => passed), [true, false]);
@@ -81,18 +84,70 @@ test('independent checks reject an overfit planner edit and sign the meaningful 
   assert.deepEqual(fs.readFileSync(path.join(root, file)), raw);
   await assert.rejects(evaluateMaintenance(stateDir, { root, approval, verifier: { ...verifier, independent: [] }, candidates: [] }),
     { code: 'MAINTENANCE' });
+
+  const project = 'self-maintenance';
+  const host = createMaintenanceHost({ operatorStateDir: stateDir, hostStateDir: path.join(stateDir, 'lab'), project,
+    experiments: [experiment] });
+  const { commands } = host.describe();
+  const packageRecord = signAgentPackage({
+    privateKey: generateKeyPairSync('ed25519').privateKey,
+    manifest: {
+      id: 'workspace.maintainer', version: '1.0.0', title: 'Source maintainer', role: 'agent', runtime: 'quickjs-v1',
+      checkpoint: 1, operations: { maintain: { input: commands.evaluate.input, output: commands.evaluate.output } },
+      state: { type: 'object', properties: {}, required: [] },
+      hosts: { app: { id: host.id, version: host.version }, data: [], cpu: 1, memoryMiB: 16, gpu: false, model: null },
+      commands, delegates: {}, limits: { turns: 4, scriptMs: 150 },
+    },
+    source: 'function main({state,input,last}) { return last ? {type:"finish",state,output:last.output} : ' +
+      '{type:"command",name:"evaluate",state,input}; }',
+  });
+  const { ref, publisherPin } = verifyAgentPackage(packageRecord);
+  const action = (name, data) => stationAction(stateDir, name, data);
+  let service;
+  try {
+    await action('package-install', { record: packageRecord, publisherPin });
+    await action('package-approve', { ref, publisherPin, project, owners: [op.pin], operations: ['maintain'],
+      commands: ['evaluate'], delegates: [], model: null, returns: ['passed', 'selected', 'finding'], snapshots: false, holdAfter: 0 });
+    service = await startStation(stateDir, { port: 0, headless: true, applications: [host] });
+    const launch = await action('launch', { kind: 'agent',
+      input: { ref, project, operation: 'maintain', input: { experiment: approval.mission }, initialState: {} } });
+    let finished;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const run = stationHistory(op, launch.id)[0];
+      if (run.state === 'paused') assert.fail(JSON.stringify(run.error));
+      if (run.state === 'completed') { finished = run; break; }
+      await delay(100);
+    }
+    assert.equal(finished?.platform.output.selected, 'same-prerequisites');
+    assert.equal(verifyRun(exportRun(op, launch.id), { stations: [op.pin], lighthouses: [] }).metrics.modelCalls, 0);
+    const reports = path.join(stateDir, 'lab', 'verified-findings');
+    const [saved] = fs.readdirSync(reports);
+    const report = JSON.parse(fs.readFileSync(path.join(reports, saved), 'utf8')).payload.report;
+    assert.equal(recordDigest(report), finished.platform.output.finding);
+    assert.equal(verifyMaintenanceFinding(report, op.pin).accepted.id, 'same-prerequisites');
+  } finally {
+    await service?.close();
+    host.close();
+  }
 });
 
 test('a local model is selected and metered without paid tokens or duplicate completion', async (t) => {
   const receiptDir = scratch(t);
   const calls = [];
   const model = createModelProvider({
-    id: 'local-small', provider: 'llama', model: 'fixture', endpoint: 'http://127.0.0.1:18080', weights: 'a'.repeat(64),
+    id: 'local-small', provider: 'llama', model: 'fixture', endpoint: 'http://127.0.0.1:18080', weights: 'a'.repeat(64), chatTemplate: true,
   }, { receiptDir, fetchImpl: async (url, options) => {
     const input = options.body && JSON.parse(options.body);
     calls.push({ route: url.pathname, input, headers: options.headers });
     if (url.pathname === '/health') return Response.json({ status: 'ok' });
-    if (url.pathname === '/tokenize') return Response.json({ tokens: [1, 82, 962] });
+    if (url.pathname === '/apply-template') {
+      assert.deepEqual(input.messages, [{ role: 'user', content: 'check' }]);
+      return Response.json({ prompt: '<local-template>check' });
+    }
+    if (url.pathname === '/tokenize') {
+      assert.deepEqual(input, { content: '<local-template>check', add_special: true, parse_special: true });
+      return Response.json({ tokens: [1, 82, 962] });
+    }
     return Response.json({ content: '{"verified":true}', tokens_evaluated: 3, tokens_predicted: 4 });
   } });
   assert.equal((await model.probe()).verified, false);
@@ -103,6 +158,7 @@ test('a local model is selected and metered without paid tokens or duplicate com
   assert.deepEqual(await model.invoke(request), response);
   const completion = calls.filter(({ route }) => route === '/completion');
   assert.equal(completion.length, 1);
+  assert.equal(calls.filter(({ route }) => route === '/tokenize').length, 1);
   assert.deepEqual(completion[0].input.prompt, [1, 82, 962]);
   assert.equal(completion[0].headers.authorization, undefined);
 });

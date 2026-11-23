@@ -392,9 +392,10 @@ export function operatorHistory(op, onlyId) {
         ...(run.kind === 'agent' ? { mission: { kind: 'agent', input: { ref: run.input.ref, operation: run.input.operation, project: run.input.project } } } : {}),
       };
       runs.push({ ...runStatus(station, status), slot: kind,
-        ...(run.workspace ? { workspace: { dotId: run.workspace.dotId, dot: run.workspace.dot,
-          revision: run.workspace.revision, ...(run.workspace.intent ? { intentId: run.workspace.intent.id,
-            intentRevision: run.workspace.intent.revision } : {}) } } : {}),
+        ...(run.workspace?.skill ? { workspace: run.workspace } : run.workspace
+          ? { workspace: { dotId: run.workspace.dotId, dot: run.workspace.dot, revision: run.workspace.revision,
+            ...(run.workspace.intent ? { intentId: run.workspace.intent.id, intentRevision: run.workspace.intent.revision } : {}) } }
+          : {}),
       });
     }
   }

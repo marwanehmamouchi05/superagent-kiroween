@@ -21,6 +21,8 @@ Create a project, describe the task, and review intent. Add outcome and acceptan
 
 Install a signed agent package under Station setup and approve its exact operation and project. Under Dots, choose the installed package and operation, review the requested scope, and approve a revision. Launching a pinned revision uses its saved input. The console shows the mission ID, custody, Visas and signed findings.
 
+Use a completed, signed model-free agent run to preview and approve a skill. A skill reuses the demonstrated package and operation under the regular host policy. Its evidence records the original Passport and mission. A new run can supply another input that matches the pinned contract.
+
 ## Standalone Airport
 
 ```sh
@@ -49,17 +51,24 @@ In Models and chat, connect a local llama-server or an approved OpenAI or Anthro
   "provider": "llama",
   "model": "approved-local-model",
   "endpoint": "http://127.0.0.1:8080",
+  "chatTemplate": true,
   "weights": "replace-with-the-64-character-sha256-of-the-approved-weights"
 }
 ```
 
 For the OpenAI or Anthropic API, set the provider to `openai` or `anthropic`, specify an exact model, and use the default `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` environment variable or set `keyEnvironment` to its alternate name. The chat action sends project context only when you select it. Anthropic uses eligible five-minute prompt caching by default. Built-in model-free planner packages work with an empty model list.
 
+Save an exchange to a project to retain it as evidence. In a later session, review those exchanges and include relevant context only when the mission and data owner allow it.
+
 ## SDK and maintenance
 
 `compileAgentPlan` compiles typed actions, observations and goal conditions. Verified writes can declare affected host observations for repair and recheck. `compileHierarchicalPlan` composes bounded tasks with exact typed input and output bindings. Sign the returned controller and manifest with `signAgentPackage` or use `package-hierarchy` from the CLI. `scheduleStationBatch` plans a bounded set of eligible jobs and reports its placement baseline, selected assignment, dependency times, estimated transfer and search limits. The receiving Station remains responsible for live admission.
 
+Use `batch-preview --file jobs.json` to gather signed offers and plan a group of dependent agent jobs. Each job has an `id`, optional `after` list, positive `estimatedMs`, and an approved portable-agent `request`. Treat the preview as valid until its signed expiry. Launch intended jobs through the normal mission controls.
+
 `maintenance-evaluate` evaluates candidate replacements of an explicitly pinned source fragment in the bounded controller VM. Give it the baseline digest and independent verification input digest. It prepares a reviewable patch and signed finding. Verify the finding with `maintenance-verify --file finding.json --pin VERIFIED_STATION_FINGERPRINT`.
+
+Use `serve --maintenance-profile approved-experiments.json` to register the maintenance application adapter at a Station. The profile has a project ID and an `experiments` array of the approved experiment records. An approved agent can request the adapter's `evaluate` operation for a named experiment. The signed run contains the selected variation and a digest of its detailed finding. The patch stays in the Station's evidence directory for operator review.
 
 ## Upgrade and rollback
 

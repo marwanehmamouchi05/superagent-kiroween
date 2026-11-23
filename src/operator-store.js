@@ -104,6 +104,9 @@ function approvedPins(config, pins) {
 
 export function configureOperator(op, config, action, data) {
   if (action === 'procedure-save' || action === 'procedure-rollback') {
+    if (Object.hasOwn(config.dots ?? {}, data.id) || Object.hasOwn(config.skills ?? {}, data.id)) {
+      error('Use the Dot or verified skill approval workflow to change this entry.');
+    }
     const chosen = action === 'procedure-save' ? data : procedure(config, data.id, data.to);
     const mission = configuredMission(op, config, chosen.request);
     return saveProcedure(config, { ...chosen, revision: data.revision,

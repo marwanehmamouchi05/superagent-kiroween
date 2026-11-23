@@ -8,7 +8,7 @@ export { migrateAgentState, testAgentPackage } from '../src/platform/package-too
 export { createAnthropicProvider } from '../src/platform/anthropic.js';
 export { createModelProvider } from '../src/platform/model-provider.js';
 export { scheduleStationBatch } from '../src/platform/batch-schedule.js';
-export { evaluateMaintenance, verifyMaintenanceFinding } from '../src/workspace/maintenance.js';
+export { createMaintenanceHost, evaluateMaintenance, verifyMaintenanceFinding } from '../src/workspace/maintenance.js';
 export { defaultBudget } from '../src/platform/contracts.js';
 export { signAgentPackage, verifyAgentPackage, validatePackageManifest } from '../src/platform/packages.js';
 export { validateSchema, validateValue } from '../src/platform/schemas.js';

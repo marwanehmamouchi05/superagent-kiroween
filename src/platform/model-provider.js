@@ -97,6 +97,7 @@ function serializedCall(key, receiptDir, request, execute) {
 export function createModelProvider(config, { environment = process.env, fetchImpl = fetch, receiptDir } = {}) {
   if (!isSlug(config?.id) || typeof config.model !== 'string' || !config.model.trim() || config.model.length > 120 ||
       typeof (config.instructions ?? '') !== 'string' || (config.instructions?.length ?? 0) > 16000 || typeof fetchImpl !== 'function' ||
+      (config.chatTemplate !== undefined && typeof config.chatTemplate !== 'boolean') ||
       (receiptDir !== undefined && !path.isAbsolute(receiptDir))) {
     throw modelFailure('Choose a provider ID, an exact model name, and bounded instructions.');
   }
@@ -109,9 +110,10 @@ export function createModelProvider(config, { environment = process.env, fetchIm
   }
   if (!['llama', 'openai'].includes(provider)) throw modelFailure('Choose a local llama-server, Anthropic, or OpenAI provider.');
   const local = provider === 'llama';
+  const chatTemplate = local && config.chatTemplate === true;
   const origin = local ? loopbackOrigin(config.endpoint) : new URL('https://api.openai.com');
   if (local && !isDigest(config.weights)) throw modelFailure('Enter the SHA-256 of the approved local model weights.');
-  const digest = recordDigest({ provider, model, instructions, ...(local ? { weights: config.weights } : {}) });
+  const digest = recordDigest({ provider, model, instructions, ...(local ? { weights: config.weights, chatTemplate } : {}) });
   const post = jsonClient(origin, { 'content-type': 'application/json',
     ...(!local ? { authorization: 'Bearer ' + apiKey(config, environment) } : {}) }, fetchImpl);
   function checkedPrompt(prompt) {
@@ -121,12 +123,25 @@ export function createModelProvider(config, { environment = process.env, fetchIm
     return prompt;
   }
   const remoteInput = (prompt) => ({ model, ...(instructions ? { instructions } : {}), input: checkedPrompt(prompt) });
+  let latest;
   const localTokens = async (prompt) => {
-    const { tokens } = await post('/tokenize', { content: (instructions ? instructions + '\n\n' : '') + checkedPrompt(prompt),
-      add_special: true, parse_special: false });
+    if (latest && latest.prompt === prompt) return latest.tokens;
+    const userText = checkedPrompt(prompt);
+    let formatted = (instructions ? instructions + '\n\n' : '') + userText;
+    if (chatTemplate) {
+      const messages = [...(instructions ? [{ role: 'system', content: instructions }] : []),
+        { role: 'user', content: userText }];
+      formatted = (await post('/apply-template', { messages })).prompt;
+      if (typeof formatted !== 'string' || !formatted || Buffer.byteLength(formatted) > 96 * 1024) {
+        throw platformError('MODEL_RESPONSE', 'The local server did not produce a bounded chat prompt.');
+      }
+    }
+    const { tokens } = await post('/tokenize', { content: formatted,
+      add_special: true, parse_special: chatTemplate });
     if (!Array.isArray(tokens) || tokens.length === 0 || !tokens.every(usageCount)) {
       throw platformError('MODEL_USAGE', 'The local server did not return token IDs.');
     }
+    latest = { prompt, tokens };
     return tokens;
   };
   return {
@@ -149,7 +164,7 @@ export function createModelProvider(config, { environment = process.env, fetchIm
       }
       const cap = Math.min(maxOutputTokens, 8192);
       const options = local
-        ? { prompt: await localTokens(prompt), n_predict: cap, stream: false, cache_prompt: false }
+        ? { prompt: await localTokens(prompt), n_predict: cap, stream: false, cache_prompt: false, temperature: 0 }
         : { ...remoteInput(prompt), max_output_tokens: cap, store: false };
       return serializedCall(key, receiptDir, { digest, options }, async () => {
         const body = await post(local ? '/completion' : '/v1/responses', options);

@@ -46,7 +46,7 @@ function button(label, callback, type = 'secondary') {
 async function action(name, data) {
   try {
     const result = await api('/api/action', { action: name, data });
-    if (['launch', 'dot-launch'].includes(name)) selected = result.id;
+    if (['launch', 'dot-launch', 'skill-launch'].includes(name)) selected = result.id;
     report(name === 'launch' ? 'Mission queued.' : name.endsWith('preview') ? 'Access preview ready.' : 'Station saved the request.');
     await refresh();
     return result;
@@ -113,7 +113,8 @@ function renderRun(run) {
     ['Epoch', run.authorityEpoch ?? 'Local'],
   ];
   if (run.planVersion) pairs.push(['Plan revision', run.planVersion.revision], ['Plan fingerprint', run.planVersion.digest]);
-  if (run.workspace) pairs.push(['Dot revision', run.workspace.dot + ' ' + run.workspace.revision]);
+  if (run.workspace?.dot) pairs.push(['Dot revision', run.workspace.dot + ' ' + run.workspace.revision]);
+  if (run.workspace?.skill) pairs.push(['Skill revision', run.workspace.skill + ' ' + run.workspace.revision]);
   if (run.pending) pairs.push(['Active Visa', run.pending.visa.payload.capability.id], ['Approved target', run.pending.target]);
   element('run-facts').replaceChildren(...pairs.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   element('run-error').textContent = run.error ? run.error.code + '. ' + run.error.message : '';

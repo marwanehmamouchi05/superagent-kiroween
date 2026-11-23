@@ -27,21 +27,24 @@ import { compileAgentPlan } from './platform/planner.js';
 import { compileHierarchicalPlan } from './platform/hierarchy.js';
 import { migrateAgentState, testAgentPackage } from './platform/package-tools.js';
 import { endpointUrl } from './recovery-policy.js';
-import { evaluateMaintenance, verifyMaintenanceFinding } from './workspace/maintenance.js';
+import { createMaintenanceHost, evaluateMaintenance, verifyMaintenanceFinding } from './workspace/maintenance.js';
 
 const help = `SuperAgent operator
 
   init --name <name> [--folder <absolute-path>]
   serve [--headless] [--port <bridge-port>] [--console-port <port>] [--model-profile <profile.json>]
+    [--maintenance-profile <local-approved-experiments.json>]
   identity [--endpoint <advertised-origin>]
   airport-status
   pair --file <peer.json> --pin <independently-verified-fingerprint>
   unpair --pin <peer-fingerprint>
   workspace-list
+  batch-preview --file <dependent-agent-jobs.json>
   maintenance-evaluate --file <approved-experiment.json> [--out <signed-finding.json>]
   maintenance-verify --file <signed-finding.json> --pin <independently-verified-fingerprint>
   project-create | project-read | project-entry | project-context | project-handoff | project-continue --file <request.json>
   intent-preview | intent-approve | dot-preview | dot-approve | dot-launch --file <request.json>
+  skill-preview | skill-approve | skill-launch --file <request.json>
   approve --file <capability-policy.json>
   standby-allow --file <approved-owner.json>
   recovery --file <standby-and-lighthouse.json>
@@ -91,6 +94,7 @@ try {
       ...Object.fromEntries([
         'state-dir', 'name', 'folder', 'endpoint', 'port', 'console-port', 'host', 'cert', 'key', 'file', 'pin', 'id', 'slot', 'seconds',
         'plan', 'revision', 'interval', 'out', 'trust', 'source', 'anthropic', 'example', 'from', 'project-dir', 'procedure', 'profile', 'operation',
+        'maintenance-profile',
       ].map((name) => [name, { type: 'string' }])),
       wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' }, headless: { type: 'boolean' },
       'model-profile': { type: 'string', multiple: true },
@@ -163,6 +167,7 @@ try {
     print({ stationFingerprint: op.pin, profile: op.config() });
   } else if (command === 'serve') {
     const models = [];
+    const maintenance = values['maintenance-profile'] ? readRecord(values['maintenance-profile']) : null;
     for (const file of values['model-profile'] ?? []) {
       const profile = readRecord(file);
       if (!isSlug(profile.id) || Object.hasOwn(profile, 'apiKey')) {
@@ -176,26 +181,32 @@ try {
       models.push(createAnthropicProvider({ id, model, system, tools, history, cache,
         receiptDir: path.resolve(root, 'operator', 'model-receipts', id) }));
     }
+    const applications = maintenance ? [createMaintenanceHost({
+      operatorStateDir: root, hostStateDir: path.resolve(root, 'operator', 'maintenance'),
+      project: maintenance.project, experiments: maintenance.experiments,
+    })] : [];
     const service = await startOperator(root, {
       host: values.host, port: Number(values.port ?? 23119), consolePort: Number(values['console-port'] ?? 0),
-      headless: values.headless ?? false, cert: values.cert, key: values.key, models,
+      headless: values.headless ?? false, cert: values.cert, key: values.key, models, applications,
     });
     process.stdout.write(`Bridge ${service.origin}\n`);
     if (service.console) {
       process.stdout.write(`Console ${service.console}/\nPrivate link ${service.op.identity.file('operator-link.txt')}\n`);
     }
     await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
-    await service.close();
+    try { await service.close(); }
+    finally { for (const host of applications) host.close(); }
   } else if (command === 'identity') print(peerRecord(openOperator(root), values.endpoint));
   else if (command === 'airport-status') print(await operatorAction(root, 'airport-status'));
   else if (command === 'unpair') print(await operatorAction(root, 'unpair', { pin: values.pin }));
   else if (command === 'workspace-list') print(await operatorAction(root, command));
+  else if (command === 'batch-preview') print(await operatorAction(root, command, readRecord(values.file)));
   else if (command === 'maintenance-evaluate') {
     const finding = await evaluateMaintenance(root, readRecord(values.file));
     if (values.out) exportRecord(path.resolve(values.out), finding);
     else print(finding);
   }
-  else if (/^(project|intent|dot)-/.test(command)) print(await operatorAction(root, command, readRecord(values.file)));
+  else if (/^(project|intent|dot|skill)-/.test(command)) print(await operatorAction(root, command, readRecord(values.file)));
   else if (command === 'goal-preview') {
     const goal = readRecord(values.file);
     let model;

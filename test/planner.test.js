@@ -10,7 +10,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { compileAgentPlan, createDurableApplicationHost, exportRun, openStationProfile, previewAgentGoal,
+import { compileAgentPlan, compileHierarchicalPlan, createDurableApplicationHost, exportRun, openStationProfile, previewAgentGoal,
   signAgentPackage, startStation, stationAction, stationHistory, stationIdentity, stationVisits, testAgentPackage,
   verifyAgentPackage, verifyRun } from '../sdk/index.js';
 import { createLighthouseServer } from '../src/lighthouse.js';
@@ -466,6 +466,53 @@ test('an expired Visa reconciles the original committed native write and returns
   assert.equal(record.payload.run.journal.filter(({ receipt }) => receipt.payload.key === operationId).length, 1);
   const verified = verifyRun(record, { stations: [owner.op.pin, active.op.pin, standby.op.pin], lighthouses: [lighthouse.pin] });
   assert.equal(verified.metrics.modelCalls, 0);
+});
+
+test('a shipped hierarchy carries a signed native subtask through protected takeover', { timeout: 30000 }, async (t) => {
+  const work = lab(t);
+  const owner = work.node('Hierarchical owner', { app: false });
+  const active = work.node('Hierarchical active');
+  const standby = work.node('Hierarchical standby');
+  const lighthouse = await protect(work, owner, active, standby, { leaseSeconds: 3 });
+  const base = definition();
+  const compiled = compileHierarchicalPlan({ format: 1, operation, manifest: base.manifest, root: 'restore-check',
+    tasks: {
+      'restore-check': { kind: 'compound', input: lookup, output: base.manifest.operations[operation].output,
+        methods: [{ steps: [
+          { id: 'stage', task: 'prepare', input: { material: { input: 'material' } } },
+          { id: 'verify', task: 'verify', input: { material: { step: 'stage', field: 'material' } } },
+        ], output: { report: { step: 'verify', field: 'report' }, internal: { step: 'verify', field: 'internal' } } }] },
+      prepare: { kind: 'leaf', input: lookup, output: lookup, plan: {
+        facts: { staged: 'mission' }, slots: { material: base.slots.material },
+        actions: [{ ...base.actions[0], observe: { staged: base.actions[0].observe.staged } }],
+        goal: { staged: true }, output: { material: { slot: 'material' } }, costLimit: 5,
+      } },
+      verify: { kind: 'leaf', input: lookup, output: base.manifest.operations[operation].output,
+        plan: { facts: { verified: 'mission' }, slots: { report: base.slots.report },
+          actions: [{ ...base.actions[3], requires: {}, input: { material: { input: 'material' } } }],
+          goal: { verified: true }, output: base.output, costLimit: 7 } },
+    } });
+  const record = signAgentPackage({ manifest: compiled.manifest, source: compiled.source, privateKey: publisher });
+  const pkg = { record, initialState: compiled.initialState, ...verifyAgentPackage(record) };
+  for (const node of [owner, active, standby]) await install(node, pkg);
+  await approve(active, pkg, { owners: [owner.op.pin, active.op.pin], holdAfter: 1 });
+  await approve(standby, pkg, { owners: [owner.op.pin, standby.op.pin], allow: ['fallback'] });
+  const queued = await owner.action('launch', mission(pkg, true));
+  await waitFor(() => stationVisits(active.op).some(({ stage }) => stage?.missionId === queued.id && stage.turn === 1),
+    'the committed native subtask');
+  const port = Number(new URL(active.peer.endpoint).port);
+  await active.stop();
+  const done = await settled(owner, queued.id);
+  assert.equal(done.agentId, queued.agentId);
+  assert.deepEqual(active.calls, ['stage']);
+  assert.deepEqual(standby.calls, ['fallback']);
+  assert.deepEqual(done.platform.output, { report: 'fallback:original-staged' });
+  const finding = verifyRun(exportRun(owner.op, queued.id), { stations: [owner.op.pin, active.op.pin, standby.op.pin],
+    lighthouses: [lighthouse.pin] });
+  assert.equal(finding.metrics.modelCalls, 0);
+  assert.equal(finding.recoveryHops, 1);
+  await active.start(port);
+  await waitFor(() => stationVisits(active.op).some(({ state }) => state === 'fenced'), 'former hierarchy holder fenced');
 });
 
 test('goal interpretation can only propose a specific saved revision', async (t) => {

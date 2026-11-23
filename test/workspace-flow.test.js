@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,10 +57,19 @@ test('the operator approves intent and a Dot revision, resumes context, and runs
     const first = await saveDot(0, 'first');
     await assert.rejects(action('dot-launch', { id: first.id, revision: 1, intentId: testIntent.id }), { code: 'WORKSPACE' });
     const run = await action('dot-launch', { id: first.id, revision: 1, intentId: buildIntent.id });
+    const cancellation = await action('dot-launch', { id: first.id, revision: 1, intentId: buildIntent.id });
+    await action('cancel', { id: cancellation.id });
     const second = await saveDot(1, 'second');
     assert.equal(second.dotId, first.dotId);
     assert.equal(second.revision, 2);
     service = await startStation(root, { port: 0 });
+    const schedule = await action('batch-preview', { jobs: [
+      { id: 'first-lookup', estimatedMs: 240, request: first.request },
+      { id: 'second-lookup', after: ['first-lookup'], estimatedMs: 120, request: second.request },
+    ] });
+    assert.equal(schedule.payload.comparison.selected.makespanMs, 360);
+    assert.equal(schedule.payload.jobs[0].offers[0].offer.payload.type, 'platform-offer');
+    assert.equal(schedule.payload.jobs[0].offers[0].station, state.pin);
     let complete;
     for (let attempt = 0; attempt < 40; attempt++) {
       const current = stationHistory(state, run.id)[0];
@@ -72,10 +81,69 @@ test('the operator approves intent and a Dot revision, resumes context, and runs
     assert.equal(complete.workspace.intentId, buildIntent.id);
     assert.deepEqual(complete.platform.output, { name: 'first' });
     assert.equal(verifyRun(exportRun(state, run.id), { stations: [state.pin], lighthouses: [] }).metrics.modelCalls, 0);
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (stationHistory(state, cancellation.id)[0].state === 'cancelled') break;
+      await delay(100);
+    }
+    assert.equal(stationHistory(state, cancellation.id)[0].state, 'cancelled');
+    await assert.rejects(action('skill-preview', { id: 'cancelled-skill', title: 'Cancelled lookup',
+      sourceRun: cancellation.id, revision: 0 }), { code: 'WORKSPACE' });
+    const evidence = await action('skill-preview', { id: 'lookup-skill', title: 'Verified lookup',
+      sourceRun: run.id, revision: 0 });
+    assert.equal(evidence.payload.evidence.missionId, run.id);
+    const skill = await action('skill-approve', { preview: evidence });
+    const reused = await action('skill-launch', { id: skill.id, revision: skill.revision, input: { name: 'next-record' } });
+    let reusedResult;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const current = stationHistory(state, reused.id)[0];
+      if (current.state === 'paused') assert.fail(JSON.stringify(current.error));
+      if (current.state === 'completed') { reusedResult = current; break; }
+      await delay(100);
+    }
+    assert.deepEqual(reusedResult?.platform.output, { name: 'next-record' });
+    assert.equal(reusedResult.workspace.origin.missionId, run.id);
+    assert.equal(verifyRun(exportRun(state, reused.id), { stations: [state.pin], lighthouses: [] }).metrics.modelCalls, 0);
   } finally {
     await service?.close();
     assert.equal(path.dirname(root), base);
     assert.match(path.basename(root), /^superagent-workspace-/);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an operator can save a model exchange as evidence and retrieve it in a later session', async () => {
+  const base = fs.realpathSync(os.tmpdir());
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(base, 'superagent-consult-')));
+  const state = openStationProfile(root, { init: 'Model consultation' });
+  let service;
+  try {
+    await stationAction(root, 'project-create', { id: 'records', title: 'Records' });
+    const model = { id: 'approved-local', digest: 'a'.repeat(64), bytes: 0,
+      probe: async () => ({ loaded: true, digest: 'a'.repeat(64), verified: false }),
+      countTokens: async () => 14, invoke: async ({ prompt }) => {
+        assert.match(prompt, /What belongs in the archive/);
+        return { output: 'Use release records.\nCheck their signatures.', inputTokens: 14, outputTokens: 8,
+          paidInputTokens: 0, paidOutputTokens: 0 };
+      },
+    };
+    service = await startStation(root, { port: 0, models: [model] });
+    const url = new URL(fs.readFileSync(state.identity.file('operator-link.txt'), 'utf8').trim());
+    const response = await fetch(new URL('/api/action', url), { method: 'POST',
+      headers: { origin: url.origin, 'content-type': 'application/json', authorization: 'Bearer ' + url.hash.slice(1) },
+      body: JSON.stringify({ action: 'workspace-consult', data: {
+        id: randomUUID(), model: model.id, question: 'What belongs in the archive?', projectId: 'records', saveContext: true,
+      } }) });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.ok(result.saved.id.startsWith('answer-'));
+    await service.close();
+    const later = await stationAction(root, 'project-context', { projectId: 'records', selection: { query: 'archive signatures' } });
+    assert.equal(later.entries.find(({ id }) => id === result.saved.id).source.kind, 'tool');
+    assert.equal(later.entries.some(({ kind }) => kind === 'intent'), false);
+  } finally {
+    await service?.close();
+    assert.equal(path.dirname(root), base);
+    assert.match(path.basename(root), /^superagent-consult-/);
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

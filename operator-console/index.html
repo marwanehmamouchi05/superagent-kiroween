@@ -78,9 +78,11 @@
             <label>Model profile<select name="model" required></select></label>
             <label>Question<textarea name="question" rows="2" maxlength="2800" required></textarea></label>
             <label class="check"><input type="checkbox" name="includeContext"> Include relevant project context in this request</label>
+            <label class="check"><input type="checkbox" name="saveContext"> Save this exchange to the selected project</label>
             <button>Ask model</button>
           </form>
           <section aria-live="polite" id="chat-output" hidden><p id="chat-answer"></p><p id="chat-usage" class="muted"></p></section>
+          <ol id="chat-history" class="items"></ol>
         </details>
         <section id="intent-review" class="workspace-review" aria-live="polite" hidden>
           <h3>Review intent</h3><dl id="intent-details"></dl>
@@ -106,6 +108,21 @@
       <div>
         <h2 id="dots-title">Dots</h2>
         <ul id="dot-list" class="items"></ul>
+        <details>
+          <summary>Verified skills</summary>
+          <ul id="skill-list" class="items"></ul>
+          <form id="skill-editor">
+            <label>Completed mission ID<input name="sourceRun" required></label>
+            <label>Skill name<input name="title" maxlength="80" required></label>
+            <label>Skill ID<input name="id" maxlength="64" required></label>
+            <label>Current revision<input name="revision" type="number" min="0" value="0" required></label>
+            <button>Review skill</button>
+          </form>
+          <div id="skill-review" class="workspace-review" hidden>
+            <p id="skill-origin"></p>
+            <button id="skill-approve" type="button">Approve skill</button>
+          </div>
+        </details>
       </div>
       <details>
         <summary>Create or revise a Dot</summary>

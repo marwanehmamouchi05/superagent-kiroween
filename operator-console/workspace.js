@@ -10,10 +10,12 @@ export function wireWorkspace({ action, button, report, text, enabled }) {
   let project;
   let intentPreview;
   let dotPreview;
+  let skillPreview;
   let handoff;
   let inventory = [];
   let inventoryKey;
   let modelKey;
+  let consultId;
 
   function options(select, items, empty) {
     const previous = select.value;
@@ -39,6 +41,15 @@ export function wireWorkspace({ action, button, report, text, enabled }) {
     el('approved-intent').textContent = intent
       ? 'Approved ' + intent.brief.mode + ' intent · ' + intent.brief.objective : '';
     el('project-revision').textContent = next ? 'Context revision ' + next.revision : '';
+    const byId = new Map((next?.entries ?? []).map((entry) => [entry.id, entry]));
+    el('chat-history').replaceChildren(...(next?.entries ?? []).filter(({ id, source }) =>
+      id.startsWith('answer-') && source.kind === 'tool' && source.ref.startsWith('model:')).slice(-5).reverse().map((entry) => {
+      const row = document.createElement('li');
+      const answer = document.createElement('details');
+      answer.append(text('summary', byId.get(entry.links?.[0])?.text ?? entry.source.ref), text('p', entry.text));
+      row.append(answer);
+      return row;
+    }));
     options(el('intent-prior'), (next?.entries ?? []).filter(({ kind }) => kind === 'intent')
       .map(({ id, revision, text }) => [revision + ' · ' + text.slice(0, 70), id]), 'New intent');
   }
@@ -79,6 +90,13 @@ export function wireWorkspace({ action, button, report, text, enabled }) {
       return row;
     }));
     if (!mostRecent.size) el('dot-list').append(text('li', 'Install an agent package to create your first Dot.', 'muted'));
+    el('skill-list').replaceChildren(...(snapshot.skills ?? []).map(({ id, title, revision }) => {
+      const row = document.createElement('li');
+      row.className = 'dot-row';
+      row.append(text('strong', title), text('span', 'Revision ' + revision, 'muted'),
+        button('Launch', () => void action('skill-launch', { id, revision })));
+      return row;
+    }));
   }
   function requireProject() {
     if (project && project.id === projectPicker.value) return project.id;
@@ -161,19 +179,28 @@ export function wireWorkspace({ action, button, report, text, enabled }) {
     const { provider, id, model, endpoint, weights, apiKey } = values(connect);
     connect.elements.apiKey.value = '';
     await action('model-connect', { id, provider, model, ...(provider === 'llama'
-      ? { endpoint, weights } : apiKey ? { apiKey } : {}) });
+      ? { endpoint, weights, chatTemplate: true } : apiKey ? { apiKey } : {}) });
   });
   consult.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const { question, model, includeContext } = values(consult);
-    if (includeContext && !requireProject()) return;
-    const result = await action('workspace-consult', { question, model,
-      ...(includeContext ? { includeContext: true, projectId: project.id, projectRevision: project.revision } : {}) });
+    const { question, model, includeContext, saveContext } = values(consult);
+    if ((includeContext || saveContext) && !requireProject()) return;
+    const projectId = project?.id;
+    consultId ??= crypto.randomUUID();
+    const submitter = event.submitter;
+    if (submitter) submitter.disabled = true;
+    const result = await action('workspace-consult', { id: consultId, question, model,
+      ...(includeContext || saveContext ? { projectId, projectRevision: project.revision } : {}),
+      ...(includeContext ? { includeContext: true } : {}), ...(saveContext ? { saveContext: true } : {}) });
+    if (submitter) submitter.disabled = false;
     if (!result) return;
+    consultId = undefined;
+    if (result.saved && projectPicker.value === projectId) await loadProject(projectId);
     el('chat-answer').textContent = typeof result.output === 'string' ? result.output : JSON.stringify(result.output, null, 2);
     el('chat-usage').textContent = result.model + ' · ' + result.inputTokens + ' input tokens · ' + result.outputTokens + ' output tokens';
     el('chat-output').hidden = false;
   });
+  consult.addEventListener('input', () => { consultId = undefined; });
   function updateOperations() {
     const pkg = inventory.find(({ ref }) => ref.digest === dotEditor.elements.package.value);
     options(dotEditor.elements.operation, Object.keys(pkg?.manifest.operations ?? {}).map((name) => [name, name]), 'Choose operation');
@@ -204,6 +231,21 @@ export function wireWorkspace({ action, button, report, text, enabled }) {
     if (!dotPreview) return;
     const result = await action('dot-approve', { preview: dotPreview });
     if (result) { dotPreview = undefined; el('dot-review').hidden = true; await refreshListing(); }
+  });
+  el('skill-editor').addEventListener('input', () => { skillPreview = undefined; el('skill-review').hidden = true; });
+  el('skill-editor').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const fields = values(event.target);
+    const result = await action('skill-preview', { ...fields, revision: Number(fields.revision) });
+    if (!result) return;
+    skillPreview = result;
+    el('skill-origin').textContent = 'Signed model-free run ' + result.payload.evidence.missionId;
+    el('skill-review').hidden = false;
+  });
+  el('skill-approve').addEventListener('click', async () => {
+    if (!skillPreview) return;
+    const result = await action('skill-approve', { preview: skillPreview });
+    if (result) { skillPreview = undefined; el('skill-review').hidden = true; await refreshListing(); }
   });
   if (enabled) void refreshListing();
   return (state) => {
