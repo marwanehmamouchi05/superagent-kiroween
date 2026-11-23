@@ -22,7 +22,7 @@ export function wireBatch({ action, button, report, text, openRun }) {
   function station(pin) { return peers.get(pin) ?? pin?.slice(0, 12) ?? 'Awaiting custody'; }
 
   function controls() {
-    el('batch-add').disabled = busy || !dotPicker.value || draft.length >= 24;
+    el('batch-add').disabled = busy || !dotPicker.value || draft.length >= 200;
     previewButton.disabled = busy || !draft.length;
     launch.disabled = busy || !approved || Date.parse(approved.payload.expiresAt) <= Date.now();
   }
@@ -111,7 +111,7 @@ export function wireBatch({ action, button, report, text, openRun }) {
   form.addEventListener('input', changeDraft);
   el('batch-add').addEventListener('click', () => {
     const dot = dots.find(({ id }) => id === dotPicker.value);
-    if (!dot || busy || draft.length >= 24) return;
+    if (!dot || busy || draft.length >= 200) return;
     const stem = dot.id.slice(0, 60);
     let id = stem;
     for (let suffix = 2; draft.some((job) => job.id === id); suffix++) id = stem + '-' + suffix;

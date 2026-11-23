@@ -3,7 +3,7 @@ import { keysAre } from '../backup-records.js';
 import { recordDigest } from '../custody.js';
 import { configuredMission } from '../operator-store.js';
 import { isId, isSlug, jsonBytes, platformError } from '../platform/contracts.js';
-import { scheduleStationBatch } from '../platform/batch-schedule.js';
+import { MAX_BATCH_JOBS, scheduleStationBatch } from '../platform/batch-schedule.js';
 import { collectPlatformOffers } from '../platform/peers.js';
 import { installedPackage, resourceMatch } from '../platform/store.js';
 
@@ -17,11 +17,11 @@ function validateJob(job) {
 }
 
 export function batchInputDigest(data) {
-  if (!Array.isArray(data?.jobs) || data.jobs.length < 1 || data.jobs.length > 24 ||
+  if (!Array.isArray(data?.jobs) || data.jobs.length < 1 || data.jobs.length > MAX_BATCH_JOBS ||
       new Set(data.jobs.map((job) => job?.id)).size !== data.jobs.length || ![...data.jobs].every(validateJob) ||
       (data.name !== undefined && (typeof data.name !== 'string' || !data.name.trim() || data.name.length > 80 ||
         /[\p{Cc}]/u.test(data.name)))) {
-    throw platformError('BATCH', 'Choose up to 24 distinct agent jobs and an estimated duration for each.');
+    throw platformError('BATCH', `Choose up to ${MAX_BATCH_JOBS} distinct agent jobs and an estimated duration for each.`);
   }
   return recordDigest([data.name?.trim() ?? 'Agent batch', data.jobs]);
 }
@@ -64,10 +64,13 @@ export async function previewWorkspaceBatch(op, data) {
   scheduleStationBatch(specs.map(({ schedule }) => schedule), [], { maxNodes: 1 });
   const peers = config.peers.filter(({ pin }) => ![config.recovery?.lighthouse, config.recovery?.standby].includes(pin)).slice(0, 15);
   const inventory = new Map();
+  const byCapability = new Map();
   const jobs = [];
   for (const { schedule, pkg, requirements, estimatedMs, request: { input: request } } of specs) {
     const query = { ref: request.ref, project: request.project, operation: request.operation, owner: op.pin, role: 'agent' };
-    const candidates = await collectPlatformOffers(op, peers, query, { local: true });
+    const key = recordDigest(query);
+    if (!byCapability.has(key)) byCapability.set(key, await collectPlatformOffers(op, peers, query, { local: true }));
+    const candidates = byCapability.get(key);
     const packageBytes = jsonBytes(pkg.record);
     const available = candidates.filter(({ declined, resources, cached }) => !declined &&
       resourceMatch(requirements, resources, request.project) && (cached || packageBytes <= request.budget.transferBytes));

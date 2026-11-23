@@ -5,9 +5,10 @@ const fail = () => { throw platformError('BATCH', 'Supply a bounded dependency g
 const integer = (number, min, max) => Number.isSafeInteger(number) && number >= min && number <= max;
 const idList = (values, max) => Array.isArray(values) && values.length <= max &&
   values.every(isSlug) && new Set(values).size === values.length;
+export const MAX_BATCH_JOBS = 200;
 
 function normalize(jobs, stations) {
-  if (!Array.isArray(jobs) || !jobs.length || !idList(jobs.map((job) => job?.id), 24) ||
+  if (!Array.isArray(jobs) || !jobs.length || !idList(jobs.map((job) => job?.id), MAX_BATCH_JOBS) ||
       !Array.isArray(stations) || !idList(stations.map((station) => station?.id), 16)) fail();
   const pool = new Map(stations.map((station) => {
     if (!integer(station.slots, 1, 32) || !integer(station.cpu, 1, 512) ||
@@ -15,7 +16,7 @@ function normalize(jobs, stations) {
     return [station.id, station];
   }));
   const graph = new Map(jobs.map((job) => {
-    if (!idList(job.after, 23) || !integer(job.cpu, 1, 512) || !integer(job.memoryMiB, 1, 1048576) ||
+    if (!idList(job.after, MAX_BATCH_JOBS - 1) || !integer(job.cpu, 1, 512) || !integer(job.memoryMiB, 1, 1048576) ||
         !integer(job.deadlineMs, 1, 86400000) || !Array.isArray(job.offers) ||
         !idList(job.offers.map((offer) => offer?.station), 16)) fail();
     for (const offer of job.offers) {

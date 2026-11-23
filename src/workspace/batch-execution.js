@@ -16,6 +16,7 @@ import { readBatchCancellation, requestBatchCancellation } from './batch-control
 const finalStates = new Set(['completed', 'failed', 'cancelled']);
 const maxRecordBytes = 512 * 1024;
 const archiveLimit = 40;
+const verifiedReceipts = new WeakMap();
 
 const directory = (op, type) => path.join(op.storage, 'batches', type);
 const fail = (code, message) => { throw platformError(code, message); };
@@ -60,6 +61,24 @@ function assignment(batch, job) {
     ...(job.request.protected ? { recoveryDigest: batch.recoveryDigest } : {}) };
 }
 
+function receiptFor(op, saved, view, job) {
+  const sealed = view.runRecord?.payload?.run;
+  if (!sealed || sealed.request?.digest !== recordDigest(job.request.input) ||
+      sealed.passport?.payload?.issuerPublicKey !== op.identity.publicKeyB64 || !same(sealed.passport, view.passport)) return;
+  const trust = { stations: [...new Set([op.pin, ...saved.peers.map(({ pin }) => pin)])].sort(),
+    lighthouses: saved.recovery ? [saved.recovery.lighthouse, ...(saved.recovery.alternates ?? []).map(({ pin }) => pin)].sort() : [] };
+  const digest = recordDigest(view.runRecord);
+  const key = recordDigest([digest, trust, view.id, view.agentId]);
+  let cache = verifiedReceipts.get(op);
+  if (!cache) { cache = new Set(); verifiedReceipts.set(op, cache); }
+  if (cache.has(key)) return digest;
+  const evidence = verifyMissionRecord(view.runRecord, trust);
+  if (evidence.missionId !== view.id || evidence.agentId !== view.agentId || evidence.outcome !== 'completed') return;
+  if (cache.size >= 1024) cache.delete(cache.values().next().value);
+  cache.add(key);
+  return digest;
+}
+
 function inspectRun(op, batch, job) {
   const file = path.join(slotPath(op, 'runs', job.missionId), 'run.json');
   if (!fs.existsSync(file)) return;
@@ -73,18 +92,8 @@ function inspectRun(op, batch, job) {
   const row = { id: view.id, state: view.state === 'verified' ? 'unverified' : view.state,
     agentId: view.agentId, holder: view.holder ?? null, ...(view.error ? { code: view.error.code, message: view.error.message } : {}) };
   if (view.state === 'completed' && view.runRecord) {
-    try {
-      const evidence = verifyMissionRecord(view.runRecord, {
-        stations: [...new Set([op.pin, ...saved.peers.map(({ pin }) => pin)])],
-        lighthouses: saved.recovery ? [saved.recovery.lighthouse] : [],
-      });
-      const sealed = view.runRecord.payload.run;
-      if (evidence.missionId === view.id && evidence.agentId === view.agentId && evidence.outcome === 'completed' &&
-          sealed.request?.digest === recordDigest(job.request.input) &&
-          sealed.passport?.payload?.issuerPublicKey === op.identity.publicKeyB64 && same(sealed.passport, view.passport)) {
-        row.receipt = recordDigest(view.runRecord);
-      }
-    } catch { /* Unverified evidence keeps dependents blocked. */ }
+    try { row.receipt = receiptFor(op, saved, view, job); }
+    catch { /* Unverified evidence keeps dependents blocked. */ }
   }
   if (row.state === 'completed' && !row.receipt) row.message = 'The signed run evidence failed verification.';
   return row;
