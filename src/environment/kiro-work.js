@@ -41,8 +41,8 @@ async function checkProfile(op, input) {
   return { executable: input.executable, cwd, model: input.model, home };
 }
 
-function startClient(profile, onUpdate) {
-  return createKiroAcpClient({ ...profile, onUpdate, timeoutMs: 120_000, maxPending: 16,
+function startClient(profile, onUpdate, timeoutMs = 30_000) {
+  return createKiroAcpClient({ ...profile, onUpdate, timeoutMs, maxPending: 16,
     spawnProcess: (command, args, options) => spawn(command, args, { ...options, env: oauthEnvironment() }) });
 }
 
@@ -100,9 +100,10 @@ export async function runKiroReview(root, input) {
   const op = openOperator(root);
   const file = workFile(op, input.id);
   const brief = input.brief;
+  const timeoutMs = input.timeoutMs ?? 120_000;
   if (typeof brief !== 'string' || !brief.trim() || Buffer.byteLength(brief) > 60 * 1024 ||
-      !Number.isSafeInteger(input.limit) || input.limit <= 0) {
-    fail('Provide the exact reviewed engineering brief and credit reservation.');
+      !Number.isSafeInteger(input.limit) || input.limit <= 0 || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 900_000) {
+    fail('Provide the reviewed brief, credit reservation, and an optional time limit of up to fifteen minutes.');
   }
   const briefDigest = recordDigest([input.model, brief]);
   return withStationLock(file, async () => {
@@ -116,7 +117,7 @@ export async function runKiroReview(root, input) {
     if (!budget || budget.bucket !== input.bucket) fail('Reconcile the approved Kiro credit bucket first.', 'KIRO_BUDGET');
     await stationKiroBudget(root, { type: 'reserve', jobId: input.id, limit: input.limit });
     const state = { format: 1, type: 'kiro-review', id: input.id, model: profile.model, briefDigest,
-      creditReservation: input.limit, phase: 'starting', start: Date.now(), progress: {}, output: '' };
+      creditReservation: input.limit, timeoutMs, phase: 'starting', start: Date.now(), progress: {}, output: '' };
     const persist = () => { const record = op.identity.sign(state); writeAtomic(file, JSON.stringify(record), 0o600); return record; };
     let savedAt = Date.now();
     persist();
@@ -128,7 +129,7 @@ export async function runKiroReview(root, input) {
         state.output += update.content.text.slice(0, 48_000 - state.output.length);
       }
       if (Date.now() - savedAt >= 1000) { persist(); savedAt = Date.now(); }
-    });
+    }, timeoutMs);
     let timer;
     try {
       const session = await openKiroSession(client, profile);
@@ -148,7 +149,7 @@ export async function runKiroReview(root, input) {
       state.phase = state.stopReason === 'end_turn' ? 'completed' : state.stopReason === 'cancelled' ? 'cancelled' : 'interrupted';
     } catch (error) {
       state.phase = 'interrupted';
-      state.error = error instanceof StationError ? error.code : 'KIRO_TRANSPORT';
+      state.error = error.code === 'TIMEOUT' ? 'KIRO_TIMEOUT' : error instanceof StationError ? error.code : 'KIRO_TRANSPORT';
     } finally { clearInterval(timer); await client.close(); }
     state.finishedAt = Date.now();
     return persist();

@@ -35,6 +35,7 @@ import { advanceAutomations, automationAction } from './environment/automation.j
 import { listModelConnections, modelConnectionAction, savedModelProviders, stationModelProvider } from './environment/model-connections.js';
 import { savedCodexConnection } from './environment/codex-connection.js';
 import { sharingAction } from './environment/sharing.js';
+import { createPluginHosts, pluginAction } from './environment/plugins.js';
 
 export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('creator-')) return creatorAction(root, action, data);
@@ -46,6 +47,7 @@ export async function operatorAction(root, action, data = {}, options = {}) {
   if (action === 'kiro-budget-update') return stationKiroBudget(root, data);
   if (action.startsWith('automation-')) return automationAction(root, action, data);
   if (action.startsWith('share-')) return sharingAction(root, action, data);
+  if (action.startsWith('plugin-')) return pluginAction(root, action, data);
   if (['model-save', 'model-disconnect', 'model-connections', 'model-test'].includes(action)) {
     return modelConnectionAction(openOperator(root), action, data);
   }
@@ -146,19 +148,23 @@ export async function startOperator(root, options = {}) {
   const op = openOperator(root);
   const release = await acquireStationLock(op.identity.file('airport-service'));
   let workbench;
+  let plugins = [];
+  const closeHosts = () => { for (const plugin of plugins) plugin.close(); workbench?.close(); };
   try {
     if (options.semanticProfile) options = { ...options, semanticRanker: createLocalSemanticRanker(options.semanticProfile) };
     if (options.creator === true) {
       workbench = createCreatorHost(root);
       options = { ...options, applications: [...(options.applications ?? []), workbench] };
     }
+    plugins = createPluginHosts(op);
+    if (plugins.length) options = { ...options, applications: [...(options.applications ?? []), ...plugins] };
     const service = await startAirport(op, root, options);
     let stopped;
     return { ...service, close() {
-      return stopped ??= service.close().finally(() => workbench?.close()).finally(release);
+      return stopped ??= service.close().finally(closeHosts).finally(release);
     } };
   } catch (error) {
-    try { workbench?.close(); }
+    try { closeHosts(); }
     finally { await release(); }
     throw error;
   }
@@ -257,7 +263,7 @@ async function startAirport(op, root, {
         if (action === 'batch-preview') return json(res, 200, await previewWorkspaceBatch(op, data));
         if (action === 'connections-list') return json(res, 200, { models: listModelConnections(op),
           active: [...op.platform.models.values()].map(({ id, digest }) => ({ id, digest })),
-          codex: savedCodexConnection(op), kiro: await stationKiroBudget(root) });
+          codex: savedCodexConnection(op), kiro: await stationKiroBudget(root), plugins: await pluginAction(root, 'plugin-list', {}) });
         if (['model-save', 'model-disconnect', 'model-test'].includes(action)) {
           return json(res, 200, await modelConnectionAction(op, action, data));
         }

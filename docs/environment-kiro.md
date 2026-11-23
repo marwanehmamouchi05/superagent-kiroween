@@ -2,7 +2,7 @@
 
 Install Kiro CLI and sign in with the Google account you authorized for reviews. Confirm the usage bucket through the Kiro account dashboard. The Environment uses Kiro's OAuth session and its ACP V3 process. Use `kiro-probe` to check the account provider, available models and selected model before dispatching a paid turn. [Kiro ACP V3](https://kiro.dev/docs/cli/v3/acp-migration/)
 
-The probe file contains `executable` with the absolute Kiro CLI path and `model` with the exact model ID. The review file also contains `id`, `bucket`, `limit`, and `brief`. Use a unique work ID and record the allocation and a fresh usage observation in the signed Station budget. Amounts are hundredths of a credit. The reviewed brief contains the code or evidence you intend to send to the selected account. Review turns run in the Station's dedicated directory with discretionary tool approvals cancelled. The result is a signed, inspectable proposal for an operator to review and apply.
+The probe file contains `executable` with the absolute Kiro CLI path and `model` with the exact model ID. The review file also contains `id`, `bucket`, `limit`, and `brief`. Set `timeoutMs` when a longer assignment needs more than the default two minutes. Use a unique work ID and record the allocation and a fresh usage observation in the signed Station budget. Amounts are hundredths of a credit. The reviewed brief contains the code or evidence you intend to send to the selected account. Review turns run in the Station's dedicated directory with discretionary tool approvals cancelled. The result is a signed, inspectable proposal for an operator to review and apply.
 
 ~~~text
 superagent kiro-probe --state-dir STATION_STATE --file kiro-profile.json

@@ -186,7 +186,7 @@ export async function liveResources(op) {
         accelerator: evidence.accelerator === 'remote' ? 'remote' : evidence.accelerator === 'gpu' && evidence.verified === true ? 'gpu' : 'cpu' });
     }
   }
-  const apps = [...(op.platform?.hosts.values() ?? [])].map((host) => {
+  const apps = [...(op.platform?.hosts.values() ?? [])].filter((host) => typeof host.available !== 'function' || host.available()).map((host) => {
     const { id, version, projects } = host.describe();
     return { id, version, projects };
   });

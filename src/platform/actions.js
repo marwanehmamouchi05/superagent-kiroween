@@ -49,7 +49,9 @@ export function applicationFor(op, manifest, project, scope) {
   if (!app) return undefined;
   const host = op.platform?.hosts.get(app.id + '@' + app.version);
   const info = host?.describe();
-  if (!info?.projects.includes(project)) throw platformError('APPLICATION', 'Start a compatible host with the approved project.');
+  if (!info?.projects.includes(project) || (typeof host.available === 'function' && !host.available())) {
+    throw platformError('APPLICATION', 'Start a compatible host with the approved project.');
+  }
   for (const name of scope.commands) {
     const actual = Object.hasOwn(info.commands, name) && info.commands[name];
     const declared = manifest.commands[name];
