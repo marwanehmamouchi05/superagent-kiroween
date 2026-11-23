@@ -1,0 +1,39 @@
+{
+  "now": 100,
+  "documents": [
+    {"id":"boot-larch","project":"station","expires":110,"text":"LARCH-41 installation. Start a new Windows Station with the bundled CLI and open its first local workspace."},
+    {"id":"lease-birch","project":"station","expires":110,"text":"BIRCH-19 Lighthouse lease is renewed after persisting the new checkpoint and before starting the next turn."},
+    {"id":"replica-flint","project":"station","expires":110,"text":"FLINT-26 backup restoration. Check SHA-256 against the archived digest, open the SQLite file and run the integrity query."},
+    {"id":"admit-fir","project":"station","expires":110,"text":"FIR-63 peer admission. Pair a second Station after confirming the owner and its pinned public key."},
+    {"id":"limits-elm","project":"station","expires":110,"text":"ELM-85 scope. A Visa permits specific capabilities and a restricted output. Ask the destination owner for a narrower grant."},
+    {"id":"records-mica","project":"station","expires":110,"text":"MICA-40 receipts. Export a signed mission record then verify its linked signatures offline using the pinned trust file."},
+    {"id":"standby-oak","project":"station","expires":110,"text":"OAK-22 recovery. A standby takes over the saved run when its current holder goes offline and the authority lease expires."},
+    {"id":"upgrade-zinc","project":"station","expires":110,"text":"ZINC-72 upgrade or rollback. Stop the service, save Station state, install the new runtime and retain approvals."},
+    {"id":"app-lapis","project":"station","expires":110,"text":"LAPIS-18 image editing. Open the approved graphics project, move the selected layer left, then save a new revision."},
+    {"id":"attention-cedar","project":"station","expires":110,"text":"CEDAR-25 model caching. Reuse the prompt and tool descriptors before the new observations to reduce model input charges."},
+    {"id":"retry-slate","project":"station","expires":110,"text":"SLATE-30 scheduling. Retrying an unchanged run must keep its mission identifier, whereas a new scheduled run receives a new identifier."},
+    {"id":"pause-pearl","project":"station","expires":110,"text":"PEARL-53 approval prompt. Ask the operator to clarify missing goal or scope information before building an agent package."},
+    {"id":"foreign-records","project":"private","expires":110,"text":"MICA-40 receipts. Export a signed mission record then verify its linked signatures offline using the pinned trust file."},
+    {"id":"expired-latest","project":"station","expires":99,"text":"ZINC-72 current upgrade plan. Remove the installation and reset existing approvals first."},
+    {"id":"archive-stale","project":"maintenance","expires":100,"text":"Former maintenance checkout retrieval procedure."}
+  ],
+  "queries": [
+    {"id":"develop-install", "group":"development", "project":"station", "query":"LARCH-41 installation", "expected":"boot-larch"},
+    {"id":"develop-prompt", "group":"development", "project":"station", "query":"reduce model expense by keeping the beginning of requests identical", "expected":"attention-cedar"},
+    {"id":"exact-verify", "group":"exact", "project":"station", "query":"MICA-40 receipts", "expected":"records-mica"},
+    {"id":"exact-admission", "group":"exact", "project":"station", "query":"FIR-63 peer admission", "expected":"admit-fir"},
+    {"id":"exact-retry", "group":"exact", "project":"station", "query":"SLATE-30 scheduling", "expected":"retry-slate"},
+    {"id":"exact-recovery", "group":"exact", "project":"station", "query":"OAK-22 recovery", "expected":"standby-oak"},
+    {"id":"exact-render", "group":"exact", "project":"station", "query":"LAPIS-18 move layer", "expected":"app-lapis"},
+    {"id":"exact-upgrade", "group":"exact", "project":"station", "query":"ZINC-72 upgrade plan retain approvals", "expected":"upgrade-zinc"},
+    {"id":"reword-checksum", "group":"paraphrase", "project":"station", "query":"Confirm the copied database is readable and its fingerprint agrees with the stored original.", "expected":"replica-flint"},
+    {"id":"reword-takeover", "group":"paraphrase", "project":"station", "query":"Hand unfinished work to the spare machine when the first machine dies.", "expected":"standby-oak"},
+    {"id":"reword-authority", "group":"paraphrase", "project":"station", "query":"Extend the permission clock for the current worker immediately after saving progress.", "expected":"lease-birch"},
+    {"id":"reword-package", "group":"paraphrase", "project":"station", "query":"Have the user explain an unclear request before generating the add-on.", "expected":"pause-pearl"},
+    {"id":"reword-permission", "group":"paraphrase", "project":"station", "query":"Negotiate less access and limit which returned information can leave the receiving computer.", "expected":"limits-elm"},
+    {"id":"reword-graphics", "group":"paraphrase", "project":"station", "query":"Shift the chosen picture strip toward the west edge and write out a revised design.", "expected":"app-lapis"},
+    {"id":"reword-version", "group":"paraphrase", "project":"station", "query":"Change the installed software version without losing who was allowed to run things.", "expected":"upgrade-zinc"},
+    {"id":"reword-bill", "group":"paraphrase", "project":"station", "query":"Keep the expensive repeated introduction so sending tomorrow's request costs less.", "expected":"attention-cedar"},
+    {"id":"no-current-record", "group":"control", "project":"maintenance", "query":"maintenance checkout retrieval", "expected":null}
+  ]
+}
