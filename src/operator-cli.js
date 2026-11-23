@@ -28,12 +28,13 @@ import { compileHierarchicalPlan } from './platform/hierarchy.js';
 import { migrateAgentState, testAgentPackage } from './platform/package-tools.js';
 import { endpointUrl } from './recovery-policy.js';
 import { createMaintenanceHost, evaluateMaintenance, verifyMaintenanceFinding } from './workspace/maintenance.js';
+import { createLocalSemanticRanker } from './environment/semantic-provider.js';
 
 const help = `SuperAgent operator
 
   init --name <name> [--folder <absolute-path>]
   serve [--headless] [--creator] [--port <bridge-port>] [--console-port <port>] [--model-profile <profile.json>]
-    [--maintenance-profile <local-approved-experiments.json>]
+    [--maintenance-profile <local-approved-experiments.json>] [--semantic-profile <local-minilm.json>]
   identity [--endpoint <advertised-origin>]
   airport-status
   pair --file <peer.json> --pin <independently-verified-fingerprint>
@@ -50,6 +51,8 @@ const help = `SuperAgent operator
   maintenance-evaluate --file <approved-experiment.json> [--out <signed-finding.json>]
   maintenance-verify --file <signed-finding.json> --pin <independently-verified-fingerprint>
   project-create | project-read | project-entry | project-context | project-handoff | project-continue --file <request.json>
+  project-context | project-handoff --file <request.json> [--semantic-profile <local-minilm.json>]
+  kiro-budget-status | kiro-budget-update --file <approved-credit-reading-or-event.json>
   intent-preview | intent-approve | dot-preview | dot-approve | dot-launch --file <request.json>
   skill-preview | skill-approve | skill-launch --file <request.json>
   approve --file <capability-policy.json>
@@ -101,7 +104,7 @@ try {
       ...Object.fromEntries([
         'state-dir', 'name', 'folder', 'endpoint', 'port', 'console-port', 'host', 'cert', 'key', 'file', 'pin', 'id', 'slot', 'seconds',
         'plan', 'revision', 'interval', 'out', 'trust', 'source', 'anthropic', 'example', 'from', 'project-dir', 'procedure', 'profile', 'operation',
-        'maintenance-profile', 'approval',
+        'maintenance-profile', 'semantic-profile', 'approval',
       ].map((name) => [name, { type: 'string' }])),
       wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' }, headless: { type: 'boolean' }, creator: { type: 'boolean' },
       'model-profile': { type: 'string', multiple: true },
@@ -195,6 +198,7 @@ try {
     const service = await startOperator(root, {
       host: values.host, port: Number(values.port ?? 23119), consolePort: Number(values['console-port'] ?? 0),
       headless: values.headless ?? false, creator: values.creator ?? false, cert: values.cert, key: values.key, models, applications,
+      semanticProfile: values['semantic-profile'] ? readRecord(values['semantic-profile']) : undefined,
     });
     process.stdout.write(`Bridge ${service.origin}\n`);
     if (service.console) {
@@ -230,7 +234,12 @@ try {
     if (values.out) exportRecord(path.resolve(values.out), finding);
     else print(finding);
   }
-  else if (/^(project|intent|dot|skill)-/.test(command)) print(await operatorAction(root, command, readRecord(values.file)));
+  else if (/^(project|intent|dot|skill)-/.test(command)) {
+    const semanticRanker = values['semantic-profile'] ? createLocalSemanticRanker(readRecord(values['semantic-profile'])) : undefined;
+    print(await operatorAction(root, command, readRecord(values.file), { semanticRanker }));
+  }
+  else if (command === 'kiro-budget-status') print(await operatorAction(root, command));
+  else if (command === 'kiro-budget-update') print(await operatorAction(root, command, readRecord(values.file)));
   else if (command === 'goal-preview') {
     const goal = readRecord(values.file);
     let model;

@@ -141,7 +141,7 @@ function approvedPreview(op, kind, record) {
   return value;
 }
 
-async function projectAction(op, action, data) {
+async function projectAction(op, action, data, { semanticRanker } = {}) {
   const context = await import('./context.js');
   if (action === 'project-create') {
     const file = projectFile(op, data.id);
@@ -173,9 +173,9 @@ async function projectAction(op, action, data) {
   }
   const project = readProject(op, data.projectId);
   if (action === 'project-read') return project;
-  if (action === 'project-context') return context.retrieveProjectContext(project, data.selection);
+  if (action === 'project-context') return context.retrieveProjectContext(project, data.selection, { semanticRanker });
   if (action === 'project-handoff') {
-    const handoff = context.prepareProjectHandoff(project, data.selection);
+    const handoff = await context.prepareProjectHandoff(project, data.selection, { semanticRanker });
     return { ...handoff, record: signedPreview(op, 'workspace-handoff', { handoff }) };
   }
   if (action === 'project-continue') {
@@ -217,11 +217,11 @@ async function projectAction(op, action, data) {
   });
 }
 
-export async function workspaceAction(root, action, data) {
+export async function workspaceAction(root, action, data, options) {
   const op = openOperator(root);
   if (action === 'workspace-list') return workspaceSummary(op);
   if (action.startsWith('project-') || action.startsWith('intent-')) {
-    try { return await projectAction(op, action, data); }
+    try { return await projectAction(op, action, data, options); }
     catch (error) {
       if (error instanceof StationError) throw error;
       throw new StationError(error.code === 'REVISION_CONFLICT' ? 'STALE' : 'WORKSPACE', error.message);

@@ -30,13 +30,17 @@ import { previewWorkspaceBatch } from './workspace/batch.js';
 import { advanceWorkspaceBatches, listWorkspaceBatches, workspaceBatchAction } from './workspace/batch-execution.js';
 import { creatorAction } from './creator/operator.js';
 import { createCreatorHost } from './creator/workbench.js';
+import { createLocalSemanticRanker } from './environment/semantic-provider.js';
+import { stationKiroBudget } from './environment/kiro-budget.js';
 
-export async function operatorAction(root, action, data = {}) {
+export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('creator-')) return creatorAction(root, action, data);
   if (action === 'airport-status') return airportStatus(openOperator(root));
   if (action === 'batch-preview') return previewWorkspaceBatch(openOperator(root), data);
   if (['batch-launch', 'batch-list', 'batch-status', 'batch-cancel'].includes(action)) return workspaceBatchAction(root, action, data);
-  if (/^(workspace|project|intent|dot|skill)-/.test(action)) return workspaceAction(root, action, data);
+  if (/^(workspace|project|intent|dot|skill)-/.test(action)) return workspaceAction(root, action, data, options);
+  if (action === 'kiro-budget-status') return stationKiroBudget(root);
+  if (action === 'kiro-budget-update') return stationKiroBudget(root, data);
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
   if (action === 'goal-preview') return previewAgentGoal(root, data);
   if (action === 'procedure-preview') {
@@ -135,6 +139,7 @@ export async function startOperator(root, options = {}) {
   const release = await acquireStationLock(op.identity.file('airport-service'));
   let workbench;
   try {
+    if (options.semanticProfile) options = { ...options, semanticRanker: createLocalSemanticRanker(options.semanticProfile) };
     if (options.creator === true) {
       workbench = createCreatorHost(root);
       options = { ...options, applications: [...(options.applications ?? []), workbench] };
@@ -152,7 +157,7 @@ export async function startOperator(root, options = {}) {
 }
 
 async function startAirport(op, root, {
-  host = '127.0.0.1', port = 23119, consolePort = 0, headless = false, cert, key, applications, models,
+  host = '127.0.0.1', port = 23119, consolePort = 0, headless = false, cert, key, applications, models, semanticRanker,
 }) {
   if (typeof headless !== 'boolean' ||
       !isIP(host) || ![port, consolePort].every((n) => Number.isInteger(n) && n >= 0 && n <= 65535) ||
@@ -282,7 +287,7 @@ async function startAirport(op, root, {
             chatId: data.chatId, question: data.question, model: provider.id, answer: result.output }) : null;
           return json(res, 200, { ...result, model: provider.id, saved });
         }
-        return json(res, 200, await operatorAction(root, action, data));
+        return json(res, 200, await operatorAction(root, action, data, { semanticRanker }));
       }
       return json(res, 404, { error: 'Unknown console route.' });
     } catch (error) {

@@ -1,3 +1,5 @@
+import { scoreEvidenceTerms } from './context-relevance.js';
+
 // Workspace intent and context engine.
 //
 // Pure JSON-in/JSON-out functions with no I/O and no dependencies. Storage,
@@ -40,6 +42,12 @@ export const SCOPE_KINDS = Object.freeze(['project', 'agent', 'mission']);
 // Only the owner may create these kinds. Other sources record evidence, tasks,
 // files and checkpoints, which can inform owner entries through links.
 export const OWNER_ONLY_KINDS = Object.freeze(['intent', 'decision', 'constraint']);
+
+export const WORKSPACE_CONTEXT_PROFILES = Object.freeze({
+  lexical: 'workspace-lexical-v1',
+  bm25: 'workspace-bm25-v1',
+  semantic: 'workspace-minilm-v1',
+});
 
 const MODE_SOURCES = ['explicit', 'classified'];
 const PROJECT_KEYS = ['format', 'id', 'title', 'revision', 'entries'];
@@ -578,12 +586,24 @@ function queryTerms(query) {
   return [...terms];
 }
 
-function matchTerms(entry, terms) {
-  if (terms.length === 0) return [];
+function evidenceTokens(entry) {
   const parts = [entry.text];
   if (entry.brief) parts.push(entry.brief.request, entry.brief.objective, entry.brief.deliverable);
-  const words = new Set(tokens(parts.join('\n')));
+  return tokens(parts.join('\n'));
+}
+
+function matchTerms(entry, terms) {
+  if (terms.length === 0) return [];
+  const words = new Set(evidenceTokens(entry));
   return terms.filter((term) => words.has(term));
+}
+
+function readContextProfile(profile) {
+  if (profile === undefined) return WORKSPACE_CONTEXT_PROFILES.lexical;
+  if (!Object.values(WORKSPACE_CONTEXT_PROFILES).includes(profile)) {
+    fail('INVALID_INPUT', 'choose a supported workspace context profile');
+  }
+  return profile;
 }
 
 function readCaller(options) {
@@ -660,7 +680,7 @@ function isAnchor(entry) {
 // owner decisions and constraints, then everything else by query matches and
 // links to those anchors, newest first on ties. With a pinned intent, no other
 // intent is a candidate, so a pinned run never sees its own later correction.
-function selectContext(state, caller, { query, pinned, excludeId, maxChars }) {
+function selectContext(state, caller, { query, pinned, excludeId, maxChars, profile, semanticRanker }) {
   const terms = queryTerms(query);
   const candidates = state.entries.filter((entry) => {
     if (entry.id === excludeId || !canRead(caller, entry.scope)) return false;
@@ -668,6 +688,16 @@ function selectContext(state, caller, { query, pinned, excludeId, maxChars }) {
     return !state.supersededBy.has(entry.id);
   });
 
+  const options = { terms, pinned, maxChars, profile };
+  if (profile === WORKSPACE_CONTEXT_PROFILES.semantic) {
+    if (!semanticRanker) fail('PROFILE_UNAVAILABLE', 'configure an approved local semantic encoder or choose lexical context');
+    return Promise.resolve(semanticRanker.rank({ query, documents: candidates.map(({ text }) => text) }))
+      .then((similarities) => renderContext(state, caller, candidates, { ...options, similarities }));
+  }
+  return renderContext(state, caller, candidates, options);
+}
+
+function renderContext(state, caller, candidates, { terms, pinned, maxChars, profile, similarities }) {
   const anchors = new Set(pinned ? [pinned.id] : []);
   for (const entry of candidates) if (isAnchor(entry)) anchors.add(entry.id);
   const relations = new Map();
@@ -685,10 +715,15 @@ function selectContext(state, caller, { query, pinned, excludeId, maxChars }) {
     }
   }
 
-  const ranked = candidates.map((entry) => {
+  // Score only visible, current candidates. Hidden or superseded material
+  // cannot affect the document frequencies or length normalization.
+  const scores = profile === WORKSPACE_CONTEXT_PROFILES.bm25 && terms.length > 0
+    ? scoreEvidenceTerms(candidates.map(evidenceTokens), terms)
+    : null;
+  const ranked = candidates.map((entry, index) => {
     const reasons = [];
     let tier = 2;
-    let score = 0;
+    let score = similarities ? similarities[index] * 10 : 0;
     if (entry.kind === 'intent') {
       tier = 0;
       reasons.push(pinned ? pinnedRationale(entry) : 'current approved intent');
@@ -696,11 +731,13 @@ function selectContext(state, caller, { query, pinned, excludeId, maxChars }) {
       tier = 1;
       reasons.push(`current owner ${entry.kind}`);
     }
-    const hits = matchTerms(entry, terms);
+    const relevance = scores?.[index];
+    const hits = relevance?.matchedTerms ?? matchTerms(entry, terms);
     if (hits.length > 0) {
-      score += 10 * hits.length;
+      if (!similarities) score += 10 * (relevance?.score ?? hits.length);
       reasons.push(`matches query terms: ${hits.join(', ')}`);
     }
+    if (similarities?.[index] > 0) reasons.push('ranked by the approved local semantic profile');
     const related = relations.get(entry.id);
     if (related) {
       score += 5;
@@ -725,7 +762,8 @@ function selectContext(state, caller, { query, pinned, excludeId, maxChars }) {
       omitted.push({ id: entry.id, kind: entry.kind, revision: entry.revision, reason: 'budget', characters: size });
     }
   }
-  return { entries, omitted, characters, estimatedTokens: Math.ceil(characters / 4) };
+  return { entries, omitted, characters, estimatedTokens: Math.ceil(characters / 4),
+    ...(profile === WORKSPACE_CONTEXT_PROFILES.lexical ? {} : { profile }) };
 }
 
 /**
@@ -735,15 +773,17 @@ function selectContext(state, caller, { query, pinned, excludeId, maxChars }) {
  * superseded (a pinned run); otherwise current entries are used. `query`
  * only ranks entries and never widens what the caller can read.
  */
-export function retrieveProjectContext(project, options = {}) {
+export function retrieveProjectContext(project, options = {}, { semanticRanker } = {}) {
   const state = loadProject(project);
-  const opts = readOptions(options, ['query', 'agentId', 'missionId', 'intentId', 'maxChars'], 'retrieval options');
+  const opts = readOptions(options, ['query', 'agentId', 'missionId', 'intentId', 'maxChars', 'profile'], 'retrieval options');
   const query = readQuery(opts.query);
   const caller = readCaller(opts);
   const maxChars = checkMaxChars(opts.maxChars);
   const pinned = isOmitted(opts.intentId) ? null : resolveIntent(state, caller, opts.intentId);
-  const result = selectContext(state, caller, { query, pinned, excludeId: undefined, maxChars });
-  return deepFreeze({ revision: state.revision, ...result });
+  const selected = selectContext(state, caller, { query, pinned, excludeId: undefined, maxChars,
+    profile: readContextProfile(opts.profile), semanticRanker });
+  const finish = (result) => deepFreeze({ revision: state.revision, ...result });
+  return selected instanceof Promise ? selected.then(finish) : finish(selected);
 }
 
 /**
@@ -753,9 +793,9 @@ export function retrieveProjectContext(project, options = {}) {
  * holds ranked context. `maxChars` bounds JSON.stringify of `task`, `intent`
  * and `context.entries` together; IDs, counters and `omitted` are extra.
  */
-export function prepareProjectHandoff(project, options = {}) {
+export function prepareProjectHandoff(project, options = {}, { semanticRanker } = {}) {
   const state = loadProject(project);
-  const opts = readOptions(options, ['task', 'agentId', 'missionId', 'intentId', 'maxChars'], 'handoff options');
+  const opts = readOptions(options, ['task', 'agentId', 'missionId', 'intentId', 'maxChars', 'profile'], 'handoff options');
   const task = checkTrimmed(opts.task, 'task', LIMITS.taskLength);
   const caller = readCaller(opts);
   const maxChars = checkMaxChars(opts.maxChars);
@@ -792,12 +832,14 @@ export function prepareProjectHandoff(project, options = {}) {
       intentId: intent.id,
     });
   }
-  const context = selectContext(state, caller, { query: task, pinned: intent, excludeId: intent.id, maxChars: maxChars - fixed });
-  return deepFreeze({
+  const selected = selectContext(state, caller, { query: task, pinned: intent, excludeId: intent.id,
+    maxChars: maxChars - fixed, profile: readContextProfile(opts.profile), semanticRanker });
+  const finish = (context) => deepFreeze({
     projectId: state.id,
     revision: state.revision,
     task,
     intent: intentView,
     context: { revision: state.revision, ...context },
   });
+  return selected instanceof Promise ? selected.then(finish) : finish(selected);
 }

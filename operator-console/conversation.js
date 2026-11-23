@@ -449,7 +449,8 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   el('project-handoff').addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!project || busy) return;
-    handoff = await action('project-handoff', { projectId: project.id, selection: { task: values(event.target).task } });
+    const { task, profile } = values(event.target);
+    handoff = await action('project-handoff', { projectId: project.id, selection: { task, profile } });
     if (!handoff || handoff.projectId !== project.id) return;
     el('handoff-summary').textContent = 'Project revision ' + handoff.revision + ' · ' + handoff.task;
     el('handoff-context').replaceChildren(...handoff.context.entries.map((entry) => {

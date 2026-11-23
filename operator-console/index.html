@@ -431,6 +431,10 @@
     </form>
     <form id="project-handoff">
       <label>Resume task<input name="task" maxlength="500" required></label>
+      <label>Context matching<select name="profile">
+        <option value="workspace-lexical-v1">Keyword</option>
+        <option value="workspace-minilm-v1">Local semantic (MiniLM)</option>
+      </select></label>
       <div class="actions"><button class="secondary">Prepare continuation</button></div>
     </form>
     <p id="handoff-summary" class="muted"></p>
