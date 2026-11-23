@@ -20,6 +20,7 @@ let selected;
 let updatePending = false;
 let lastState;
 let noticeTimer;
+let findingRun;
 
 function text(tag, value, css) {
   const node = document.createElement(tag);
@@ -189,6 +190,7 @@ function renderRun(run) {
   element('retry').hidden = run.damaged || run.state !== 'paused';
   element('cancel').hidden = run.damaged || ['verified', 'completed', 'unverified', 'cancelled'].includes(run.state);
   element('download-record').hidden = !run.downloadable;
+  element('save-finding').hidden = !run.downloadable || run.state !== 'completed' || run.mission?.kind !== 'agent' || !Object.keys(run.platform?.output ?? {}).length;
   renderPortable(run, label, text);
   setList('step-progress', run.steps ?? [], (step) => {
     const row = text('li', '', 'step');
@@ -330,6 +332,41 @@ element('download-record').addEventListener('click', async () => {
   } catch (error) {
     report(error.message, true);
   }
+});
+element('save-finding').addEventListener('click', () => {
+  const run = currentRun();
+  if (element('save-finding').hidden || !run) return;
+  findingRun = { sourceRun: run.id, projectId: run.mission.input.project };
+  element('finding-preview').reset();
+  element('finding-project').textContent = findingRun.projectId;
+  element('finding-memory-review').hidden = true;
+  element('finding-memory-fields').replaceChildren(...Object.keys(run.platform.output).map((name) => {
+    const label = text('label', name);
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox'; checkbox.name = 'field'; checkbox.value = name;
+    label.prepend(checkbox);
+    return label;
+  }));
+  element('finding-memory').showModal();
+});
+element('finding-preview').addEventListener('input', () => { element('finding-memory-review').hidden = true; });
+element('finding-preview').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const current = findingRun;
+  const form = event.target;
+  const data = new FormData(form);
+  const requested = JSON.stringify([...data]);
+  const preview = await action('project-finding-preview', { ...current, scope: data.get('scope'), fields: data.getAll('field') });
+  if (!preview || findingRun !== current || !element('finding-memory').open || requested !== JSON.stringify([...new FormData(form)])) return;
+  const review = element('finding-memory-review');
+  review.replaceChildren(text('pre', JSON.stringify(JSON.parse(preview.payload.entry.text), null, 2)),
+    button('Save approved fields', async () => {
+      if (await action('project-finding-approve', { projectId: current.projectId, preview })) {
+        element('finding-memory').close();
+        report('Finding saved to project context.');
+      }
+    }, 'primary'));
+  review.hidden = false;
 });
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 const updatePlatform = wirePlatform({ action, report, text });

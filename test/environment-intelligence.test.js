@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { openStationProfile, stationAction } from '../sdk/index.js';
+import { openStationProfile, signAgentPackage, startStation, stationAction, stationHistory, verifyAgentPackage } from '../sdk/index.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { WORKSPACE_CONTEXT_PROFILES } from '../src/workspace/context.js';
 
 function makeStation(t) {
@@ -97,4 +98,51 @@ test('Creator asks for clarification when the supported goal and procedure are u
   });
   assert.equal(result.state, 'clarification');
   assert.ok(result.question.length > 0);
+});
+
+test('an owner can share selected signed findings without widening agent or mission memory', { timeout: 14000 }, async (t) => {
+  const root = makeStation(t);
+  const { projectId } = await prepare(root);
+  const op = openStationProfile(root);
+  const action = (name, data) => stationAction(root, name, data);
+  const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
+  const text = { type: 'string', maxLength: 64 };
+  const record = signAgentPackage({ privateKey: op.identity.privateKey, manifest: {
+    id: 'archive.finding', version: '1.0.0', title: 'Archive finding', role: 'agent', runtime: 'quickjs-v1', checkpoint: 1,
+    operations: { verify: { input: object({}), output: object({ name: text, working: text }) } }, state: object({}),
+    hosts: { app: null, cpu: 1, memoryMiB: 16, gpu: false, model: null, data: [] },
+    commands: {}, delegates: {}, limits: { turns: 3, scriptMs: 150 },
+  }, source: 'function main({state}) { return {type:"finish",state,output:{name:"Recovery instructions",working:"private notes"}}; }' });
+  const { ref, publisherPin } = verifyAgentPackage(record);
+  await action('package-install', { record, publisherPin });
+  await action('package-approve', { ref, publisherPin, project: projectId, owners: [op.pin], operations: ['verify'],
+    commands: [], delegates: [], model: null, returns: ['name'], snapshots: false, holdAfter: 0 });
+  const node = await startStation(root, { headless: true, port: 0 });
+  try {
+    const run = await action('launch', { kind: 'agent', input: { ref, operation: 'verify', project: projectId, input: {}, initialState: {} } });
+    let state;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      state = stationHistory(op, run.id)[0];
+      if (state.state === 'completed' || state.state === 'paused') break;
+      await delay(80);
+    }
+    assert.equal(state.state, 'completed', JSON.stringify(state.error));
+    const request = { projectId, sourceRun: run.id, fields: ['name'], scope: 'agent' };
+    await assert.rejects(action('project-finding-preview', { ...request, fields: ['working'] }), { code: 'WORKSPACE' });
+    await action('project-create', { id: 'different-project', title: 'Different project' });
+    await assert.rejects(action('project-finding-preview', { ...request, projectId: 'different-project' }), { code: 'WORKSPACE' });
+    const preview = await action('project-finding-preview', request);
+    const permission = { projectId, preview };
+    const saved = await action('project-finding-approve', permission);
+    assert.deepEqual(await action('project-finding-approve', permission), saved);
+    assert.equal(saved.source.kind, 'mission');
+    assert.equal(saved.scope.id, run.agentId);
+    const retrieve = (selection) => action('project-context', { projectId, selection: { query: 'Recovery instructions', ...selection } });
+    assert.ok(!(await retrieve({})).entries.some(({ id }) => id === saved.id));
+    assert.ok((await retrieve({ agentId: run.agentId })).entries.some(({ id }) => id === saved.id));
+    const shared = await action('project-finding-preview', { ...request, scope: 'project' });
+    await action('project-finding-approve', { projectId, preview: shared });
+    assert.ok((await retrieve({})).entries.some(({ text }) => text === '{"name":"Recovery instructions"}'));
+    assert.ok(!JSON.stringify(await retrieve({ agentId: run.agentId })).includes('private notes'));
+  } finally { await node.close(); }
 });

@@ -411,6 +411,7 @@
               <button id="retry" type="button" class="secondary">Retry paused run</button>
               <button id="cancel" type="button" class="secondary">Cancel run</button>
               <button id="download-record" type="button" class="secondary" hidden>Download signed run record</button>
+              <button id="save-finding" type="button" class="secondary" hidden>Save finding to project</button>
             </div>
             <ol id="step-progress" class="items"></ol>
             <div id="portable-progress" hidden></div>
@@ -515,6 +516,17 @@
       <p class="failure dialog-error" role="status" hidden></p>
       <div class="actions"><button type="submit">Connect model</button></div>
     </form>
+  </dialog>
+  <dialog id="finding-memory" aria-labelledby="finding-memory-title">
+    <div class="dialog-head"><h2 id="finding-memory-title">Save a verified finding</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
+    <p id="finding-project" class="muted"></p>
+    <form id="finding-preview" class="stack">
+      <label>Visibility<select name="scope"><option value="agent">Original agent</option><option value="mission">Original mission</option><option value="project">Shared project</option></select></label>
+      <fieldset><legend>Approved fields</legend><div id="finding-memory-fields" class="automation-field-list"></div></fieldset>
+      <button type="submit" class="secondary">Review finding</button>
+    </form>
+    <div id="finding-memory-review" class="workspace-review" hidden></div>
+    <p class="failure dialog-error" role="status" hidden></p>
   </dialog>
   <dialog id="project-context" aria-labelledby="project-context-title">
     <div class="dialog-head"><h2 id="project-context-title">Project context</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>

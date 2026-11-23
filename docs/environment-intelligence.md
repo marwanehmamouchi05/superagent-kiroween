@@ -27,6 +27,12 @@ Installed Creator learned a recipe with one local Qwen call using 129 input and 
 
 Kiro also wrote the signed continuation retry logic and ten focused tests in ENV-I03, integrated in `0477d2e`. Kiro's ACP transport and tests in ENV-I02 were preserved at `7d9d0f7` and integrated in `ea06be2`. The live CLI review ENV-I04 diagnosed the delayed rejection fixture. The integration passed 67 transport, budget and continuation checks on Windows. The independent evidence for test failures, fixes, native Kiro edits and the live review is retained with the private release artifacts.
 
+## Retain verified mission findings
+
+In Activity, open a completed agent mission and choose **Save finding to project**. The review shows the fields returned under that run's approved scope. Choose the original agent, the original mission, or the shared project for visibility. The Station verifies the receipt, binds the selected fields to its original Passport and request, and records the mission ID and receipt digest in the context entry. The same approved publication can be reapplied after a restart without creating a duplicate. Retrieval applies the existing scope and context budget to these entries.
+
+Use `project-finding-preview --file request.json` through the CLI with `projectId`, `sourceRun`, `fields`, and `scope` set to `agent`, `mission`, or `project`. To approve it, use `project-finding-approve --file approval.json` with `projectId` and the signed `preview` returned by the first command.
+
 Run these checks from the installed package directory. Use a new output name for each benchmark.
 
 ~~~text

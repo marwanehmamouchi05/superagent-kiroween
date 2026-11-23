@@ -6,8 +6,9 @@ import { recordDigest } from '../custody.js';
 import { readOperatorRunRecord } from '../operator-run.js';
 import { configuredMission, editOperator, openOperator, openSlot, queueRun, readSlot } from '../operator-store.js';
 import { procedure, saveProcedure } from '../operator-procedures.js';
-import { isId, isSlug, same } from '../platform/contracts.js';
+import { isFieldName, isId, isSlug, same } from '../platform/contracts.js';
 import { installedPackage } from '../platform/store.js';
+import { verifyMissionRecord } from '../run-record.js';
 import { StationError, writeAtomic } from '../station.js';
 import { withStationLock } from '../station-lock.js';
 
@@ -182,6 +183,49 @@ async function projectAction(op, action, data, { semanticRanker } = {}) {
   }
   const project = readProject(op, data.projectId);
   if (action === 'project-read') return project;
+  if (action === 'project-finding-preview') {
+    const { sourceRun, fields, scope: kind } = data;
+    if (!isId(sourceRun) || !Array.isArray(fields) || !fields.length || fields.length > 32 ||
+        new Set(fields).size !== fields.length || !fields.every(isFieldName) || !['project', 'agent', 'mission'].includes(kind)) {
+      fail('Choose a completed mission, exact returned fields, and a visibility scope.');
+    }
+    const slot = openSlot(op, 'runs', sourceRun, op.config().folder);
+    const run = readSlot(slot, 'run');
+    if (run.kind !== 'agent' || run.input.project !== project.id) fail('Choose a completed agent mission from this project.');
+    const receipt = readOperatorRunRecord(op, sourceRun);
+    const verified = verifyMissionRecord(receipt, { stations: [...new Set([op.pin, ...run.peers.map(({ pin }) => pin)])],
+      lighthouses: run.recovery ? [run.recovery.lighthouse, ...(run.recovery.alternates ?? []).map(({ pin }) => pin)] : [] });
+    const sealed = receipt.payload.run;
+    const output = sealed.result?.output;
+    if (verified.outcome !== 'completed' || verified.missionId !== sourceRun || verified.agentId !== run.agentId || !output ||
+        sealed.request?.digest !== recordDigest(run.input) || sealed.passport?.payload?.issuerPublicKey !== op.identity.publicKeyB64 ||
+        fields.some((field) => !Object.hasOwn(output, field))) fail('Select only fields from this mission’s verified returned result.');
+    const digest = recordDigest(receipt);
+    const scope = kind === 'project' ? { kind } : { kind, id: kind === 'agent' ? verified.agentId : verified.missionId };
+    const selected = Object.fromEntries([...fields].sort().map((field) => [field, output[field]]));
+    const entry = { id: 'finding-' + recordDigest([digest, scope, selected]).slice(0, 56), kind: 'evidence', scope,
+      text: JSON.stringify(selected), source: { kind: 'mission', ref: `${sourceRun}/${digest}` } };
+    const prior = project.entries.find(({ id }) => id === entry.id);
+    if (prior && !same(prior, { ...entry, revision: prior.revision })) fail('This finding conflicts with a saved entry.');
+    if (!prior) context.recordProjectEntry(project, { entry, expectedRevision: project.revision });
+    return signedPreview(op, 'workspace-finding', { projectId: project.id, revision: project.revision, entry });
+  }
+  if (action === 'project-finding-approve') {
+    const { projectId, revision, entry } = approvedPreview(op, 'workspace-finding', data.preview);
+    if (projectId !== project.id) fail('Open the project that owns this verified finding.');
+    const file = projectFile(op, project.id);
+    return withStationLock(file, () => {
+      const current = readProject(op, project.id);
+      const prior = current.entries.find(({ id }) => id === entry.id);
+      if (prior) {
+        if (!same(prior, { ...entry, revision: prior.revision })) fail('This finding conflicts with a saved entry.');
+        return prior;
+      }
+      const update = context.recordProjectEntry(current, { expectedRevision: revision, entry });
+      persistProject(op, file, update.project);
+      return update.entry;
+    }, { waitMs: 1000 });
+  }
   if (action === 'project-context') return context.retrieveProjectContext(project, data.selection, { semanticRanker });
   if (action === 'project-handoff') {
     const handoff = await context.prepareProjectHandoff(project, data.selection, { semanticRanker });

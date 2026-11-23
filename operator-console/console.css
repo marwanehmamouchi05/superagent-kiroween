@@ -331,7 +331,7 @@ button[aria-current] { color: var(--accent); }
 .panel h2, .dots-panel h2 { margin-bottom: .7rem; }
 .panel > form + form { margin-top: .7rem; padding-top: .7rem; border-top: 1px solid var(--edge); }
 [data-page="automation"] details { margin-block: .6rem; }
-[data-page="automation"] fieldset { min-width: 0; padding: .6rem .7rem; border: 1px solid var(--edge); border-radius: var(--radius); }
+[data-page="automation"] fieldset, #finding-memory fieldset { min-width: 0; padding: .6rem .7rem; border: 1px solid var(--edge); border-radius: var(--radius); }
 [data-page="automation"] .form-grid { display: grid; gap: .65rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
 .automation-field-list { display: flex; flex-wrap: wrap; gap: .5rem .9rem; }
 .automation-field-list label { display: inline-flex; align-items: center; gap: .35rem; }
