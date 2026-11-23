@@ -147,3 +147,73 @@ test('an operator can save a model exchange as evidence and retrieve it in a lat
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('threaded consultation reopens signed turns, isolates sibling chats, and replays a saved answer', async () => {
+  const base = fs.realpathSync(os.tmpdir());
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(base, 'superagent-thread-')));
+  const state = openStationProfile(root, { init: 'Thread coverage' });
+  const action = (name, data) => stationAction(root, name, data);
+  const prompts = [];
+  const model = {
+    id: 'approved-local', digest: 'a'.repeat(64), bytes: 0,
+    probe: async () => ({ loaded: true, digest: 'a'.repeat(64), verified: false }),
+    countTokens: async () => 17,
+    invoke: async ({ prompt }) => {
+      prompts.push(prompt);
+      return { output: 'Recorded answer ' + prompts.length, inputTokens: 17, outputTokens: 6 };
+    },
+  };
+  let service;
+  try {
+    await action('project-create', { id: 'shared', title: 'Shared project' });
+    await action('project-create', { id: 'other', title: 'Other project' });
+    function read(projectId) { return action('project-read', { projectId }); }
+    async function startChat(projectId, text) {
+      const project = await read(projectId);
+      const { id } = await action('project-entry', { projectId, expectedRevision: project.revision,
+        entry: { id: 'chat-' + randomUUID(), kind: 'task', text, scope: { kind: 'project' } } });
+      return id;
+    }
+    const first = await startChat('shared', 'First chat');
+    const sibling = await startChat('shared', 'Sibling chat');
+    const other = await startChat('other', 'Other chat');
+    service = await startStation(root, { port: 0, models: [model] });
+    const url = new URL(fs.readFileSync(state.identity.file('operator-link.txt'), 'utf8').trim());
+    const post = async (data) => {
+      const reply = await fetch(new URL('/api/action', url), { method: 'POST',
+        headers: { origin: url.origin, 'content-type': 'application/json', authorization: 'Bearer ' + url.hash.slice(1) },
+        body: JSON.stringify({ action: 'workspace-consult', data }) });
+      return { status: reply.status, result: await reply.json() };
+    };
+    async function ask(chatId, question) {
+      return { id: randomUUID(), chatId, question, projectId: 'shared', projectRevision: (await read('shared')).revision, model: model.id };
+    }
+    assert.equal((await post(await ask(first, 'Passphrase only for the first thread.'))).status, 200);
+    assert.equal((await post(await ask(sibling, 'Sibling thread has separate history.'))).status, 200);
+    assert.doesNotMatch(prompts[1], /Passphrase only for the first thread/);
+    const followup = await ask(first, 'What did I say earlier?');
+    const { status, result } = await post(followup);
+    assert.equal(status, 200);
+    assert.match(prompts[2], /Passphrase only for the first thread/);
+    assert.doesNotMatch(prompts[2], /Sibling thread has separate history/);
+    assert.equal((await post(followup)).result.replayed, true);
+    assert.equal(prompts.length, 3);
+    assert.equal((await post({ ...followup, question: 'Different input for the same request ID' })).status, 400);
+    assert.equal((await post(await ask(other, 'Wrong project scope'))).status, 400);
+    assert.equal((await post({ ...(await ask(sibling, 'Stale draft')), projectRevision: 0 })).status, 400);
+    assert.equal(prompts.length, 3);
+    const linked = (await read('shared')).entries.find(({ id }) => id === result.saved.id);
+    assert.deepEqual(linked.links, ['question-' + followup.id, first]);
+    const intent = { request: 'Test the saved chat.' };
+    await assert.rejects(action('intent-preview', { projectId: 'shared', chatId: other, intent }), { code: 'WORKSPACE' });
+    const preview = await action('intent-preview', { projectId: 'shared', chatId: first, intent });
+    assert.deepEqual((await action('intent-approve', { preview })).links, [first]);
+    await service.close();
+    assert.deepEqual((await read('shared')).entries.find(({ id }) => id === linked.id), linked);
+  } finally {
+    await service?.close();
+    assert.equal(path.dirname(root), base);
+    assert.match(path.basename(root), /^superagent-thread-/);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

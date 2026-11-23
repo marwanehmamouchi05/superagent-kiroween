@@ -22,7 +22,7 @@ for (const required of [
   'docs/workspace-install.md',
   '.kiro/specs/superagent-workspace/requirements.md',
   'src/operator-cli.js', 'src/restore-verifier.js', 'src/mission-definition.js', 'src/run-record.js',
-  'operator-console/index.html', 'operator-console/mission-builder.js', 'scripts/operator-demo.mjs',
+  'operator-console/index.html', 'operator-console/conversation.js', 'operator-console/shell.js', 'operator-console/mission-builder.js', 'scripts/operator-demo.mjs',
   'sdk/index.js', 'src/platform/application-host.js', 'src/platform/anthropic.js', 'scripts/platform-demo.mjs', 'scripts/cache-benchmark.mjs',
   'examples/project-notebook/app.mjs', 'examples/reference-library/library.mjs', 'docs/platform-sdk.md',
   'src/platform/durable-application-host.js', 'src/lighthouse-store.js', 'scripts/quorum-rehearsal.mjs',

@@ -17,9 +17,9 @@ superagent serve --state-dir /absolute/private/workspace-state --port 23119
 
 Open the private console link from `operator-link.txt` inside the state directory. The console listens on loopback. Keep the link private. The Station process runs missions independently of the browser tab. Its state directory should live outside source checkouts and outside folders approved for agent access.
 
-Create a project, describe the task, and review intent. Add outcome and acceptance checks as needed. Approve a correction to replace an earlier interpretation in the active project. Existing pinned runs keep their approved revision. In Decisions and continuation, inspect the signed handoff and continue from it.
+Start a chat from the left rail. Choose a project or let the first message create Personal. Use Plan in the composer to review a local intent draft, and open Scope to add requirements or correct an earlier interpretation. Approve the scope before selecting a mission or Dot. Existing pinned runs keep their approved revision. Choose Ask to consult a connected model. The selected chat supplies recent turns. Select Project context to include relevant material from the project. Saved chats can be reopened from the left rail, including unthreaded exchanges under Earlier history. Press Ctrl or Command and K for Quick open. In the inspector, choose Manage context to record a decision or review a signed continuation.
 
-Install a signed agent package under Station setup and approve its exact operation and project. Under Dots, choose the installed package and operation, review the requested scope, and approve a revision. Launching a pinned revision uses its saved input. The console shows the mission ID, custody, Visas and signed findings.
+Install a signed agent package in Airport under Portable agents and approve its exact operation and project. Under Dots, choose the installed package and operation, review the requested scope, and approve a revision. Launching a pinned revision uses its saved input. The console shows the mission ID, custody, Visas and signed findings.
 
 Use a completed, signed model-free agent run to preview and approve a skill. A skill reuses the demonstrated package and operation under the regular host policy. Its evidence records the original Passport and mission. A new run can supply another input that matches the pinned contract.
 
@@ -43,7 +43,7 @@ Use `airport-status` for the Station fingerprint, Bridge address, peer list and 
 
 ## Inference
 
-In Models and chat, connect a local llama-server or an approved OpenAI or Anthropic API profile. Keys entered into the private console live in the running Station process. For a headless process, supply `--model-profile profile.json` and configure its key environment variable in the service environment.
+In Model settings, connect a local llama-server or an approved OpenAI or Anthropic API profile. Keys entered into the private console live in the running Station process. For a headless process, supply `--model-profile profile.json` and configure its key environment variable in the service environment.
 
 ```json
 {
@@ -58,7 +58,7 @@ In Models and chat, connect a local llama-server or an approved OpenAI or Anthro
 
 For the OpenAI or Anthropic API, set the provider to `openai` or `anthropic`, specify an exact model, and use the default `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` environment variable or set `keyEnvironment` to its alternate name. The chat action sends project context only when you select it. Anthropic uses eligible five-minute prompt caching by default. Built-in model-free planner packages work with an empty model list.
 
-Save an exchange to a project to retain it as evidence. In a later session, review those exchanges and include relevant context only when the mission and data owner allow it.
+Model exchanges are saved as evidence in the selected project. In a later session, review those exchanges and include relevant context only when the mission and data owner allow it.
 
 ## SDK and maintenance
 

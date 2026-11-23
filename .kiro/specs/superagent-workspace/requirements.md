@@ -15,3 +15,12 @@ Build on the verified SuperAgent platform and the 1.1 engineering contract. The 
 | W7 | Install or upgrade a private release without losing work. | Packaged binaries and SDK, clean package regression suites, preserved identities and state through upgrade, release manifest/checksums, documented failures and exact commands. Details distinguish guest OS verification from loss of independent physical power. |
 
 Use fixture data and operator-authorized Stations. Treat GUI tests as engineering verification. Publishing, paid procurement, and public presentation are separate jobs.
+
+
+## Conversation workspace acceptance
+
+- Open the operator console into a dark, three-pane workspace with project and chat navigation, a persistent composer, and an independently closable context and activity inspector. At narrow widths both side panes must get out of the way.
+- Start a new chat from the composer, switch between saved chats, filter titles locally, and reopen the source conversation from signed Station state. Keep existing model exchanges visible after upgrade.
+- Show the next operation and its destination in the composer. Plan previews use the local intent engine and require owner approval. Asking a connected model uses its selected profile and bounded history from this chat. Include broader project context only when selected.
+- Show intent approval and model responses in the conversation, and show actual mission state, Visa terms, and findings in the inspector. Keep Dots, mission authoring, and Airport controls one navigation action away.
+- Verify the UI with a clean browser session and saved state on reload. Exercise project and chat switching, multi-turn answers, keyboard submission, independent pane collapse, and narrow widths. Verify the full private package on both supported operating systems after the UI change.

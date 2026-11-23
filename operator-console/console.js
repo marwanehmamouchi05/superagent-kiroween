@@ -1,6 +1,7 @@
 import { wireMissionBuilder } from './mission-builder.js';
 import { renderPortable, wirePlatform } from './platform.js';
 import { wireWorkspace } from './workspace.js';
+import { wireShell } from './shell.js';
 
 const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
@@ -13,6 +14,7 @@ let snapshot;
 let selected;
 let updatePending = false;
 let lastState;
+let noticeTimer;
 
 function text(tag, value, css) {
   const node = document.createElement(tag);
@@ -32,8 +34,16 @@ async function api(route, message) {
 }
 
 function report(message, failure = false) {
-  element('notice').textContent = message;
-  element('notice').classList.toggle('failure', failure);
+  clearTimeout(noticeTimer);
+  const notice = element('notice');
+  const dialogError = document.querySelector('dialog[open] .dialog-error');
+  if (dialogError) {
+    dialogError.textContent = failure ? message : '';
+    dialogError.hidden = !failure;
+  }
+  notice.textContent = failure && dialogError ? '' : message;
+  notice.classList.toggle('failure', failure);
+  if (!failure && message) noticeTimer = setTimeout(() => { notice.textContent = ''; }, 4400);
 }
 
 function button(label, callback, type = 'secondary') {
@@ -43,16 +53,19 @@ function button(label, callback, type = 'secondary') {
   return control;
 }
 
-async function action(name, data) {
+async function action(name, data, { quiet = false } = {}) {
   try {
     const result = await api('/api/action', { action: name, data });
-    if (['launch', 'dot-launch', 'skill-launch'].includes(name)) selected = result.id;
+    if (['launch', 'dot-launch', 'skill-launch'].includes(name)) {
+      selected = result.id;
+      shell.inspect('run', !matchMedia('(max-width: 55rem)').matches);
+    }
     if (!['workspace-list', 'project-read', 'project-context'].includes(name)) {
       const message = ['launch', 'dot-launch', 'skill-launch'].includes(name) ? 'Mission queued.'
         : name === 'workspace-consult' ? 'Model response ready.'
           : name === 'project-handoff' ? 'Continuation ready.'
             : name.endsWith('preview') ? 'Preview ready.' : 'Station saved the request.';
-      report(message);
+      if (!quiet) report(message);
       await refresh();
     }
     return result;
@@ -103,10 +116,53 @@ function signedDetails(id, values, render) {
   return records.length;
 }
 
+function visaDetails(visa, run) {
+  const pane = document.createElement('details');
+  const terms = visa.payload.capability;
+  const requested = run.planVersion?.definition.steps.find(({ id }) => id === terms.plan?.step)?.input.report ?? run.mission?.input.report;
+  const narrowed = requested === 'record' && terms.input.report === 'checks';
+  const pin = run.visaStations?.[visa.payload.receiverPublicKey];
+  const receiver = pin && label(pin);
+  pane.append(text('summary', ['Signed Visa', receiver, terms.id, terms.input.backupId,
+    narrowed ? 'Narrowed to checks only' : terms.input.report].filter(Boolean).join(' · ')), text('pre', JSON.stringify(visa, null, 2)));
+  return pane;
+}
+
+function findingDetails(receipt) {
+  const pane = document.createElement('details');
+  const result = receipt.payload.result;
+  const heading = result.status === 'restored' ? 'SQLite opened and probe matched · ' + receipt.payload.terms.input.backupId
+    : result.status ?? (result.matches ? result.matches.length + (result.matches.length === 1 ? ' library match' : ' library matches') : 'Catalog finding');
+  pane.append(text('summary', heading));
+  if (result.record) pane.append(text('p', result.record.id + ' = ' + result.record.value, 'probe'));
+  if (result.matches?.length) pane.append(text('p', result.matches.map(({ path }) => path).join(', '), 'probe'));
+  pane.append(text('pre', JSON.stringify(receipt, null, 2)));
+  return pane;
+}
+
+function renderInspector(run, title, state, error) {
+  element('inspection-empty').hidden = Boolean(run);
+  element('inspection-run').hidden = !run;
+  if (!run) return;
+  element('inspection-title').textContent = title;
+  const stateLabel = element('inspection-state');
+  stateLabel.textContent = state[0].toUpperCase() + state.slice(1);
+  stateLabel.dataset.runState = run.state;
+  const facts = [['Holder', label(run.holder)], ['Mission', run.id], ['Passport', run.agentId]].filter(([, value]) => value);
+  element('inspection-facts').replaceChildren(...facts.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
+  element('inspection-error').textContent = error;
+  const route = (run.attempts ?? []).slice(-6);
+  setList('inspection-route', route, (step) => text('li', [label(step.pin), step.status, step.code].filter(Boolean).join(' · ')));
+  if (!route.length) element('inspection-route').append(text('li', 'No route recorded yet.', 'muted'));
+  const visas = signedDetails('inspection-visas', run.visas ?? [], (visa) => visaDetails(visa, run));
+  const findings = signedDetails('inspection-findings', run.findings ?? [], findingDetails);
+  element('inspection-no-records').hidden = Boolean(visas || findings);
+}
+
 function renderRun(run) {
   const detail = element('run');
   detail.hidden = !run;
-  if (!run) return;
+  if (!run) { renderInspector(); return; }
   if (run.state !== 'queued' && element('notice').textContent === 'Mission queued.') report('');
   element('run-heading').textContent = run.planVersion?.definition.name ?? (run.mission?.kind === 'agent'
     ? run.mission.input.ref.id + ' · ' + run.mission.input.ref.version : run.mission?.kind === 'restore'
@@ -124,6 +180,7 @@ function renderRun(run) {
   if (run.pending) pairs.push(['Active Visa', run.pending.visa.payload.capability.id], ['Approved target', run.pending.target]);
   element('run-facts').replaceChildren(...pairs.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   element('run-error').textContent = run.error ? run.error.code + '. ' + run.error.message : '';
+  renderInspector(run, element('run-heading').textContent, pairs[0][1], element('run-error').textContent);
   element('retry').hidden = run.state !== 'paused';
   element('cancel').hidden = ['verified', 'completed', 'unverified', 'cancelled'].includes(run.state);
   element('download-record').hidden = !run.downloadable;
@@ -140,28 +197,8 @@ function renderRun(run) {
   });
   setList('route', run.attempts ?? [], (step) => text('li', [step.step, label(step.pin), step.target,
     step.status + ' (' + step.code + ')'].filter(Boolean).join(' · ')));
-  signedDetails('visas', run.visas ?? [], (visa) => {
-    const pane = document.createElement('details');
-    const terms = visa.payload.capability;
-    const requested = run.planVersion?.definition.steps.find(({ id }) => id === terms.plan?.step)?.input.report ?? run.mission?.input.report;
-    const narrowed = requested === 'record' && terms.input.report === 'checks';
-    const pin = run.visaStations?.[visa.payload.receiverPublicKey];
-    const receiver = pin && label(pin);
-    pane.append(text('summary', ['Signed Visa', receiver, terms.id, terms.input.backupId,
-      narrowed ? 'Narrowed to checks only' : terms.input.report].filter(Boolean).join(' · ')), text('pre', JSON.stringify(visa, null, 2)));
-    return pane;
-  });
-  const records = signedDetails('findings', run.findings ?? [], (receipt) => {
-    const pane = document.createElement('details');
-    const result = receipt.payload.result;
-    const heading = result.status === 'restored' ? 'SQLite opened and probe matched · ' + receipt.payload.terms.input.backupId
-      : result.status ?? (result.matches ? result.matches.length + ' library matches' : 'Catalog finding');
-    pane.append(text('summary', heading));
-    if (result.record) pane.append(text('p', result.record.id + ' = ' + result.record.value, 'probe'));
-    if (result.matches?.length) pane.append(text('p', result.matches.map(({ path }) => path).join(', '), 'probe'));
-    pane.append(text('pre', JSON.stringify(receipt, null, 2)));
-    return pane;
-  });
+  signedDetails('visas', run.visas ?? [], (visa) => visaDetails(visa, run));
+  const records = signedDetails('findings', run.findings ?? [], findingDetails);
   if (!records) element('findings').append(text('p', 'Findings appear after an approved visit returns.', 'muted'));
 }
 
@@ -221,7 +258,10 @@ function render(state) {
 
 async function refresh() {
   if (updatePending) return;
-  if (!bearer) return report('Open the private link in operator-link.txt.', true);
+  if (!bearer) {
+    element('connection').textContent = 'Sign in locally';
+    return report('Open the private link in operator-link.txt.', true);
+  }
   updatePending = true;
   try {
     const state = await api('/api/state');
@@ -232,8 +272,10 @@ async function refresh() {
       render(state);
     }
     element('connection').textContent = 'Station online';
+    element('connection').dataset.status = 'online';
   } catch (error) {
     element('connection').textContent = 'Disconnected';
+    element('connection').dataset.status = 'offline';
     report(error.message, true);
   } finally {
     updatePending = false;
@@ -284,6 +326,7 @@ element('download-record').addEventListener('click', async () => {
 });
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 const updatePlatform = wirePlatform({ action, report, text });
-const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer) });
+const shell = wireShell();
+const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer), shell });
 void refresh();
 if (bearer) setInterval(refresh, 1300);

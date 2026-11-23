@@ -5,7 +5,7 @@ import { verifySignedRecord } from '../bridge-crypto.js';
 import { readOperatorRunRecord } from '../operator-run.js';
 import { configuredMission, editOperator, openOperator, openSlot, queueRun, readSlot } from '../operator-store.js';
 import { procedure, saveProcedure } from '../operator-procedures.js';
-import { isSlug } from '../platform/contracts.js';
+import { isId, isSlug } from '../platform/contracts.js';
 import { installedPackage } from '../platform/store.js';
 import { StationError, writeAtomic } from '../station.js';
 import { withStationLock } from '../station-lock.js';
@@ -43,24 +43,67 @@ function persistProject(op, file, project, exclusive = false) {
   writeAtomic(file, signed, 0o600, { exclusive });
 }
 
-export async function rememberConsultation(op, { projectId, id, question, model, answer }) {
+
+function requireChat(project, chatId) {
+  if (typeof chatId !== 'string' || !/^(chat|session)-/.test(chatId) || !isId(chatId.slice(chatId.indexOf('-') + 1)) ||
+      !project.entries.some(({ id, kind, scope, source }) =>
+        id === chatId && kind === 'task' && scope.kind === 'project' && source.kind === 'owner')) {
+    fail('Open an existing chat in this project.');
+  }
+}
+
+function savedConsultation(index, { id, chatId, question, model }) {
+  const asked = index.get('question-' + id);
+  const answer = index.get('answer-' + id);
+  if (!asked && !answer) return;
+  if (asked?.text !== question || asked.source.kind !== 'owner' || answer?.source.kind !== 'tool' ||
+      answer.source.ref !== 'model:' + model || answer.links?.[0] !== asked.id ||
+      (chatId ? !asked.links?.includes(chatId) : asked.links?.length)) {
+    fail('This consultation ID belongs to another question or chat.');
+  }
+  return answer;
+}
+
+export function workspaceChatHistory(project, request) {
+  const { chatId } = request;
+  requireChat(project, chatId);
+  const index = new Map(project.entries.map((entry) => [entry.id, entry]));
+  const saved = savedConsultation(index, request);
+  if (saved) return { saved: { id: saved.id, revision: project.revision }, output: saved.text };
+
+  const turns = [];
+  for (const answer of [...project.entries].reverse()) {
+    if (answer.kind !== 'evidence' || !answer.id.startsWith('answer-') || answer.scope.kind !== 'project' ||
+        answer.source.kind !== 'tool' || !answer.source.ref.startsWith('model:') || !answer.links?.includes(chatId)) continue;
+    const question = index.get(answer.links[0]);
+    if (question?.kind !== 'evidence' || question.scope.kind !== 'project' || question.source.kind !== 'owner' ||
+        !question.links?.includes(chatId)) continue;
+    turns.unshift({ question: question.text.slice(0, 1000), answer: answer.text.slice(0, 1000) });
+    if (turns.length === 3) break;
+  }
+  return { turns };
+}
+
+export async function rememberConsultation(op, { projectId, id, chatId, question, model, answer }) {
   const context = await import('./context.js');
   const file = projectFile(op, projectId);
   return withStationLock(file, () => {
     const initial = readProject(op, projectId);
     const questionId = 'question-' + id;
     const answerId = 'answer-' + id;
-    if (initial.entries.some((entry) => entry.id === answerId)) return { id: answerId, revision: initial.revision };
+    if (chatId !== undefined) requireChat(initial, chatId);
+    const previous = savedConsultation(new Map(initial.entries.map((entry) => [entry.id, entry])), { id, chatId, question, model });
+    if (previous) return { id: answerId, revision: initial.revision };
     const scoped = { scope: { kind: 'project' } };
     const afterQuestion = context.recordProjectEntry(initial, {
       expectedRevision: initial.revision, entry: { ...scoped, id: questionId, kind: 'evidence', text: question,
-        source: { kind: 'owner', ref: op.pin } },
+        source: { kind: 'owner', ref: op.pin }, ...(chatId ? { links: [chatId] } : {}) },
     }).project;
     const text = (typeof answer === 'string' ? answer : JSON.stringify(answer)).slice(0, context.LIMITS.textLength);
     const added = context.recordProjectEntry(afterQuestion, {
       expectedRevision: afterQuestion.revision,
       entry: { ...scoped, id: answerId, kind: 'evidence', text, source: { kind: 'tool', ref: 'model:' + model },
-        links: [questionId] },
+        links: [questionId, ...(chatId ? [chatId] : [])] },
     });
     persistProject(op, file, added.project);
     return { id: answerId, revision: added.project.revision };
@@ -114,12 +157,14 @@ async function projectAction(op, action, data) {
     const file = projectFile(op, preview.projectId);
     return withStationLock(file, () => {
       const project = readProject(op, preview.projectId);
+      if (preview.chatId !== undefined) requireChat(project, preview.chatId);
       const update = context.recordProjectEntry(project, {
         expectedRevision: preview.baseRevision,
         entry: {
           id: preview.entryId, kind: 'intent', text: preview.brief.objective.slice(0, context.LIMITS.textLength), brief: preview.brief,
           source: { kind: 'owner', ref: op.pin }, scope: { kind: 'project' },
           ...(preview.supersedes ? { supersedes: preview.supersedes } : {}),
+          ...(preview.chatId ? { links: [preview.chatId] } : {}),
         },
       });
       persistProject(op, file, update.project);
@@ -150,12 +195,13 @@ async function projectAction(op, action, data) {
   }
   if (action === 'intent-preview') {
     const brief = context.draftIntent(data.intent);
+    if (data.chatId !== undefined) requireChat(project, data.chatId);
     if (data.supersedes && !project.entries.some(({ id, kind }) => kind === 'intent' && id === data.supersedes)) {
       fail('Choose an existing approved intent revision to correct.');
     }
     return signedPreview(op, 'workspace-intent', {
       projectId: project.id, baseRevision: project.revision, entryId: 'intent-' + randomUUID(),
-      brief, supersedes: data.supersedes ?? null,
+      brief, supersedes: data.supersedes ?? null, ...(data.chatId ? { chatId: data.chatId } : {}),
     });
   }
   if (action !== 'project-entry') fail('Choose a workspace project operation.');

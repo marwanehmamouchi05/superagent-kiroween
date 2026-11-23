@@ -57,7 +57,8 @@ export function wireMissionBuilder({ api, action, button, report, refresh, text 
   function updateControls() {
     const savedDraft = pinned && savedKey === JSON.stringify(definition());
     const canRun = savedDraft && preview === previewKey();
-    element('plan-revision').textContent = savedDraft ? `Saved revision ${pinned.revision}` : 'Unsaved draft';
+    element('plan-revision').textContent = savedDraft
+      ? 'Saved revision ' + pinned.revision + (canRun ? '' : ' · Preview access to launch') : 'Unsaved draft';
     element('launch-plan').disabled = busy || !canRun;
     element('schedule-plan').disabled = busy || !canRun;
     element('add-step').disabled = steps.length >= 8;
