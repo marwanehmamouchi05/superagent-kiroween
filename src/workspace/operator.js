@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { verifySignedRecord } from '../bridge-crypto.js';
+import { recordDigest } from '../custody.js';
 import { readOperatorRunRecord } from '../operator-run.js';
 import { configuredMission, editOperator, openOperator, openSlot, queueRun, readSlot } from '../operator-store.js';
 import { procedure, saveProcedure } from '../operator-procedures.js';
-import { isId, isSlug } from '../platform/contracts.js';
+import { isId, isSlug, same } from '../platform/contracts.js';
 import { installedPackage } from '../platform/store.js';
 import { StationError, writeAtomic } from '../station.js';
 import { withStationLock } from '../station-lock.js';
@@ -135,6 +136,14 @@ function signedPreview(op, kind, data) {
   return op.identity.sign({ format: 1, kind, ...data });
 }
 
+// Formats the first 128 bits of a SHA-256 hex digest as an RFC 9562 version 8
+// UUID, which keeps derived session IDs in the shape requireChat accepts.
+function continuationId(digest) {
+  const hex = digest.slice(0, 12) + '8' + digest.slice(13, 16) +
+    ((parseInt(digest[16], 16) & 0x3) | 0x8).toString(16) + digest.slice(17, 32);
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-');
+}
+
 function approvedPreview(op, kind, record) {
   const value = verifySignedRecord(record, op.identity.publicKey);
   if (value.format !== 1 || value.kind !== kind) fail('Approve the current preview of this operation.');
@@ -179,18 +188,28 @@ async function projectAction(op, action, data, { semanticRanker } = {}) {
     return { ...handoff, record: signedPreview(op, 'workspace-handoff', { handoff }) };
   }
   if (action === 'project-continue') {
-    const { handoff } = approvedPreview(op, 'workspace-handoff', data.record);
+    const preview = approvedPreview(op, 'workspace-handoff', data.record);
+    const { handoff } = preview;
     if (handoff.projectId !== project.id) fail('Open the project that owns this continuation.');
-    const sessionId = 'session-' + randomUUID();
+    // One signed preview denotes one continuation. The session ID comes only from
+    // the verified payload digest, so a retry or restart finds the same entry.
+    const sessionId = 'session-' + continuationId(recordDigest(preview));
+    const entry = { id: sessionId, kind: 'task', text: handoff.task, source: { kind: 'owner', ref: op.pin },
+      scope: { kind: 'project' }, links: [handoff.intent.id] };
+    const result = { sessionId, intentId: handoff.intent.id, projectId: project.id, fromRevision: handoff.revision, task: handoff.task };
     const file = projectFile(op, project.id);
     return withStationLock(file, () => {
-      const update = context.recordProjectEntry(readProject(op, project.id), {
-        expectedRevision: handoff.revision,
-        entry: { id: sessionId, kind: 'task', text: handoff.task, source: { kind: 'owner', ref: op.pin },
-          scope: { kind: 'project' }, links: [handoff.intent.id] },
-      });
+      const current = readProject(op, project.id);
+      const saved = current.entries.find(({ id }) => id === sessionId);
+      if (saved) {
+        if (!same(saved, { ...entry, revision: handoff.revision + 1 })) {
+          fail('This continuation ID belongs to another saved entry.');
+        }
+        return result;
+      }
+      const update = context.recordProjectEntry(current, { expectedRevision: handoff.revision, entry });
       persistProject(op, file, update.project);
-      return { sessionId, intentId: handoff.intent.id, projectId: project.id, fromRevision: handoff.revision, task: handoff.task };
+      return result;
     });
   }
   if (action === 'intent-preview') {
