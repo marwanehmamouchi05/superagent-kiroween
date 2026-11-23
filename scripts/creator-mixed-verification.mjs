@@ -108,12 +108,18 @@ async function launchReviewTeam(home, active, preview, cases) {
   await home.action('package-approve', { ref, publisherPin, project: 'creator', owners: [home.peer.pin],
     operations: ['review'], commands: [], delegates: [], model: null, returns: ['positive', 'negative'], snapshots: false, holdAfter: 0 });
   const input = { name: 'Build and review the recovery library specialist', jobs: [
-    { id: 'build', estimatedMs: 2000, request: { kind: 'agent', protected: true,
-      input: { ref: preview.ref, project: 'creator', operation: 'build', input: { spec: preview.spec },
+    { id: 'build', estimatedMs: 2000, creatorPreview: preview, request: { kind: 'agent', protected: true,
+      input: { ref: preview.payload.ref, project: 'creator', operation: 'build', input: { spec: preview.payload.spec },
         initialState: { phase: 0 }, budget: { turns: 4 } } } },
     { id: 'review', estimatedMs: 500, after: ['build'], request: { kind: 'agent', input: { ref, project: 'creator',
       operation: 'review', input: { expected: cases.map(({ expected }) => expected.ids.length) }, initialState: {} } } },
   ] };
+  const mismatched = structuredClone(input);
+  mismatched.jobs[0].request.input.budget.turns = 5;
+  await assert.rejects(home.action('batch-preview', mismatched), { code: 'BATCH_APPROVAL' });
+  const modified = structuredClone(input);
+  modified.jobs[0].creatorPreview.payload.spec += ' ';
+  await assert.rejects(home.action('batch-preview', modified), { code: 'CREATOR_PREVIEW' });
   const decision = await home.action('batch-preview', input);
   assert.deepEqual(decision.payload.comparison.selected.assignments.map(({ job, station }) => [job, station]),
     [['build', active.pin], ['review', home.peer.pin]]);
@@ -173,7 +179,7 @@ try {
   };
   const preview = await home.action('creator-preview', request);
   assert.equal(preview.state, 'review', JSON.stringify(preview));
-  const batch = values.team ? await launchReviewTeam(home, active, preview.preview.payload, request.cases) : null;
+  const batch = values.team ? await launchReviewTeam(home, active, preview.preview, request.cases) : null;
   const launched = batch ? { id: batch.jobs[0].missionId } : await home.action('creator-launch', { preview: preview.preview });
   const stage = await waitFor(async () => {
     const view = stationHistory(home.op, launched.id)[0];

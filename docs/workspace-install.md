@@ -70,6 +70,8 @@ In Missions, add jobs from approved Dots, set their estimates and dependencies, 
 
 For automation, prepare a JSON object with a `jobs` array and optional `name`. Each job has `id`, positive `estimatedMs`, an optional `after` array of job IDs, and a normal portable-agent `request` with `kind: "agent"`, typed package inputs and an optional protection choice.
 
+Start the Station before previewing a batch that uses local applications or models. The CLI reads the running Station's signed offers, including its loaded models and available capacity. A Creator build job can also include `creatorPreview` set to the signed `preview` returned by `creator-preview`. Use the same Creator package, `spec`, protection and budget in the job request. After the batch finishes, use `creator-review --id CHILD_MISSION_ID` and approve the exact artifact with `creator-install`.
+
 ```sh
 superagent batch-preview --state-dir STATE --file jobs.json --out review.json
 superagent batch-launch --state-dir STATE --file jobs.json --approval review.json

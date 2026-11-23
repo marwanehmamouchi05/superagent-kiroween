@@ -101,7 +101,8 @@ function inspectRun(op, batch, job) {
   cache.delete(job.missionId);
   const saved = readSlot(openSlot(op, 'runs', job.missionId, op.config().folder), 'run');
   if (!same(saved.workspace?.batch ?? null, assignment(batch, job)) || saved.kind !== 'agent' ||
-      !same(saved.input, job.request.input) || saved.protected !== job.request.protected) {
+      !same(saved.workspace?.creator ?? null, job.creator ?? null) || !same(saved.input, job.request.input) ||
+      saved.protected !== job.request.protected) {
     fail('BATCH_RECORD', 'A reserved mission ID belongs to another operation.');
   }
   const view = operatorHistory(op, job.missionId).find(({ slot }) => slot === 'runs');
@@ -278,7 +279,8 @@ export async function advanceWorkspaceBatches(op) {
         }
         for (const id of state.ready) {
           const job = batch.jobs.find((item) => item.id === id);
-          queueRun(op, config, job.request, job.missionId, undefined, { batch: assignment(batch, job) });
+          queueRun(op, config, job.request, job.missionId, undefined, { batch: assignment(batch, job),
+            ...(job.creator ? { creator: job.creator } : {}) });
           reserved.push({ batch: batch.id, ...job.placement });
         }
       } catch (error) {

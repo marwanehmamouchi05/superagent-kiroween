@@ -167,18 +167,22 @@ async function recommendations(op, data, runtime) {
       stations: stations ?? null }, preview };
 }
 
-function launchCreator(op, config, data) {
-  const record = data.preview;
+export function approvedCreatorLaunch(op, record) {
   if (!op.identity.verifies(record) || record.payload.type !== 'creator-preview' || record.payload.format !== 1 ||
       record.payload.station !== op.pin || record.payload.expiresAt <= Date.now()) {
     throw creatorError('Preview this build again and approve the current signed preview.', 'CREATOR_PREVIEW');
   }
   const preview = record.payload;
   const { model } = JSON.parse(preview.spec);
-  const run = queueRun(op, config, { kind: 'agent', protected: preview.protected,
+  const request = { kind: 'agent', protected: preview.protected,
     input: { ref: preview.ref, project: CREATOR_PROJECT, operation: 'build', input: { spec: preview.spec }, initialState: { phase: 0 },
-      budget: { turns: 4, ...(model ? { modelCalls: 1, inputTokens: 1500, outputTokens: 512 } : {}) } } }, preview.launchId,
-    undefined, { creator: { preview: recordDigest(record) } });
+      budget: { turns: 4, ...(model ? { modelCalls: 1, inputTokens: 1500, outputTokens: 512 } : {}) } } };
+  return { preview, request, digest: recordDigest(record) };
+}
+
+function launchCreator(op, config, data) {
+  const { preview, request, digest } = approvedCreatorLaunch(op, data.preview);
+  const run = queueRun(op, config, request, preview.launchId, undefined, { creator: { preview: digest } });
   if (run.input?.input?.spec !== preview.spec) throw creatorError('The mission ID was already used for another build.');
   return { id: run.id, agentId: run.agentId, state: 'queued' };
 }

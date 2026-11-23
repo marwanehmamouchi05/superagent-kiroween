@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { keysAre } from '../backup-records.js';
+import { approvedCreatorLaunch } from '../creator/operator.js';
 import { recordDigest } from '../custody.js';
 import { configuredMission } from '../operator-store.js';
-import { isId, isSlug, jsonBytes, platformError } from '../platform/contracts.js';
+import { isId, isSlug, jsonBytes, platformError, same } from '../platform/contracts.js';
 import { MAX_BATCH_JOBS, scheduleStationBatch } from '../platform/batch-schedule.js';
 import { collectPlatformOffers } from '../platform/peers.js';
 import { installedPackage, resourceMatch } from '../platform/store.js';
@@ -10,6 +11,7 @@ import { installedPackage, resourceMatch } from '../platform/store.js';
 function validateJob(job) {
   const request = job?.request;
   return keysAre(job, ['id', 'request', 'estimatedMs', ...(job?.after !== undefined ? ['after'] : []),
+    ...(job?.creatorPreview !== undefined ? ['creatorPreview'] : []),
     ...(job?.deadlineMs !== undefined ? ['deadlineMs'] : [])]) && isSlug(job.id) && request?.kind === 'agent' &&
     keysAre(request, ['kind', 'input', ...(request.protected !== undefined ? ['protected'] : [])]) &&
     (request.protected === undefined || typeof request.protected === 'boolean') &&
@@ -28,11 +30,16 @@ export function batchInputDigest(data) {
 
 export function prepareBatchJobs(op, config, data) {
   const inputDigest = batchInputDigest(data);
-  const jobs = data.jobs.map(({ id, after = [], estimatedMs, deadlineMs, request }) => {
+  const jobs = data.jobs.map(({ id, after = [], estimatedMs, deadlineMs, request, creatorPreview }) => {
     const { input } = configuredMission(op, config, request);
+    const protectedRun = request.protected === true;
+    const creator = creatorPreview === undefined ? null : approvedCreatorLaunch(op, creatorPreview);
+    if (creator && (creator.request.protected !== protectedRun || !same(configuredMission(op, config, creator.request).input, input))) {
+      throw platformError('BATCH_APPROVAL', 'The job must match the reviewed Creator inputs, budget and protection.');
+    }
     return { id, after, estimatedMs, deadlineMs: deadlineMs ?? input.budget.seconds * 1000, request: {
-      kind: 'agent', input, protected: request.protected === true,
-    } };
+      kind: 'agent', input, protected: protectedRun,
+    }, ...(creator ? { creator: { preview: creator.digest } } : {}) };
   });
   const recoveryDigest = jobs.some(({ request }) => request.protected) ? recordDigest(config.recovery) : null;
   return { name: data.name?.trim() ?? 'Agent batch', jobs, inputDigest, recoveryDigest };
