@@ -1,0 +1,205 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { verifySignedRecord } from '../bridge-crypto.js';
+import { configuredMission, editOperator, openOperator, queueRun } from '../operator-store.js';
+import { procedure, saveProcedure } from '../operator-procedures.js';
+import { isSlug } from '../platform/contracts.js';
+import { installedPackage } from '../platform/store.js';
+import { StationError, writeAtomic } from '../station.js';
+import { withStationLock } from '../station-lock.js';
+
+const limit = 1024 * 1024;
+const projectDirectory = (op) => path.join(op.storage, 'projects');
+const fail = (message) => { throw new StationError('WORKSPACE', message); };
+
+function checkedId(id) {
+  if (!isSlug(id) || Object.hasOwn(Object.prototype, id)) fail('Use a lowercase project or Dot ID.');
+  return id;
+}
+
+function projectFile(op, id) {
+  return path.join(projectDirectory(op), checkedId(id) + '.json');
+}
+
+function readProject(op, id) {
+  const file = projectFile(op, id);
+  if (!fs.existsSync(file)) fail('Open an existing project first.');
+  if (fs.statSync(file).size > limit) fail('The project record exceeds the local storage limit.');
+  let record;
+  try { record = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch { fail('The project record could not be read.'); }
+  if (!op.identity.verifies(record) || record.payload.id !== id || record.payload.format !== 1) {
+    fail('The project record signature or format is invalid.');
+  }
+  return record.payload;
+}
+
+function persistProject(op, file, project, exclusive = false) {
+  const signed = JSON.stringify(op.identity.sign(project));
+  if (Buffer.byteLength(signed) > limit) fail('This project exceeds the local context storage limit.');
+  fs.mkdirSync(projectDirectory(op), { recursive: true, mode: 0o700 });
+  writeAtomic(file, signed, 0o600, { exclusive });
+}
+
+export function workspaceSummary(op, config = op.config()) {
+  const dir = projectDirectory(op);
+  const projects = fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true })
+    .filter((item) => item.isFile() && item.name.endsWith('.json') && isSlug(item.name.slice(0, -5)))
+    .map((item) => {
+      const { id, title, revision } = readProject(op, item.name.slice(0, -5));
+      return { id, title, revision };
+    }) : [];
+  const dots = Object.keys(config.dots ?? {}).flatMap((id) => {
+    const revisions = config.procedures?.[id] ?? [];
+    return [...revisions].reverse().map(({ title, revision, request, event }) => ({
+      id, title, revision, request, event, dotId: config.dots[id].dotId,
+    }));
+  });
+  return { projects, dots };
+}
+
+function signedPreview(op, kind, data) {
+  return op.identity.sign({ format: 1, kind, ...data });
+}
+
+function approvedPreview(op, kind, record) {
+  const value = verifySignedRecord(record, op.identity.publicKey);
+  if (value.format !== 1 || value.kind !== kind) fail('Approve the current preview of this operation.');
+  return value;
+}
+
+async function projectAction(op, action, data) {
+  const context = await import('./context.js');
+  if (action === 'project-create') {
+    const file = projectFile(op, data.id);
+    return withStationLock(file, () => {
+      if (fs.existsSync(file)) fail('A project already uses that ID.');
+      const project = context.createProject({ id: data.id, title: data.title });
+      persistProject(op, file, project, true);
+      return project;
+    });
+  }
+  if (action === 'intent-approve') {
+    const preview = approvedPreview(op, 'workspace-intent', data.preview);
+    const file = projectFile(op, preview.projectId);
+    return withStationLock(file, () => {
+      const project = readProject(op, preview.projectId);
+      const update = context.recordProjectEntry(project, {
+        expectedRevision: preview.baseRevision,
+        entry: {
+          id: preview.entryId, kind: 'intent', text: preview.brief.objective.slice(0, context.LIMITS.textLength), brief: preview.brief,
+          source: { kind: 'owner', ref: op.pin }, scope: { kind: 'project' },
+          ...(preview.supersedes ? { supersedes: preview.supersedes } : {}),
+        },
+      });
+      persistProject(op, file, update.project);
+      return update.entry;
+    });
+  }
+  const project = readProject(op, data.projectId);
+  if (action === 'project-read') return project;
+  if (action === 'project-context') return context.retrieveProjectContext(project, data.selection);
+  if (action === 'project-handoff') {
+    const handoff = context.prepareProjectHandoff(project, data.selection);
+    return { ...handoff, record: signedPreview(op, 'workspace-handoff', { handoff }) };
+  }
+  if (action === 'project-continue') {
+    const { handoff } = approvedPreview(op, 'workspace-handoff', data.record);
+    if (handoff.projectId !== project.id) fail('Open the project that owns this continuation.');
+    const sessionId = 'session-' + randomUUID();
+    const file = projectFile(op, project.id);
+    return withStationLock(file, () => {
+      const update = context.recordProjectEntry(readProject(op, project.id), {
+        expectedRevision: handoff.revision,
+        entry: { id: sessionId, kind: 'task', text: handoff.task, source: { kind: 'owner', ref: op.pin },
+          scope: { kind: 'project' }, links: [handoff.intent.id] },
+      });
+      persistProject(op, file, update.project);
+      return { sessionId, intentId: handoff.intent.id, projectId: project.id, fromRevision: handoff.revision, task: handoff.task };
+    });
+  }
+  if (action === 'intent-preview') {
+    const brief = context.draftIntent(data.intent);
+    if (data.supersedes && !project.entries.some(({ id, kind }) => kind === 'intent' && id === data.supersedes)) {
+      fail('Choose an existing approved intent revision to correct.');
+    }
+    return signedPreview(op, 'workspace-intent', {
+      projectId: project.id, baseRevision: project.revision, entryId: 'intent-' + randomUUID(),
+      brief, supersedes: data.supersedes ?? null,
+    });
+  }
+  if (action !== 'project-entry') fail('Choose a workspace project operation.');
+  if (data.entry?.kind === 'intent') fail('Review and approve an intent preview before storing it.');
+  const file = projectFile(op, project.id);
+  return withStationLock(file, () => {
+    const update = context.recordProjectEntry(readProject(op, project.id), {
+      expectedRevision: data.expectedRevision,
+      entry: { ...data.entry, source: { kind: 'owner', ref: op.pin } },
+    });
+    persistProject(op, file, update.project);
+    return update.entry;
+  });
+}
+
+export async function workspaceAction(root, action, data) {
+  const op = openOperator(root);
+  if (action === 'workspace-list') return workspaceSummary(op);
+  if (action.startsWith('project-') || action.startsWith('intent-')) {
+    try { return await projectAction(op, action, data); }
+    catch (error) {
+      if (error instanceof StationError) throw error;
+      throw new StationError(error.code === 'REVISION_CONFLICT' ? 'STALE' : 'WORKSPACE', error.message);
+    }
+  }
+  if (action === 'dot-preview') {
+    const id = checkedId(data.id);
+    const config = op.config();
+    if (Object.hasOwn(config.procedures ?? {}, id) && !Object.hasOwn(config.dots ?? {}, id)) {
+      fail('This ID already belongs to a saved procedure.');
+    }
+    if (data.request?.kind !== 'agent') fail('Choose an installed agent package for this Dot.');
+    const request = configuredMission(op, config, data.request);
+    const { manifest } = installedPackage(op, request.input.ref);
+    const copy = { ...config };
+    const definition = saveProcedure(copy, {
+      id, title: data.title, revision: data.revision,
+      request: { ...request, protected: data.request.protected === true }, event: data.event,
+    });
+    const { output } = manifest.operations[request.input.operation];
+    return signedPreview(op, 'workspace-dot', { definition, access: {
+      host: manifest.hosts, commands: Object.keys(manifest.commands),
+      delegates: Object.keys(manifest.delegates), output, budget: request.input.budget,
+    } });
+  }
+  if (action === 'dot-approve') {
+    const { definition } = approvedPreview(op, 'workspace-dot', data.preview);
+    return editOperator(root, (station, config) => {
+      if (Object.hasOwn(config.procedures ?? {}, definition.id) && !Object.hasOwn(config.dots ?? {}, definition.id)) {
+        fail('This ID already belongs to a saved procedure.');
+      }
+      configuredMission(station, config, definition.request);
+      const approved = saveProcedure(config, { ...definition, revision: definition.revision - 1 });
+      const dotId = config.dots?.[approved.id]?.dotId ?? randomUUID();
+      config.dots = { ...config.dots, [approved.id]: { dotId } };
+      return { ...approved, dotId };
+    });
+  }
+  if (action === 'dot-launch') {
+    return editOperator(root, (station, config) => {
+      if (!Object.hasOwn(config.dots ?? {}, data.id)) fail('Approve this Dot before launching it.');
+      if (!Number.isSafeInteger(data.revision)) fail('Choose an approved Dot revision.');
+      const approved = procedure(config, data.id, data.revision);
+      let intent;
+      if (data.intentId) {
+        const project = readProject(station, approved.request.input.project);
+        intent = project.entries.find(({ id, kind }) => kind === 'intent' && id === data.intentId);
+        if (!intent || intent.brief.mode !== 'build') fail('Approve a build intent before linking this product run.');
+      }
+      return queueRun(station, config, approved.request, undefined, undefined, {
+        dotId: config.dots[data.id].dotId, dot: data.id, revision: approved.revision, ...(intent ? { intent } : {}),
+      });
+    });
+  }
+  fail('Choose a supported workspace action.');
+}

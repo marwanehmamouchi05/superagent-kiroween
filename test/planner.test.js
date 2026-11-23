@@ -175,12 +175,12 @@ async function protect(work, owner, active, standby, { reject, leaseSeconds = 4 
 }
 
 async function waitFor(check, label, ms = 26000) {
-  const deadline = Date.now() + ms;
+  const deadline = performance.now() + ms;
   do {
     const value = check();
     if (value) return value;
     await delay(100);
-  } while (Date.now() < deadline);
+  } while (performance.now() < deadline);
   assert.fail('Timed out waiting for ' + label);
 }
 
@@ -407,6 +407,64 @@ test('a lost Lighthouse connection after a native write defers takeover and reco
   assert.equal(record.payload.run.journal.filter(({ receipt }) => receipt.payload.key === operationId).length, 1);
   const verified = verifyRun(record, { stations: [owner.op.pin, active.op.pin, standby.op.pin], lighthouses: [lighthouse.pin] });
   assert.equal(verified.recoveryHops, 1);
+  assert.equal(verified.metrics.modelCalls, 0);
+});
+
+test('an expired Visa reconciles the original committed native write and returns the checkpoint', { timeout: 30000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const work = lab(t);
+  const owner = work.node('Owner', { app: false });
+  let isolated = false;
+  let operationId;
+  const active = work.node('Active', { afterWrite: ({ key }) => { isolated = true; operationId = key; } });
+  const standby = work.node('Standby');
+  const lighthouse = await protect(work, owner, active, standby, {
+    leaseSeconds: 3, reject: (caller) => isolated && caller === active.op.identity.publicKeyB64,
+  });
+  const pkg = artifact();
+  for (const node of [owner, active, standby]) await install(node, pkg);
+  await approve(active, pkg, { owners: [owner.op.pin, active.op.pin] });
+  await approve(standby, pkg, { owners: [owner.op.pin, standby.op.pin], allow: ['fallback'] });
+  const queued = await owner.action('launch', mission(pkg, true));
+  const saved = await waitFor(() => {
+    const visit = stationVisits(active.op).find(({ capability }) => capability.missionId === queued.id);
+    if (!visit) return;
+    const directory = path.join(active.state, 'operator', 'visits', visit.id);
+    const file = path.join(directory, 'operator-native-write.json');
+    return fs.existsSync(file) && { directory, proof: JSON.parse(fs.readFileSync(file, 'utf8')).payload };
+  }, 'durable proof after the real application commit');
+  const visa = await waitFor(() => stationHistory(owner.op, queued.id)[0]?.visas?.at(-1)?.payload, 'the original Visa');
+  assert.equal(saved.proof.key, operationId);
+  assert.deepEqual(active.calls, ['stage']);
+  assert.equal(active.host.snapshot(project).data.count, 1);
+  await owner.stop();
+  t.mock.timers.setTime(Date.parse(visa.expiresAt) + 5);
+  isolated = false;
+  await waitFor(() => {
+    const file = path.join(saved.directory, 'checkpoint.json');
+    return fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).capability?.platform?.journal
+      .some(({ receipt }) => receipt.payload.key === operationId);
+  }, 'the committed write in the recovered checkpoint');
+  await active.stop();
+  t.mock.timers.setTime(Date.parse(visa.expiresAt) + 7000);
+  await standby.action('retry', { slot: 'standbys', id: queued.id });
+  const result = await waitFor(() => {
+    const current = stationHistory(standby.op, queued.id)[0];
+    return current?.state === 'completed' && current;
+  }, 'completion after Visa expiry', 9000).catch((error) => {
+    const summary = (node) => stationHistory(node.op, queued.id).map(({ state, error, attempts }) => ({ state, error, attempts }));
+    const visits = [active, standby].map((node) => stationVisits(node.op).map(({ state, error, retirement }) => ({
+      state, error, retired: Boolean(retirement),
+    })));
+    throw new Error(JSON.stringify({ owner: summary(owner), standby: summary(standby), visits }), { cause: error });
+  });
+  assert.equal(result.agentId, queued.agentId);
+  assert.equal(result.id, queued.id);
+  assert.deepEqual(active.calls, ['stage']);
+  assert.equal(standby.host.snapshot(project).data.count, 1);
+  const record = exportRun(standby.op, queued.id);
+  assert.equal(record.payload.run.journal.filter(({ receipt }) => receipt.payload.key === operationId).length, 1);
+  const verified = verifyRun(record, { stations: [owner.op.pin, active.op.pin, standby.op.pin], lighthouses: [lighthouse.pin] });
   assert.equal(verified.metrics.modelCalls, 0);
 });
 

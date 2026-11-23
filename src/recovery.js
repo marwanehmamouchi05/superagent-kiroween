@@ -224,6 +224,7 @@ export async function connectRecovery(station, passport, initial) {
   const action = (op, data) => call(op, { ...authorityView, epoch: view.epoch, revision: view.revision, ...data });
   return {
     checkpoint: local,
+    ticket: view.ticket,
     version: { epoch: view.epoch, revision: view.revision, depth: visitDepth(view.trip) },
     async work(cp, label, kind, perform, { checkpoint: checkpointWork = true } = {}) {
       const id = recordDigest([cp.missionId, cp.nextStep, label]);
@@ -233,7 +234,7 @@ export async function connectRecovery(station, passport, initial) {
       }
       let result;
       try {
-        station.recoveryWork = { id, kind };
+        station.recoveryWork = { id, kind, authorization: view.authorization };
         result = await perform();
       } catch (error) {
         if (kind === 'compute') await action('finish', { id }).catch(() => {});
@@ -263,6 +264,23 @@ export async function connectRecovery(station, passport, initial) {
       return saved;
     },
   };
+}
+
+export async function reconcileEffectCheckpoint(station, passport, checkpoint, authorization) {
+  const proof = authorization?.payload;
+  if (proof?.kind !== 'effect' || proof.writer !== station.publicKeyB64 ||
+      proof.passport !== recordDigest(signedPassport(station))) {
+    throw new StationError('RECOVERY', 'Supply the original Lighthouse authorization for the committed write.');
+  }
+  const snapshot = sealCheckpoint(station, passport, checkpoint, proof.visitorBox);
+  writeAtomic(station.file(PENDING_RESULT), JSON.stringify(station.sign({
+    type: 'recovery-result', passport: proof.passport, authorization, snapshot,
+  })), 0o600);
+  const result = await sendSavedResult(station, passport);
+  if (result.status !== 'committed' || result.retired) throw new StationError('FENCED', 'The recovered write is not current.');
+  const saved = station.writeCheckpoint(checkpoint);
+  rememberSnapshot(station, { snapshot }, saved, proof.passport);
+  return saved;
 }
 
 export async function pulseRecovery(station) {

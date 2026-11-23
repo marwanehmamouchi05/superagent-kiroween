@@ -291,7 +291,7 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
       if (backup || operator) {
         const handler = backup ? station.backup : station.operator;
         const actions = backup ? ['discover', 'negotiate'] : ['discover', 'negotiate', 'standby', 'status', 'cancel-visit', 'cancel-run', 'retry-run',
-          'platform-discover', 'platform-package', 'platform-work', 'platform-work-status'];
+          'platform-discover', 'platform-package', 'platform-work', 'platform-work-status', 'platform-features'];
         if (!handler || !actions.includes(message.action) ||
             typeof message.project !== 'string' || message.project.length > 64) {
           return unsigned(404, 'backup capability unavailable');

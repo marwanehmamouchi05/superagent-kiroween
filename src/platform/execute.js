@@ -5,7 +5,7 @@ import { recordDigest } from '../custody.js';
 import { lighthouseRequest } from '../lighthouse-wire.js';
 import { requestOperator } from '../operator-peer.js';
 import { readSlot, saveSlot } from '../operator-store.js';
-import { pulseRecovery } from '../recovery.js';
+import { connectRecovery, pulseRecovery, reconcileEffectCheckpoint } from '../recovery.js';
 import { publicKeyFromWire } from '../station.js';
 import { localTravel, requireVisa } from '../travel.js';
 import { applicationFor, plannerContext, plannerPauses, validateAction } from './actions.js';
@@ -23,8 +23,10 @@ function at() {
   return new Date().toISOString();
 }
 
-function budget(request, progress, bytes = 0) {
-  if (Date.now() >= Date.parse(progress.startedAt) + request.budget.seconds * 1000) {
+const nativeProofLabel = 'operator-native-write';
+
+function budget(request, progress, bytes = 0, { reconciliation = false } = {}) {
+  if (!reconciliation && Date.now() >= Date.parse(progress.startedAt) + request.budget.seconds * 1000) {
     throw platformError('AGENT_BUDGET', 'The mission reached its deadline. Start a new run with an approved time budget.');
   }
   if (progress.transferBytes + bytes > request.budget.transferBytes) throw platformError('AGENT_BUDGET', 'The approved package and delegation transfer budget was exhausted.');
@@ -147,11 +149,13 @@ async function invokeModel(op, action, scope, request, progress, key) {
     return { modelCalls: usage.modelCalls + turn.modelCalls, inputTokens: usage.inputTokens + turn.inputTokens,
       outputTokens: usage.outputTokens + turn.outputTokens };
   }, { modelCalls: 0, inputTokens: 0, outputTokens: 0 });
-  const inputTokens = await provider.countTokens(action.prompt);
   const available = request.budget.outputTokens - already.outputTokens;
-  if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || already.modelCalls >= request.budget.modelCalls ||
-      already.inputTokens + inputTokens > request.budget.inputTokens || available < 1) {
+  if (already.modelCalls >= request.budget.modelCalls || already.inputTokens >= request.budget.inputTokens || available < 1) {
     throw platformError('AGENT_BUDGET', 'The approved model call or token budget was exhausted.');
+  }
+  const inputTokens = await provider.countTokens(action.prompt);
+  if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || already.inputTokens + inputTokens > request.budget.inputTokens) {
+    throw platformError('AGENT_BUDGET', 'The submitted prompt exceeds the remaining approved token budget.');
   }
   const result = await provider.invoke({ key, prompt: action.prompt, maxOutputTokens: available });
   if (!keysAre(result, ['output', 'inputTokens', 'outputTokens', 'paidInputTokens', 'paidOutputTokens', ...(result?.telemetry ? ['telemetry'] : [])]) ||
@@ -165,7 +169,7 @@ async function invokeModel(op, action, scope, request, progress, key) {
   return result;
 }
 
-async function step(op, station, context, state, pkg, policy, scope, permit, local) {
+async function step(op, station, context, state, pkg, policy, scope, permit, local, sender) {
   const cp = context.checkpoint;
   const request = state.mission.input;
   const progress = state.platform;
@@ -219,6 +223,12 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
     if (action.type === 'pause') {
       const reason = action.reason === 'scope' && unavailable.length ? 'worker-unavailable' : action.reason;
       if (local) throw platformError('PLAN_BLOCKED', plannerPauses.get(reason));
+      const peer = op.config().peers.find(({ pin }) => pin === sender);
+      const advertised = peer && await requestOperator(op, peer, 'platform-features').catch(() => null);
+      if (!advertised?.features?.includes('signed-planner-pause-v1')) {
+        saveSlot(station, 'operator-legacy-pause', { permit: authority, reason, turn: progress.turn });
+        return;
+      }
       const paused = route(station, context, 'planner-paused', { permit: authority, turn: progress.turn, reason });
       verifyVisitPause(paused.payload, permit, progress.turn);
       return commitPlatform(context, state, { ...progress, routes: [...progress.routes, paused] }, 'pause-' + authority);
@@ -255,6 +265,7 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
     let snapshot = progress.project;
     let output;
     let extraBytes = 0;
+    let completedAt;
     const name = action.name ?? (action.type === 'infer' ? scope.model : request.operation);
     const started = performance.now();
     if (action.type === 'command') {
@@ -264,6 +275,24 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
       output = validateValue(manifest.commands[action.name].output, result.output, 'native command result');
       if (scope.snapshots) {
         snapshot = result.snapshot;
+        if (!local && kind === 'effect' && context.passport.recovery && typeof host.receipt === 'function') {
+          const localReceipt = host.receipt(request.project, key);
+          const authorization = station.recoveryWork?.authorization;
+          const previous = station.has(nativeProofLabel + '.json') && readSlot(station, nativeProofLabel);
+          if (localReceipt && authorization) {
+            if (previous?.key === key) {
+              if (previous.receipt !== recordDigest(localReceipt) || previous.permit !== recordDigest(permit)) {
+                throw platformError('UNCERTAIN', 'The stored native write proof does not match its receipt and original Visa.');
+              }
+              snapshot = previous.snapshot;
+              completedAt = previous.completedAt;
+            } else {
+              completedAt = at();
+              saveSlot(station, nativeProofLabel, { key, permit: recordDigest(permit), receipt: recordDigest(localReceipt),
+                snapshot, completedAt, authorization });
+            }
+          }
+        }
         extraBytes = await backupProject(host, station, context, request.project, snapshot, progress.project,
           (bytes) => budget(request, progress, bytes));
       }
@@ -288,7 +317,7 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
     const receipt = station.sign({ type: 'platform-turn', ...envelopeFor(station, context, progress, scope, permit),
       kind: action.type, name, key, inputDigest: recordDigest(action.input ?? action.prompt ?? null),
       outputDigest: recordDigest(output), stateDigest: recordDigest(action.state), checkpoint: snapshot ? recordDigest(snapshot) : null,
-      usage, completedAt: at() });
+      usage, completedAt: completedAt ?? at() });
     const routes = work ? [...progress.routes, route(station, context, 'delegate', { target: delegate.target,
       reason: 'The approved resident worker has the declared operation and project', order: work.order.payload.id })] : progress.routes;
     const next = { ...progress, pending: null, turn: progress.turn + 1, state: action.state, project: snapshot, routes,
@@ -299,6 +328,67 @@ async function step(op, station, context, state, pkg, policy, scope, permit, loc
     requireProgress(next, request);
     return { ...cp, capability: { ...state, platform: next } };
   }, { kind });
+}
+
+export async function reconcilePortableWrite(op, station, meta) {
+  const passport = station.loadPassport();
+  if (!passport.recovery || !station.has(nativeProofLabel + '.json')) return;
+  station.assertNotDeparted();
+  const managed = await connectRecovery(station, passport, station.requireCheckpoint(passport));
+  const cp = managed.checkpoint;
+  const state = cp.capability;
+  const progress = state.platform;
+  const pending = progress.pending;
+  const saved = readSlot(station, nativeProofLabel);
+  if (saved.key !== pending?.key || pending.action.type !== 'command') return;
+  const visaRecord = state.pending.visa;
+  const visa = requireVisa(visaRecord, station.publicKey, { allowExpired: true });
+  const travel = localTravel(station);
+  const passportDigest = recordDigest(travel.passport);
+  const expectedTicket = recordDigest([cp.missionId, cp.nextStep, 'agent-execute-' + pending.key]);
+  const auth = saved.authorization?.payload;
+  const request = state.mission.input;
+  if (managed.ticket?.id !== expectedTicket || managed.ticket.kind !== 'effect' ||
+      auth?.id !== expectedTicket || auth.kind !== 'effect' || auth.writer !== station.publicKeyB64 ||
+      auth.passport !== passportDigest || auth.epoch !== managed.version.epoch || auth.revision !== managed.version.revision ||
+      visa.capability.missionId !== cp.missionId || visa.capability.passport !== passportDigest ||
+      saved.permit !== recordDigest(visaRecord) ||
+      !(Date.parse(saved.completedAt) >= Date.parse(progress.startedAt) && Date.parse(saved.completedAt) < Date.parse(visa.expiresAt)) ||
+      pending.key !== commandId(cp.missionId, passportDigest, progress.turn, 'command')) {
+    throw platformError('UNCERTAIN', 'The committed native write has no matching proof under the original Visa and Lighthouse ticket.');
+  }
+  const policy = requirePolicy(op, op.config(), request, meta.owner, meta.sender);
+  const { manifest } = checkPackagePolicy(installedPackage(op, request.ref), policy);
+  const scope = checkedTerms(visa.capability.input, policy, request);
+  const action = validateAction(pending.action, manifest, request.operation, scope);
+  const spec = manifest.commands[action.name];
+  if (!scope.snapshots || spec.mode !== 'write') throw platformError('APPROVAL_REQUIRED', 'Restore the approved write and checkpoint scope to proceed.');
+  const host = applicationFor(op, manifest, request.project, scope);
+  const native = host?.receipt?.(request.project, pending.key);
+  const actor = { agentId: cp.agentId, missionId: cp.missionId, packageDigest: request.ref.digest };
+  const inputDigest = recordDigest(action.input);
+  if (!native || native.key !== pending.key || native.command !== action.name || native.inputDigest !== inputDigest ||
+      !same(native.actor, actor) || saved.receipt !== recordDigest(native)) {
+    throw platformError('UNCERTAIN', 'Bring the matching durable application receipt back online before recovery can continue.');
+  }
+  const output = validateValue(spec.output, native.output, 'recovered native command result');
+  const context = { passport, passportDigest, checkpoint: cp };
+  const extraBytes = await backupProject(host, station, context, request.project, saved.snapshot, progress.project,
+    (count) => budget(request, progress, count, { reconciliation: true }), { recoveryOperation: saved.authorization });
+  const receipt = station.sign({
+    type: 'platform-turn', ...envelopeFor(station, context, progress, scope, visaRecord),
+    kind: 'command', name: action.name, key: pending.key, inputDigest,
+    outputDigest: recordDigest(output), stateDigest: recordDigest(action.state), checkpoint: recordDigest(saved.snapshot),
+    usage: { cpuMicros: pending.cpuMicros, wallMicros: pending.wallMicros, modelCalls: 0, inputTokens: 0,
+      outputTokens: 0, paidInputTokens: 0, paidOutputTokens: 0, cache: null },
+    completedAt: saved.completedAt,
+  });
+  const next = { ...progress, pending: null, turn: progress.turn + 1, state: action.state, project: saved.snapshot,
+    last: { type: 'command', name: action.name, output }, transferBytes: progress.transferBytes + extraBytes,
+    journal: [...progress.journal, { receipt, localGrant: null, work: null }] };
+  verifyJournal(next.journal, request, travel.passport, cp.missionId, state.visas);
+  requireProgress(next, request);
+  await reconcileEffectCheckpoint(station, passport, { ...cp, capability: { ...state, platform: next } }, saved.authorization);
 }
 
 export async function advancePortableVisit(op, station, context, visaRecord, meta) {
@@ -325,7 +415,11 @@ export async function advancePortableVisit(op, station, context, visaRecord, met
     if (context.passport.recovery) await pulseRecovery(station);
     return;
   }
-  await step(op, station, context, state, pkg, policy, scope, visaRecord, false);
+  if (station.has('operator-legacy-pause.json')) {
+    const paused = readSlot(station, 'operator-legacy-pause');
+    if (paused.permit === recordDigest(visaRecord) && paused.turn === progress.turn) return;
+  }
+  await step(op, station, context, state, pkg, policy, scope, visaRecord, false, meta.sender);
 }
 
 export async function advancePortableRun(op, station, context, state) {

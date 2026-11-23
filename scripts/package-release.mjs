@@ -16,6 +16,10 @@ if (packed.status !== 0) throw new Error(packed.stderr || packed.error?.message 
 const [record] = JSON.parse(packed.stdout);
 const files = new Set(record.files.map(({ path }) => path));
 for (const required of [
+  'src/airport-cli.js', 'src/workspace/operator.js', 'src/workspace/context.js', 'operator-console/workspace.js',
+  'src/platform/hierarchy.js', 'src/workspace/maintenance.js',
+  'docs/workspace-install.md',
+  '.kiro/specs/superagent-workspace/requirements.md',
   'src/operator-cli.js', 'src/restore-verifier.js', 'src/mission-definition.js', 'src/run-record.js',
   'operator-console/index.html', 'operator-console/mission-builder.js', 'scripts/operator-demo.mjs',
   'sdk/index.js', 'src/platform/application-host.js', 'src/platform/anthropic.js', 'scripts/platform-demo.mjs', 'scripts/cache-benchmark.mjs',

@@ -3,8 +3,12 @@ export { createDurableApplicationHost } from '../src/platform/durable-applicatio
 export { generateAppIntegration } from '../src/platform/app-integration.js';
 export { composeAgentPackage } from '../src/platform/compose.js';
 export { compileAgentPlan } from '../src/platform/planner.js';
+export { compileHierarchicalPlan } from '../src/platform/hierarchy.js';
 export { migrateAgentState, testAgentPackage } from '../src/platform/package-tools.js';
 export { createAnthropicProvider } from '../src/platform/anthropic.js';
+export { createModelProvider } from '../src/platform/model-provider.js';
+export { scheduleStationBatch } from '../src/platform/batch-schedule.js';
+export { evaluateMaintenance, verifyMaintenanceFinding } from '../src/workspace/maintenance.js';
 export { defaultBudget } from '../src/platform/contracts.js';
 export { signAgentPackage, verifyAgentPackage, validatePackageManifest } from '../src/platform/packages.js';
 export { validateSchema, validateValue } from '../src/platform/schemas.js';

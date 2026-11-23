@@ -118,8 +118,14 @@ function canObserve(ledger, passport, caller) {
 async function projectObjects(identity, storage, record, ledger, standby, { caller, op, data }, now) {
   const passport = record.payload;
   const passportHash = recordDigest(record);
+  const proof = data.recoveryOperation && op !== 'project-get'
+    ? verifySignedRecord(data.recoveryOperation, identity.publicKey) : null;
+  const savingCommittedEffect = proof?.type === 'recovery-operation' && proof.agentId === passport.agentId &&
+    proof.writer === caller && proof.passport === passportHash && proof.epoch === ledger.epoch &&
+    proof.revision === ledger.revision && proof.kind === 'effect' && ledger.ticket?.kind === 'effect' &&
+    ledger.ticket.id === proof.id;
   if (!passport.agentPackage || caller !== ledger.holder || ledger.released ||
-      ledger.leaseUntil <= now || ledger.trip?.status === 'reserved') {
+      (ledger.leaseUntil <= now && !savingCommittedEffect) || ledger.trip?.status === 'reserved') {
     throw new StationError('FENCED', 'only the authorized portable holder may access recovery objects');
   }
   const filename = (digest) => 'project-' + passport.agentId + '-' + digest + '.json';

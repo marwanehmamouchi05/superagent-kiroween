@@ -33,17 +33,18 @@ function keepLease(station, recovery) {
   };
 }
 
-export async function backupProject(host, station, context, project, target, prior, checkBudget) {
+export async function backupProject(host, station, context, project, target, prior, checkBudget, { recoveryOperation } = {}) {
   if (!compact(target) || !context.passport.recovery || recordDigest(target) === recordDigest(prior)) return 0;
   const standby = verifyRecoveryPlan(context.passport);
   const recipient = publicKeyFromWire(standby.box, 'x25519');
   const digests = host.objectsSince(project, target, compact(prior) ? prior : null);
   const renew = keepLease(station, context.passport.recovery);
+  const proof = recoveryOperation ? { recoveryOperation } : {};
   let transferred = 0;
   for (let offset = 0; offset < digests.length; offset += 8) {
-    await renew();
+    if (!recoveryOperation) await renew();
     const group = digests.slice(offset, offset + 8);
-    const { missing } = await objectAccess(station, context, 'project-need', { digests: group });
+    const { missing } = await objectAccess(station, context, 'project-need', { digests: group, ...proof });
     if (!Array.isArray(missing) || missing.some((digest) => !group.includes(digest))) {
       throw platformError('APP_SNAPSHOT', 'Lighthouse requested objects outside the approved project checkpoint');
     }
@@ -59,7 +60,7 @@ export async function backupProject(host, station, context, project, target, pri
       return { digest, capsule };
     });
     checkBudget(transferred);
-    await objectAccess(station, context, 'project-put', { objects });
+    await objectAccess(station, context, 'project-put', { objects, ...proof });
   }
   return transferred;
 }

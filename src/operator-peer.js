@@ -22,7 +22,7 @@ import { openWork } from './work-orders.js';
 import { openSlot, readSlot, saveSlot, slotPath } from './operator-store.js';
 import { AGENT_CAPABILITY } from './platform/contracts.js';
 import { approveIncomingPackage, platformOffer, platformVisaScope, receivePlatformOrder, receivePlatformOrderStatus } from './platform/peers.js';
-import { advancePortableVisit } from './platform/execute.js';
+import { advancePortableVisit, reconcilePortableWrite } from './platform/execute.js';
 
 const OFFER_LIFETIME = 60000;
 
@@ -192,6 +192,7 @@ function cancelVisit(op, { body, config, pin }) {
 
 export async function handleOperatorExchange(op, { action, request }) {
   const auth = authenticate(op, action, request);
+  if (action === 'platform-features') return { status: 'available', features: ['signed-planner-pause-v1'] };
   if (action === 'platform-discover') return { status: 'available', offer: await platformOffer(op, auth.config, auth.pin, auth.body.data) };
   if (action === 'platform-package') return approveIncomingPackage(op, auth);
   if (action === 'platform-work') return receivePlatformOrder(op, auth);
@@ -243,8 +244,10 @@ export async function receiveOperatorCapsule(op, request) {
     throw new StationError('TRANSFER', 'The capsule does not match the reserved route.');
   }
   return withStationLock(slotPath(op, kind, id), () => {
-    let station = openSlot(op, kind, id, op.config().folder);
-    const { folder } = readSlot(station, kind === 'visits' ? 'operator-visit' : 'run');
+    const profile = op.config();
+    let station = openSlot(op, kind, id, profile.folder);
+    const { folder, sender } = readSlot(station, kind === 'visits' ? 'operator-visit' : 'run');
+    if (request.direction === 'visit') peerByPin(profile, sender);
     station = openSlot(op, kind, id, folder);
     return receiveAtStation(station, request);
   });
@@ -297,7 +300,8 @@ export async function advanceCapabilityVisit(op, id) {
       entry.owners.includes(meta.owner) && entry.owners.includes(meta.sender));
     const portable = meta.capability.id === AGENT_CAPABILITY;
     if (!policy && !portable) station.setAdmission('unsafe');
-    if (!returnReason(station, visit)) {
+    const reason = returnReason(station, visit);
+    if (!reason) {
       const context = await openWork(station);
       const cp = context.checkpoint;
       const state = cp.capability;
@@ -340,6 +344,7 @@ export async function advanceCapabilityVisit(op, id) {
         return { ...cp, capability: { ...state, findings: [...state.findings, finding] } };
       });
     }
+    if (portable && reason === 'expired') await reconcilePortableWrite(op, station, meta);
     await returnOverBridge(station, { endpoint: sender.endpoint, pin: sender.pin });
     saveSlot(station, 'operator-finished', { status: 'returned' });
   });

@@ -5,7 +5,7 @@ import { realResolve, StationError } from './station.js';
 
 // Bind a local OS resource for the lifetime of each CLI command. The OS
 // releases it on process exit, including an interrupted run.
-export async function withStationLock(stateDir, operation, { waitMs = 0 } = {}) {
+export async function acquireStationLock(stateDir, { waitMs = 0 } = {}) {
   if (!stateDir) {
     throw new StationError('CONFIG', 'state directory required: pass --state-dir or set SUPERAGENT_STATE_DIR');
   }
@@ -38,9 +38,14 @@ export async function withStationLock(stateDir, operation, { waitMs = 0 } = {}) 
       await delay(35);
     }
   }
+  return () => new Promise((resolve) => server.close(resolve));
+}
+
+export async function withStationLock(stateDir, operation, options) {
+  const release = await acquireStationLock(stateDir, options);
   try {
     return await operation();
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await release();
   }
 }

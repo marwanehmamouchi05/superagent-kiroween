@@ -84,6 +84,13 @@ export function peerRecord(op, endpoint) {
   return { label: cfg.name, pin: op.pin, endpoint: endpointUrl(origin, 'Bridge') };
 }
 
+export function airportStatus(op) {
+  const { name: label, endpoint, peers, recovery } = op.config();
+  const bridge = endpoint ?? (op.identity.has('operator-bridge.txt')
+    ? fs.readFileSync(op.identity.file('operator-bridge.txt'), 'utf8').trim() : null);
+  return { label, pin: op.pin, bridge, peers, recovery };
+}
+
 function known(config, pin) {
   if (!matches(SHA256, pin) || !config.peers.some((peer) => peer.pin === pin)) error('Pair this Station using its verified fingerprint first.');
 }
@@ -128,6 +135,15 @@ export function configureOperator(op, config, action, data) {
     }
     config.peers = [...config.peers.filter((record) => record.pin !== peer.pin), next];
     return next;
+  }
+  if (action === 'unpair') {
+    known(config, data.pin);
+    config.peers = config.peers.filter(({ pin }) => pin !== data.pin);
+    config.standbyOwners = config.standbyOwners.filter((pin) => pin !== data.pin);
+    if (config.recovery && [config.recovery.standby, config.recovery.lighthouse].includes(data.pin)) {
+      config.recovery = null;
+    }
+    return { revoked: data.pin };
   }
   if (action === 'approve') {
     requireCapability(data?.id);
@@ -235,7 +251,7 @@ export function configuredMission(op, config, data) {
   return { kind: data.kind, input: validateMission(data.kind, data.input) };
 }
 
-export function queueRun(op, config, data, id = crypto.randomUUID(), requester) {
+export function queueRun(op, config, data, id = crypto.randomUUID(), requester, workspace) {
   const request = data.procedureId === undefined ? data : procedure(config, data.procedureId, data.revision).request;
   const mission = configuredMission(op, config, request);
   const station = openSlot(op, 'runs', id, config.folder, true);
@@ -244,6 +260,7 @@ export function queueRun(op, config, data, id = crypto.randomUUID(), requester) 
     id, agentId: crypto.randomUUID(), ...mission, folder: config.folder,
     protected: request.protected === true, peers: config.peers, recovery: request.protected ? config.recovery : null,
     ...(requester ? { requester } : {}),
+    ...(workspace ? { workspace } : {}),
     createdAt: new Date().toISOString(),
   };
   saveSlot(station, 'run', run, true);

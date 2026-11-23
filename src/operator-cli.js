@@ -19,19 +19,29 @@ import { exportRecord, readRecord, requireOutput } from './travel.js';
 import { signAgentPackage, verifyAgentPackage } from './platform/packages.js';
 import { packageInventory } from './platform/store.js';
 import { createAnthropicProvider } from './platform/anthropic.js';
+import { createModelProvider } from './platform/model-provider.js';
 import { isSlug } from './platform/contracts.js';
 import { generateAppIntegration } from './platform/app-integration.js';
 import { composeAgentPackage } from './platform/compose.js';
 import { compileAgentPlan } from './platform/planner.js';
+import { compileHierarchicalPlan } from './platform/hierarchy.js';
 import { migrateAgentState, testAgentPackage } from './platform/package-tools.js';
 import { endpointUrl } from './recovery-policy.js';
+import { evaluateMaintenance, verifyMaintenanceFinding } from './workspace/maintenance.js';
 
 const help = `SuperAgent operator
 
   init --name <name> [--folder <absolute-path>]
-  serve [--port <bridge-port>] [--console-port <port>] [--anthropic <provider.json>]
+  serve [--headless] [--port <bridge-port>] [--console-port <port>] [--model-profile <profile.json>]
   identity [--endpoint <advertised-origin>]
+  airport-status
   pair --file <peer.json> --pin <independently-verified-fingerprint>
+  unpair --pin <peer-fingerprint>
+  workspace-list
+  maintenance-evaluate --file <approved-experiment.json> [--out <signed-finding.json>]
+  maintenance-verify --file <signed-finding.json> --pin <independently-verified-fingerprint>
+  project-create | project-read | project-entry | project-context | project-handoff | project-continue --file <request.json>
+  intent-preview | intent-approve | dot-preview | dot-approve | dot-launch --file <request.json>
   approve --file <capability-policy.json>
   standby-allow --file <approved-owner.json>
   recovery --file <standby-and-lighthouse.json>
@@ -51,6 +61,7 @@ const help = `SuperAgent operator
   package-build --file <manifest.json> --source <controller.js> --key <publisher.pem> --out <package.json>
   package-compose --file <workflow.json> --key <publisher.pem> --out <package.json>
   package-plan --file <planner.json> --key <publisher.pem> --out <package.json>
+  package-hierarchy --file <hierarchy.json> --key <publisher.pem> --out <package.json>
   package-inspect --file <package.json> [--pin <publisher-fingerprint>]
   package-test --file <package.json> --example <example.json>
   package-migrate --from <old-package.json> --file <new-package.json> --source <migration.js> --example <old-state.json>
@@ -81,7 +92,8 @@ try {
         'state-dir', 'name', 'folder', 'endpoint', 'port', 'console-port', 'host', 'cert', 'key', 'file', 'pin', 'id', 'slot', 'seconds',
         'plan', 'revision', 'interval', 'out', 'trust', 'source', 'anthropic', 'example', 'from', 'project-dir', 'procedure', 'profile', 'operation',
       ].map((name) => [name, { type: 'string' }])),
-      wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' },
+      wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' }, headless: { type: 'boolean' },
+      'model-profile': { type: 'string', multiple: true },
     },
   });
   const [command] = positionals;
@@ -90,13 +102,15 @@ try {
   if (values.help || !command) process.stdout.write(help);
   else if (positionals.length !== 1) throw new StationError('CONFIG', 'Choose one operator command.');
   else if (command === 'verify-record') print(verifyMissionRecord(readRecord(values.file), readRecord(values.trust)));
+  else if (command === 'maintenance-verify') print(verifyMaintenanceFinding(readRecord(values.file), values.pin));
   else if (command === 'package-key') {
     if (!values.out) throw new StationError('CONFIG', 'Choose a new private publisher key file.');
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     fs.writeFileSync(values.out, privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx', mode: 0o600 });
     print({ publisherPin: keyFingerprint(publicKey), keyFile: path.resolve(values.out) });
-  } else if (['package-build', 'package-compose', 'package-plan'].includes(command)) {
-    const compiler = command === 'package-plan' ? compileAgentPlan : command === 'package-compose' ? composeAgentPackage : null;
+  } else if (['package-build', 'package-compose', 'package-plan', 'package-hierarchy'].includes(command)) {
+    const compiler = { 'package-plan': compileAgentPlan, 'package-compose': composeAgentPackage,
+      'package-hierarchy': compileHierarchicalPlan }[command];
     if ((!compiler && (!values.source || fs.statSync(values.source).size > 48 * 1024)) ||
         !values.key || !values.out || fs.statSync(values.key).size > 4096) {
       throw new StationError('CONFIG', 'Supply a bounded controller file, a private publisher key and an output file.');
@@ -148,21 +162,40 @@ try {
     }));
     print({ stationFingerprint: op.pin, profile: op.config() });
   } else if (command === 'serve') {
-    let models;
+    const models = [];
+    for (const file of values['model-profile'] ?? []) {
+      const profile = readRecord(file);
+      if (!isSlug(profile.id) || Object.hasOwn(profile, 'apiKey')) {
+        throw new StationError('CONFIG', 'Choose a model ID and reference a provider key through an environment variable.');
+      }
+      models.push(createModelProvider(profile, { receiptDir: path.resolve(root, 'operator', 'model-receipts', profile.id) }));
+    }
     if (values.anthropic) {
       const { id, model, system, tools, history, cache } = readRecord(values.anthropic);
       if (!isSlug(id)) throw new StationError('CONFIG', 'Provide a model adapter ID.');
-      models = [createAnthropicProvider({ id, model, system, tools, history, cache,
-        receiptDir: path.resolve(root, 'operator', 'model-receipts', id) })];
+      models.push(createAnthropicProvider({ id, model, system, tools, history, cache,
+        receiptDir: path.resolve(root, 'operator', 'model-receipts', id) }));
     }
     const service = await startOperator(root, {
       host: values.host, port: Number(values.port ?? 23119), consolePort: Number(values['console-port'] ?? 0),
-      cert: values.cert, key: values.key, models,
+      headless: values.headless ?? false, cert: values.cert, key: values.key, models,
     });
-    process.stdout.write(`Bridge ${service.origin}\nConsole ${service.console}/\nPrivate link ${service.op.identity.file('operator-link.txt')}\n`);
+    process.stdout.write(`Bridge ${service.origin}\n`);
+    if (service.console) {
+      process.stdout.write(`Console ${service.console}/\nPrivate link ${service.op.identity.file('operator-link.txt')}\n`);
+    }
     await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
     await service.close();
   } else if (command === 'identity') print(peerRecord(openOperator(root), values.endpoint));
+  else if (command === 'airport-status') print(await operatorAction(root, 'airport-status'));
+  else if (command === 'unpair') print(await operatorAction(root, 'unpair', { pin: values.pin }));
+  else if (command === 'workspace-list') print(await operatorAction(root, command));
+  else if (command === 'maintenance-evaluate') {
+    const finding = await evaluateMaintenance(root, readRecord(values.file));
+    if (values.out) exportRecord(path.resolve(values.out), finding);
+    else print(finding);
+  }
+  else if (/^(project|intent|dot)-/.test(command)) print(await operatorAction(root, command, readRecord(values.file)));
   else if (command === 'goal-preview') {
     const goal = readRecord(values.file);
     let model;

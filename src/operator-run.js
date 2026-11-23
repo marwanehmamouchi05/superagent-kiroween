@@ -391,7 +391,11 @@ export function operatorHistory(op, onlyId) {
         ...(run.plan ? { planVersion: planSummary(run.plan) } : {}),
         ...(run.kind === 'agent' ? { mission: { kind: 'agent', input: { ref: run.input.ref, operation: run.input.operation, project: run.input.project } } } : {}),
       };
-      runs.push({ ...runStatus(station, status), slot: kind });
+      runs.push({ ...runStatus(station, status), slot: kind,
+        ...(run.workspace ? { workspace: { dotId: run.workspace.dotId, dot: run.workspace.dot,
+          revision: run.workspace.revision, ...(run.workspace.intent ? { intentId: run.workspace.intent.id,
+            intentRevision: run.workspace.intent.revision } : {}) } } : {}),
+      });
     }
   }
   return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));

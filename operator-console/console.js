@@ -1,5 +1,6 @@
 import { wireMissionBuilder } from './mission-builder.js';
 import { renderPortable, wirePlatform } from './platform.js';
+import { wireWorkspace } from './workspace.js';
 
 const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
@@ -45,7 +46,7 @@ function button(label, callback, type = 'secondary') {
 async function action(name, data) {
   try {
     const result = await api('/api/action', { action: name, data });
-    if (name === 'launch') selected = result.id;
+    if (['launch', 'dot-launch'].includes(name)) selected = result.id;
     report(name === 'launch' ? 'Mission queued.' : name.endsWith('preview') ? 'Access preview ready.' : 'Station saved the request.');
     await refresh();
     return result;
@@ -112,6 +113,7 @@ function renderRun(run) {
     ['Epoch', run.authorityEpoch ?? 'Local'],
   ];
   if (run.planVersion) pairs.push(['Plan revision', run.planVersion.revision], ['Plan fingerprint', run.planVersion.digest]);
+  if (run.workspace) pairs.push(['Dot revision', run.workspace.dot + ' ' + run.workspace.revision]);
   if (run.pending) pairs.push(['Active Visa', run.pending.visa.payload.capability.id], ['Approved target', run.pending.target]);
   element('run-facts').replaceChildren(...pairs.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   element('run-error').textContent = run.error ? run.error.code + '. ' + run.error.message : '';
@@ -162,7 +164,13 @@ function render(state) {
   updatePlatform(state);
   element('station-name').textContent = state.identity.label;
   element('identity').textContent = JSON.stringify(state.identity, null, 2);
-  setList('peers', state.profile.peers, (peer) => text('li', peer.label + ' · ' + peer.endpoint));
+  setList('peers', state.profile.peers, (peer) => {
+    const row = text('li', peer.label + ' · ' + peer.endpoint);
+    row.append(button('Unpair', () => {
+      if (window.confirm('Revoke trust for ' + peer.label + '?')) void action('unpair', { pin: peer.pin });
+    }));
+    return row;
+  });
   setList('approvals', state.profile.approvals, (grant) => text('li', grant.id + ' · ' + grant.folder));
   setList('schedules', state.profile.schedules, (schedule) => {
     const plan = schedule.plan?.payload;
@@ -210,6 +218,7 @@ async function refresh() {
   updatePending = true;
   try {
     const state = await api('/api/state');
+    updateWorkspace(state);
     const serialized = JSON.stringify(state);
     if (serialized !== lastState) {
       lastState = serialized;
@@ -268,5 +277,6 @@ element('download-record').addEventListener('click', async () => {
 });
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 const updatePlatform = wirePlatform({ action, report, text });
+const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer) });
 void refresh();
 if (bearer) setInterval(refresh, 1300);

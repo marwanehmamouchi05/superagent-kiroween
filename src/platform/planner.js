@@ -15,7 +15,7 @@ function requiredField(schema, key) {
   return schema.properties[key];
 }
 
-export function compileAgentPlan(definition) {
+export function compilePlannerCore(definition) {
   if (!keysAre(definition, ['manifest', 'operation', 'facts', 'slots', 'actions', 'goal', 'output', 'costLimit']) ||
       !boundedJson(definition, 32768)) fail('Provide a bounded planner definition with a manifest, action model and goal.');
   const { manifest, operation, facts, slots, actions, goal, output, costLimit } = definition;
@@ -77,7 +77,8 @@ export function compileAgentPlan(definition) {
   const clearHost = Object.fromEntries([...hostFacts, ...hostSlots.map(slotAtom)].map((key) => [key, null]));
   const ids = new Set();
   const models = actions.map((action) => {
-    if (!keysAre(action, ['id', 'type', 'name', 'cost', 'requires', 'input', 'observe', 'save']) ||
+    if (!keysAre(action, ['id', 'type', 'name', 'cost', 'requires', 'input', 'observe', 'save',
+      ...(action?.invalidates === undefined ? [] : ['invalidates'])]) ||
         !isSlug(action.id) || action.id === 'prototype' || Object.hasOwn(Object.prototype, action.id) || ids.has(action.id) ||
         !['command', 'delegate'].includes(action.type) || !isSlug(action.name) || !boundedInt(action.cost, 100)) {
       fail('Use unique action IDs, approved operation names and costs from 1 to 100.');
@@ -90,6 +91,11 @@ export function compileAgentPlan(definition) {
     verifyFacts(action.requires);
     if (!isObject(observe) || !isObject(save) || !Object.keys(observe).length) fail('Verify at least one observation from each action result.');
     const write = spec.mode === 'write';
+    const invalidates = action.invalidates ?? [];
+    if (!Array.isArray(invalidates) || new Set(invalidates).size !== invalidates.length ||
+        invalidates.some((fact) => !write || !Object.hasOwn(facts, fact) || facts[fact] !== 'host')) {
+      fail('Only an approved write can invalidate declared host observations.');
+    }
     const used = '@write/' + id;
     const requires = { ...action.requires, ...verifyBindings(spec.input, input), ...(write ? { [used]: false } : {}) };
     const effects = write ? { ...clearHost, [used]: true } : {};
@@ -106,7 +112,7 @@ export function compileAgentPlan(definition) {
       if (!Object.hasOwn(slots, key) || !same(slots[key].schema, requiredField(spec.output, field))) fail('Save a required result field with the exact slot type.');
       effects[slotAtom(key)] = true;
     }
-    return { id, type, name, cost, requires, input, observe, save, write, used, effects };
+    return { id, type, name, cost, requires, input, observe, save, write, used, effects, invalidates };
   });
   const maxStates = 256;
   const initialFacts = Object.fromEntries(models.filter(({ write }) => write).map(({ used }) => [used, false]));
@@ -115,14 +121,18 @@ export function compileAgentPlan(definition) {
   if (preflight.status !== 'found') fail(preflight.status === 'limit' ? 'Reduce the action model so the planned goal fits the search limit.'
     : 'The expected effects cannot reach the goal from an empty checkpoint within the declared budgets.');
 
-  const plan = { models, target, output, costLimit, maxStates, hostFacts, hostSlots };
+  return { manifest: compiled, plan: { models, target, output, costLimit, maxStates, hostFacts, hostSlots } };
+}
+
+export function compileAgentPlan(definition) {
+  const { manifest, plan } = compilePlannerCore(definition);
   const source = `${findPlan.toString()}\n${planTurn.toString()}\nfunction main(context) { return planTurn(${JSON.stringify(plan)}, context); }`;
   if (Buffer.byteLength(source) > 48 * 1024) fail('Reduce the action model so the signed controller fits 48 KiB.');
-  return { manifest: compiled, source, initialState: {} };
+  return { manifest, source, initialState: {} };
 }
 
 // Embedded in the signed controller. Every fact placed in state comes from the previous signed turn.
-function planTurn(plan, { input, state: saved, last, planning }) {
+export function planTurn(plan, { input, state: saved, last, planning }) {
   const { models, target, output, costLimit, maxStates, hostFacts, hostSlots } = plan;
   const { authority, commands, delegates, turnsLeft } = planning;
   const changed = saved.authority !== authority;
@@ -148,12 +158,26 @@ function planTurn(plan, { input, state: saved, last, planning }) {
     for (const [slot, field] of Object.entries(action.save)) {
       state.slots[slot] = last.output[field];
     }
+    if (matched && action.write && action.invalidates.length) {
+      state.failed = state.failed.filter((id) => {
+        const read = models.find((item) => item.id === id);
+        return !read || !Object.keys(read.observe).some((fact) => action.invalidates.includes(fact));
+      });
+    }
     if (!matched && !changed) state.failed.push(action.id);
   }
   if (changed) forgetHost();
 
   const available = models.filter(({ type, name }) => (type === 'command' ? commands : delegates).includes(name));
-  const usable = available.filter(({ id }) => !state.failed.includes(id) && !state.written.includes(id));
+  const usable = available.flatMap((model) => {
+    if (state.written.includes(model.id)) return [];
+    if (!state.failed.includes(model.id)) return [model];
+    const observed = Object.keys(model.observe);
+    return available.filter((repair) => repair.write && !state.written.includes(repair.id) &&
+      repair.invalidates.some((fact) => observed.includes(fact))).map((repair) => ({
+      ...model, requires: { ...model.requires, [repair.used]: true },
+    }));
+  });
   const facts = { ...state.facts };
   for (const id of Object.keys(state.slots)) facts['@slot/' + id] = true;
   for (const { id, write, used } of models) {
