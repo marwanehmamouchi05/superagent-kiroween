@@ -5,6 +5,8 @@ export function wireConnections({ request, button, report, text, enabled }) {
   const page = document.querySelector('[data-page="connections"]');
   let loading = false;
   let last;
+  const guideForm = el('connections-guide-form');
+  const guideReview = el('connections-guide-review');
 
   async function tool(action, model) {
     try {
@@ -34,7 +36,7 @@ export function wireConnections({ request, button, report, text, enabled }) {
       ? `${(state.kiro.confirmed / 100).toFixed(2)} credits used · ${(state.kiro.headroom / 100).toFixed(2)} available to reserve${state.kiro.fresh ? '' : ' · Reading needs refresh'}`
       : 'Verify the signed-in Kiro CLI with kiro-probe.', 'muted'));
     el('connections-coding').replaceChildren(codex, kiro);
-    el('connections-plugins').replaceChildren(...state.plugins.map((plugin) => {
+    const plugins = state.plugins.map((plugin) => {
       const row = text('li', '', 'dot-row');
       row.append(text('strong', plugin.id), text('p', `${plugin.version} · ${plugin.project} · ${plugin.fields.length} approved files`, 'muted'),
         button(plugin.enabled ? 'Disable' : 'Enable', async () => {
@@ -45,7 +47,21 @@ export function wireConnections({ request, button, report, text, enabled }) {
           } catch (error) { report(error.message, true); }
         }));
       return row;
-    }));
+    });
+    const guides = state.guides.map((guide) => {
+      const row = text('li', '', 'dot-row');
+      row.append(text('strong', guide.id), text('p', `Kiro review guidance · ${guide.commit.slice(0, 8)} · ${guide.license}`, 'muted'));
+      if (guide.enabled) row.append(button('Disable', async () => {
+        try {
+          await request('guide-disable', { id: guide.id, sha256: guide.sha256 });
+          report('Review guidance disabled.');
+          await refresh();
+        } catch (error) { report(error.message, true); }
+      }));
+      else row.append(text('span', 'Disabled', 'muted'));
+      return row;
+    });
+    el('connections-plugins').replaceChildren(...plugins, ...guides);
   }
 
   async function refresh() {
@@ -59,6 +75,35 @@ export function wireConnections({ request, button, report, text, enabled }) {
     finally { loading = false; }
   }
 
+  guideForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const file = guideForm.elements.profile.files[0];
+    const submit = guideForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    guideReview.hidden = true;
+    try {
+      if (!file?.size || file.size > 8192) throw new Error('Choose a repository guide profile JSON file up to 8 KiB.');
+      const preview = await request('guide-preview', JSON.parse(await file.text()));
+      if (guideForm.elements.profile.files[0] !== file) return;
+      const guide = preview.payload.guide;
+      const approve = button('Approve guidance', async () => {
+        approve.disabled = true;
+        try {
+          await request('guide-approve', { preview });
+          guideReview.hidden = true;
+          guideForm.reset();
+          report('Review guidance approved.');
+          await refresh();
+        } catch (error) { report(error.message, true); }
+        finally { approve.disabled = false; }
+      });
+      guideReview.replaceChildren(text('strong', guide.id), text('p', `${guide.repository} · ${guide.license}`, 'muted'),
+        text('p', `${guide.commit} · ${guide.file}`, 'muted'), text('p', guide.sha256, 'muted'), text('pre', guide.text), approve);
+      guideReview.hidden = false;
+    } catch (error) { report(error.message, true); }
+    finally { submit.disabled = false; }
+  });
+  guideForm.addEventListener('change', () => { guideReview.hidden = true; });
   new MutationObserver(refresh).observe(page, { attributes: true, attributeFilter: ['hidden'] });
   setInterval(refresh, 2000);
 }

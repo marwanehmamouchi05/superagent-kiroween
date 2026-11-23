@@ -24,3 +24,9 @@ The Connections screen lists the registered releases and their approval status. 
 ## Verify a packaged installation
 
 From the installed package directory, run `node scripts/verify-environment-plugin.mjs --provider PROVIDER --executable NATIVE_BINARY --sha256 BINARY_SHA256 --version VERSION --out NEW_EVIDENCE.json`. Use `ruff` or `ast-grep` for the provider. The checks exercise a finding, a clean source, rejected filesystem scope, rejected binary digest, and a disabled plugin. The TSX clean source contains text resembling the target call to distinguish structural matching from a string search. Each completed run produces an independently verified record.
+
+## Use reviewed repository guidance
+
+In Connections, open **Import repository guidance** and select a profile JSON file. Include `id`, `repository`, `commit`, `file`, `sha256` and `license`. Review the exact text and select **Approve guidance**. From the CLI, use `guide-preview --file repository-guide.json --out preview.json` and provide its result as `preview` to `guide-approve --file approved-guide.json`. `guide-list` shows registered guidance. A Kiro review can opt in with `guidance` set to the exact `id` and `sha256`. The signed work record retains that source and digest. Disable registered guidance with `guide-disable` or from Connections.
+
+Ponytail's Kiro steering file is a compatible source for the guidance adapter. The Station uses its reviewed text for an explicit review. The upstream implementation also offers client-specific commands and hooks. [Ponytail integration and license](https://github.com/DietrichGebert/ponytail/tree/ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10)

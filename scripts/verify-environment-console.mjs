@@ -9,7 +9,8 @@ import { parseArgs } from 'node:util';
 import { openStationProfile, signAgentPackage, signSharedBundle, startStation, stationAction, verifyAgentPackage } from '../sdk/index.js';
 import { verifyAutomationReceipt } from '../src/environment/automation.js';
 
-const { values } = parseArgs({ options: { playwright: { type: 'string' }, out: { type: 'string' }, channel: { type: 'string' } } });
+const { values } = parseArgs({ options: { playwright: { type: 'string' }, out: { type: 'string' }, channel: { type: 'string' },
+  guide: { type: 'string' } } });
 if (!values.playwright || !values.out) throw Error('Supply the installed Playwright module path and a new evidence path.');
 const { chromium } = await import(pathToFileURL(path.resolve(values.playwright)));
 const temp = fs.realpathSync(os.tmpdir());
@@ -117,9 +118,27 @@ try {
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await page.getByRole('heading', { name: 'Coding environments', exact: true }).waitFor();
   await page.locator('#connections-coding').getByText('Codex', { exact: true }).waitFor();
+  let guidance;
+  if (values.guide) {
+    const profile = JSON.parse(fs.readFileSync(values.guide, 'utf8'));
+    await page.getByText('Import repository guidance', { exact: true }).click();
+    await page.getByLabel('Repository guide profile').setInputFiles(values.guide);
+    await page.getByRole('button', { name: 'Review guidance', exact: true }).click();
+    const review = page.locator('#connections-guide-review');
+    await review.getByText(profile.sha256, { exact: true }).waitFor();
+    assert.ok((await review.locator('pre').textContent()).trim());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+    await review.getByRole('button', { name: 'Approve guidance', exact: true }).click();
+    const row = page.locator('#connections-plugins').getByRole('listitem').filter({ hasText: profile.id });
+    await row.getByRole('button', { name: 'Disable', exact: true }).click();
+    await row.getByText('Disabled', { exact: true }).waitFor();
+    [guidance] = await stationAction(root, 'guide-list');
+    assert.equal(guidance.sha256, profile.sha256);
+    assert.equal(guidance.enabled, false);
+  }
   assert.deepEqual(errors, []);
   const evidence = { verified: true, browser: browser.version(), platform: process.platform, modelCalls: 0,
-    writes, runId: run.id, result: served[1], viewports, bundleInstalled: true, connectionsOpened: true };
+    writes, runId: run.id, result: served[1], viewports, bundleInstalled: true, connectionsOpened: true, ...(guidance ? { guidance } : {}) };
   fs.writeFileSync(path.resolve(values.out), JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   console.log(JSON.stringify(evidence));
 } finally {

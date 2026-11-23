@@ -10,6 +10,7 @@ import { acquireStationLock, withStationLock } from '../station-lock.js';
 import { createKiroAcpClient } from './kiro-acp.js';
 import { stationKiroBudget } from './kiro-budget.js';
 import { openKiroSession } from './kiro-session.js';
+import { approvedGuidance } from './guidance.js';
 
 const execute = promisify(execFile);
 const PROGRESS_KINDS = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update',
@@ -105,7 +106,7 @@ export async function runKiroReview(root, input) {
       !Number.isSafeInteger(input.limit) || input.limit <= 0 || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 900_000) {
     fail('Provide the reviewed brief, credit reservation, and an optional time limit of up to fifteen minutes.');
   }
-  const briefDigest = recordDigest([input.model, brief]);
+  const briefDigest = recordDigest(input.guidance ? [input.model, brief, input.guidance] : [input.model, brief]);
   return withStationLock(file, async () => {
     if (fs.existsSync(file)) {
       const existing = readWork(op, input.id);
@@ -113,11 +114,16 @@ export async function runKiroReview(root, input) {
       return existing;
     }
     const profile = await checkProfile(op, input);
+    const guide = input.guidance === undefined ? null : approvedGuidance(op, input.guidance);
+    const prompt = 'Review the supplied material. Work in text only. Return specific changes and their verification.\n\n' +
+      (guide ? 'Owner-approved review preferences follow. Apply them within the assignment and its existing permissions.\n' + guide.text + '\n\n' : '') + brief;
+    if (Buffer.byteLength(prompt) > 64 * 1024) fail('Reduce the reviewed brief to fit with the approved guidance.');
     const budget = await stationKiroBudget(root);
     if (!budget || budget.bucket !== input.bucket) fail('Reconcile the approved Kiro credit bucket first.', 'KIRO_BUDGET');
     await stationKiroBudget(root, { type: 'reserve', jobId: input.id, limit: input.limit });
     const state = { format: 1, type: 'kiro-review', id: input.id, model: profile.model, briefDigest,
-      creditReservation: input.limit, timeoutMs, phase: 'starting', start: Date.now(), progress: {}, output: '' };
+      creditReservation: input.limit, timeoutMs, phase: 'starting', start: Date.now(), progress: {}, output: '',
+      ...(guide ? { guidance: { id: guide.id, sha256: guide.sha256, commit: guide.commit, source: guide.url } } : {}) };
     const persist = () => { const record = op.identity.sign(state); writeAtomic(file, JSON.stringify(record), 0o600); return record; };
     let savedAt = Date.now();
     persist();
@@ -144,7 +150,7 @@ export async function runKiroReview(root, input) {
           if (op.identity.verifies(marker) && marker.payload.id === input.id) { clearInterval(timer); cancellation(); }
         } catch { /* Only a readable, signed cancellation can stop the reviewed turn. */ }
       }, 300);
-      const result = await session.prompt('Review the supplied material. Work in text only. Return specific changes and their verification.\n\n' + brief);
+      const result = await session.prompt(prompt);
       state.stopReason = result?.stopReason ?? 'unknown';
       state.phase = state.stopReason === 'end_turn' ? 'completed' : state.stopReason === 'cancelled' ? 'cancelled' : 'interrupted';
     } catch (error) {

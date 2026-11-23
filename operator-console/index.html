@@ -181,8 +181,16 @@
           <ul class="dot-list" id="connections-coding"></ul>
         </section>
         <section class="panel" aria-labelledby="connections-plugins-title">
-          <h2 id="connections-plugins-title">Approved plugins</h2>
+          <h2 id="connections-plugins-title">Plugins and guidance</h2>
           <ul class="dot-list" id="connections-plugins"></ul>
+          <details id="connections-guide">
+            <summary>Import repository guidance</summary>
+            <form id="connections-guide-form" class="stack">
+              <label>Repository guide profile<input name="profile" type="file" accept=".json,application/json" required></label>
+              <button type="submit" class="secondary">Review guidance</button>
+            </form>
+            <div id="connections-guide-review" class="workspace-review" aria-live="polite" hidden></div>
+          </details>
         </section>
       </section>
       <section class="page page-columns" data-page="automation" aria-label="Automation" hidden>

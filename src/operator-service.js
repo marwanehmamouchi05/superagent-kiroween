@@ -36,6 +36,7 @@ import { listModelConnections, modelConnectionAction, savedModelProviders, stati
 import { savedCodexConnection } from './environment/codex-connection.js';
 import { sharingAction } from './environment/sharing.js';
 import { createPluginHosts, pluginAction } from './environment/plugins.js';
+import { guideAction } from './environment/guidance.js';
 
 export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('creator-')) return creatorAction(root, action, data);
@@ -48,6 +49,7 @@ export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('automation-')) return automationAction(root, action, data);
   if (action.startsWith('share-')) return sharingAction(root, action, data);
   if (action.startsWith('plugin-')) return pluginAction(root, action, data);
+  if (action.startsWith('guide-')) return guideAction(root, action, data);
   if (['model-save', 'model-disconnect', 'model-connections', 'model-test'].includes(action)) {
     return modelConnectionAction(openOperator(root), action, data);
   }
@@ -263,7 +265,8 @@ async function startAirport(op, root, {
         if (action === 'batch-preview') return json(res, 200, await previewWorkspaceBatch(op, data));
         if (action === 'connections-list') return json(res, 200, { models: listModelConnections(op),
           active: [...op.platform.models.values()].map(({ id, digest }) => ({ id, digest })),
-          codex: savedCodexConnection(op), kiro: await stationKiroBudget(root), plugins: await pluginAction(root, 'plugin-list', {}) });
+          codex: savedCodexConnection(op), kiro: await stationKiroBudget(root), plugins: await pluginAction(root, 'plugin-list', {}),
+          guides: await guideAction(root, 'guide-list', {}) });
         if (['model-save', 'model-disconnect', 'model-test'].includes(action)) {
           return json(res, 200, await modelConnectionAction(op, action, data));
         }

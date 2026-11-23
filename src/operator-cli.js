@@ -63,6 +63,7 @@ const help = `SuperAgent operator
   share-inspect | share-install | share-publish --file <bundle.json> --pin <verified-publisher-fingerprint>
   share-list | share-trust | share-revoke --pin <publisher-fingerprint> | share-launch --file <local-entry.json>
   plugin-list | plugin-install | plugin-enable | plugin-disable | plugin-specialist --file <plugin-profile-or-version.json>
+  guide-list | guide-preview | guide-approve | guide-disable --file <repository-guide.json> [--out <record.json>]
   kiro-review --file <approved-review.json> | kiro-review-status | kiro-review-cancel --id <work-id>
   automation-list | automation-run --id <run-id>
   automation-account-approve | automation-account-revoke | automation-account-test --file <account-request.json>
@@ -275,6 +276,11 @@ try {
     else print(result);
   }
   else if (command.startsWith('plugin-')) print(await operatorAction(root, command, values.file ? readRecord(values.file) : {}));
+  else if (command.startsWith('guide-')) {
+    const result = await operatorAction(root, command, values.file ? readRecord(values.file) : {});
+    if (values.out) exportRecord(requireOutput(openOperator(root).identity, values.out), result);
+    else print(result);
+  }
   else if (command.startsWith('automation-')) {
     const input = values.file ? readRecord(values.file) : values.id ? { id: values.id } : {};
     const result = await operatorAction(root, command, input);
