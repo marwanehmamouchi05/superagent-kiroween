@@ -29,6 +29,7 @@ import { migrateAgentState, testAgentPackage } from './platform/package-tools.js
 import { endpointUrl } from './recovery-policy.js';
 import { createMaintenanceHost, evaluateMaintenance, verifyMaintenanceFinding } from './workspace/maintenance.js';
 import { createLocalSemanticRanker } from './environment/semantic-provider.js';
+import { verifyAutomationReceipt } from './environment/automation.js';
 
 const help = `SuperAgent operator
 
@@ -53,6 +54,12 @@ const help = `SuperAgent operator
   project-create | project-read | project-entry | project-context | project-handoff | project-continue --file <request.json>
   project-context | project-handoff --file <request.json> [--semantic-profile <local-minilm.json>]
   kiro-budget-status | kiro-budget-update --file <approved-credit-reading-or-event.json>
+  automation-list | automation-run --id <run-id>
+  automation-account-approve | automation-account-revoke | automation-account-test --file <account-request.json>
+  automation-preview | automation-approve --file <workflow-or-preview.json> [--out <result.json>]
+  automation-activate | automation-deactivate | automation-launch | automation-event --file <request.json>
+  automation-retry | automation-cancel --id <run-id> | automation-export --id <run-id> --out <receipt.json>
+  automation-verify --file <receipt.json> --pin <independently-verified-owner-fingerprint>
   intent-preview | intent-approve | dot-preview | dot-approve | dot-launch --file <request.json>
   skill-preview | skill-approve | skill-launch --file <request.json>
   approve --file <capability-policy.json>
@@ -116,6 +123,7 @@ try {
   if (values.help || !command) process.stdout.write(help);
   else if (positionals.length !== 1) throw new StationError('CONFIG', 'Choose one operator command.');
   else if (command === 'verify-record') print(verifyMissionRecord(readRecord(values.file), readRecord(values.trust)));
+  else if (command === 'automation-verify') print(verifyAutomationReceipt(readRecord(values.file), values.pin));
   else if (command === 'maintenance-verify') print(verifyMaintenanceFinding(readRecord(values.file), values.pin));
   else if (command === 'package-key') {
     if (!values.out) throw new StationError('CONFIG', 'Choose a new private publisher key file.');
@@ -240,6 +248,12 @@ try {
   }
   else if (command === 'kiro-budget-status') print(await operatorAction(root, command));
   else if (command === 'kiro-budget-update') print(await operatorAction(root, command, readRecord(values.file)));
+  else if (command.startsWith('automation-')) {
+    const input = values.file ? readRecord(values.file) : values.id ? { id: values.id } : {};
+    const result = await operatorAction(root, command, input);
+    if (values.out) exportRecord(requireOutput(openOperator(root).identity, values.out), result);
+    else print(result);
+  }
   else if (command === 'goal-preview') {
     const goal = readRecord(values.file);
     let model;

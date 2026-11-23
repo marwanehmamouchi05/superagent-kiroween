@@ -4,6 +4,7 @@ import { renderPortable, wirePlatform } from './platform.js';
 import { wireWorkspace } from './workspace.js';
 import { wireShell } from './shell.js';
 import { wireCreator } from './creator.js';
+import { wireAutomation } from './automation.js';
 
 const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
@@ -331,12 +332,17 @@ const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh,
 const updatePlatform = wirePlatform({ action, report, text });
 const shell = wireShell();
 wireCreator({ action, button, report, text });
+const automation = wireAutomation({ request: (name, data) => api('/api/action', { action: name, data }),
+  button, report, text, enabled: Boolean(bearer) });
 const batchConsole = wireBatch({ action, button, report, text, openRun(id) {
   if (!snapshot?.runs.some((run) => run.id === id)) return report('Open this mission by ID through the CLI.');
   selected = id;
   render(snapshot);
   shell.show('activity');
 } });
-const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer), shell, onDots: batchConsole.setDots });
+const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer), shell, onDots(dots) {
+  batchConsole.setDots(dots);
+  automation.setDots(dots);
+} });
 void refresh();
 if (bearer) setInterval(refresh, 1300);

@@ -330,6 +330,11 @@ button[aria-current] { color: var(--accent); }
 .panel { min-width: 0; width: 100%; max-width: 45rem; align-self: start; background: var(--rail); border: 1px solid var(--edge); border-radius: var(--radius); padding: .9rem 1rem; }
 .panel h2, .dots-panel h2 { margin-bottom: .7rem; }
 .panel > form + form { margin-top: .7rem; padding-top: .7rem; border-top: 1px solid var(--edge); }
+[data-page="automation"] details { margin-block: .6rem; }
+[data-page="automation"] fieldset { min-width: 0; padding: .6rem .7rem; border: 1px solid var(--edge); border-radius: var(--radius); }
+[data-page="automation"] .form-grid { display: grid; gap: .65rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+.automation-field-list { display: flex; flex-wrap: wrap; gap: .5rem .9rem; }
+.automation-field-list label { display: inline-flex; align-items: center; gap: .35rem; }
 .dots-panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1rem; align-items: start; }
 .dot-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; }
 form, fieldset, .dialog-fields { display: grid; min-width: 0; gap: .65rem; border: 0; padding: 0; margin: 0; }

@@ -32,6 +32,7 @@ import { creatorAction } from './creator/operator.js';
 import { createCreatorHost } from './creator/workbench.js';
 import { createLocalSemanticRanker } from './environment/semantic-provider.js';
 import { stationKiroBudget } from './environment/kiro-budget.js';
+import { advanceAutomations, automationAction } from './environment/automation.js';
 
 export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('creator-')) return creatorAction(root, action, data);
@@ -41,6 +42,7 @@ export async function operatorAction(root, action, data = {}, options = {}) {
   if (/^(workspace|project|intent|dot|skill)-/.test(action)) return workspaceAction(root, action, data, options);
   if (action === 'kiro-budget-status') return stationKiroBudget(root);
   if (action === 'kiro-budget-update') return stationKiroBudget(root, data);
+  if (action.startsWith('automation-')) return automationAction(root, action, data);
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
   if (action === 'goal-preview') return previewAgentGoal(root, data);
   if (action === 'procedure-preview') {
@@ -186,6 +188,7 @@ async function startAirport(op, root, {
     ['/batch.js', ['batch.js', 'text/javascript']],
     ['/conversation.js', ['conversation.js', 'text/javascript']],
     ['/creator.js', ['creator.js', 'text/javascript']],
+    ['/automation.js', ['automation.js', 'text/javascript']],
     ['/shell.js', ['shell.js', 'text/javascript']],
   ]);
   let consoleOrigin;
@@ -314,9 +317,15 @@ async function startAirport(op, root, {
 
   let busy = false;
   let running;
+  let automating;
   let closing = false;
   const runWarnings = new Map();
   const timer = setInterval(() => {
+    if (!closing && !automating) {
+      automating = advanceAutomations(op).catch((error) => {
+        if (error.code !== 'BUSY') process.stderr.write(`Automation dispatcher waiting [${error.code ?? 'AUTOMATION'}]\n`);
+      }).finally(() => { automating = undefined; });
+    }
     if (busy || closing) return;
     busy = true;
     running = (async () => {
@@ -370,6 +379,7 @@ async function startAirport(op, root, {
         new Promise((resolve) => bridge.close(resolve)),
         consoleServer && new Promise((resolve) => consoleServer.close(resolve)),
         running,
+        automating,
       ]);
     },
   };

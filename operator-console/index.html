@@ -23,6 +23,7 @@
       <nav class="sidebar-nav" aria-label="Tools">
         <button type="button" data-view="dots"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Dots</button>
         <button type="button" data-view="creator"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Creator</button>
+        <button type="button" data-view="automation"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>Automation</button>
         <button type="button" data-view="missions"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>Missions</button>
         <button type="button" data-view="airport"><span class="nav-glyph glyph-airport" aria-hidden="true"></span>Airport</button>
         <button type="button" data-view="activity"><span class="nav-glyph glyph-activity" aria-hidden="true"></span>Activity</button>
@@ -145,6 +146,60 @@
             <button type="submit" class="secondary">Check build</button>
           </form>
           <div class="workspace-review" id="creator-result" aria-live="polite" hidden></div>
+        </section>
+      </section>
+      <section class="page page-columns" data-page="automation" aria-label="Automation" hidden>
+        <section class="panel" aria-labelledby="automation-workflows-title">
+          <h2 id="automation-workflows-title">Workflows</h2>
+          <ul id="automation-workflows" class="dot-list"></ul>
+          <details id="automation-editor" open>
+            <summary>Design a workflow</summary>
+            <form id="automation-plan" class="stack">
+              <label>Workflow name<input name="title" required maxlength="80" placeholder="Reconcile orders"></label>
+              <div class="form-grid">
+                <label>Workflow ID<input name="id" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]{0,63}"></label>
+                <label>Trigger<select name="trigger"><option value="manual">Manual</option><option value="interval">Interval</option><option value="event">Named event</option></select></label>
+              </div>
+              <label id="automation-trigger-value" hidden><span>Interval or event name</span><input name="triggerValue"></label>
+              <div class="form-grid">
+                <label>Read from<select name="source" required></select></label>
+                <label>Copy to<select name="destination"></select></label>
+              </div>
+              <label id="automation-record-key">Record key<input name="record" required maxlength="64"></label>
+              <fieldset><legend>Approved fields to return</legend><div id="automation-source-fields" class="automation-field-list"></div></fieldset>
+              <label>Run an approved Dot<select name="dot"><option value="">None</option></select></label>
+              <button id="automation-preview-button" type="submit" class="primary">Review workflow</button>
+            </form>
+          </details>
+          <div id="automation-review" class="workspace-review" aria-live="polite" hidden></div>
+        </section>
+        <section class="panel" aria-labelledby="automation-accounts-title">
+          <h2 id="automation-accounts-title">Accounts</h2>
+          <ul id="automation-accounts" class="dot-list"></ul>
+          <details>
+            <summary>Approve an account</summary>
+            <form id="automation-account" class="stack">
+              <label>Account name<input name="title" required maxlength="80"></label>
+              <div class="form-grid">
+                <label>Account ID<input name="id" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]{0,63}"></label>
+                <label>Allowed operation<select name="mode"><option value="read">Read records</option><option value="create">Read and create records</option></select></label>
+              </div>
+              <label>Collection URL<input type="url" name="endpoint" required placeholder="https://service.example/records"></label>
+              <label>Station credential variable<input name="credentialEnv" required placeholder="SUPERAGENT_ACCOUNT_ORDERS"></label>
+              <label>Approved field schemas<textarea name="fields" rows="4" required placeholder='{"order":{"type":"string","maxLength":64}}'></textarea></label>
+              <button type="submit" class="primary">Approve account</button>
+            </form>
+          </details>
+          <form id="automation-test-account" class="stack">
+            <label>Test account<select name="account" required></select></label>
+            <label>Existing record key<input name="record" required maxlength="64"></label>
+            <button type="submit" class="secondary">Test connection</button>
+          </form>
+        </section>
+        <section class="panel" aria-labelledby="automation-history-title">
+          <h2 id="automation-history-title">Run history</h2>
+          <ul id="automation-history" class="dot-list"></ul>
+          <pre id="automation-run-record" hidden></pre>
         </section>
       </section>
       <section class="page page-columns" data-page="missions" hidden>
