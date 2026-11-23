@@ -1,24 +1,29 @@
 import { spawn } from 'node:child_process';
 import { StationError } from '../station.js';
 
-// shortcut: limits count UTF-16 code units, not bytes; switch to Buffer.byteLength if an exact byte cap is required
-const MAX_STDOUT = 8 * 1024 * 1024;
-const MAX_MESSAGE = 256 * 1024;
+const MAX_STDOUT = 512 * 1024;
+const MAX_MESSAGE = 64 * 1024;
 const CONTROL = new Set(['thread.started', 'turn.started']);
 const ITEM_EVENTS = new Set(['item.started', 'item.updated', 'item.completed']);
 const SAFE_ITEMS = new Set(['agent_message', 'reasoning']);
-const DISABLED = ['shell_tool', 'plugins', 'hooks', 'apps', 'multi_agent_v2'];
+const DISABLED = ['shell_tool', 'plugins', 'hooks', 'apps', 'multi_agent', 'multi_agent_v2'];
+const PROCESS_ENV = new Set(['PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'CODEX_HOME',
+  'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TMP', 'TEMP', 'TMPDIR', 'LANG', 'LC_ALL']);
+
+export function codexProcessEnvironment(environment = process.env) {
+  return Object.fromEntries(Object.entries(environment).filter(([key]) => PROCESS_ENV.has(key.toUpperCase())));
+}
 
 export async function runCodexExec({ executable, cwd, model, prompt, timeoutMs, spawnProcess = spawn }) {
   const args = [
     '-a', 'never',
     ...DISABLED.flatMap((f) => ['-c', `features.${f}=false`]),
-    '-c', 'web_search="disabled"',
-    'exec', '--json', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check',
+    '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-c', 'project_root_markers=[]',
+    '-c', 'mcp_servers={}', '-c', 'model_provider="openai"',
+    'exec', '--json', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check',
     '--sandbox', 'read-only', '-m', model, '-',
   ];
-  // Subscription auth only: never hand provider keys to the child.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/API_KEY$/i.test(k)));
+  const env = codexProcessEnvironment();
 
   return new Promise((resolve, reject) => {
     let child = null, done = false, buf = '', seen = 0, turns = 0, output = '', usage = null;
@@ -43,7 +48,7 @@ export async function runCodexExec({ executable, cwd, model, prompt, timeoutMs, 
         const item = ev.item;
         if (!SAFE_ITEMS.has(item?.type)) return fail('CODEX_REVIEW', 'codex emitted a refused item type');
         if (type === 'item.completed' && item.type === 'agent_message') {
-          if (typeof item.text !== 'string' || item.text.length > MAX_MESSAGE) {
+          if (typeof item.text !== 'string' || Buffer.byteLength(item.text) > MAX_MESSAGE) {
             return fail('CODEX_REVIEW', 'codex agent message is invalid or too long');
           }
           output = item.text;
@@ -72,7 +77,7 @@ export async function runCodexExec({ executable, cwd, model, prompt, timeoutMs, 
       child.stdout.on('error', () => fail('CODEX_UNCERTAIN', 'codex stdout failed'));
       child.stdout.on('data', (chunk) => {
         if (done) return;
-        seen += chunk.length;
+        seen += Buffer.byteLength(chunk);
         if (seen > MAX_STDOUT) return fail('CODEX_REVIEW', 'codex stdout exceeded limit');
         const lines = (buf + chunk).split('\n');
         buf = lines.pop();

@@ -8,10 +8,12 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openStationProfile, signAgentPackage, signSharedBundle, startStation, stationAction, verifyAgentPackage } from '../sdk/index.js';
 import { verifyAutomationReceipt } from '../src/environment/automation.js';
+import { verifyCodexConnection } from '../src/environment/codex-connection.js';
 
 const { values } = parseArgs({ options: { playwright: { type: 'string' }, out: { type: 'string' }, channel: { type: 'string' },
-  guide: { type: 'string' } } });
+  guide: { type: 'string' }, 'codex-profile': { type: 'string' }, 'codex-model': { type: 'string' } } });
 if (!values.playwright || !values.out) throw Error('Supply the installed Playwright module path and a new evidence path.');
+if (Boolean(values['codex-profile']) !== Boolean(values['codex-model'])) throw Error('Supply the approved Codex profile and model together.');
 const { chromium } = await import(pathToFileURL(path.resolve(values.playwright)));
 const temp = fs.realpathSync(os.tmpdir());
 const root = fs.mkdtempSync(path.join(temp, 'superagent-console-verification-'));
@@ -46,6 +48,13 @@ try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     servers.push(server);
+  }
+  if (values['codex-profile']) {
+    const profile = JSON.parse(fs.readFileSync(values['codex-profile'], 'utf8'));
+    const connected = await verifyCodexConnection(root, profile);
+    assert.equal(connected.auth, 'chatgpt');
+    assert.ok(connected.instructionsApproved);
+    assert.ok(connected.models.some(({ id }) => id === values['codex-model']));
   }
   service = await startStation(root, { port: 0, consolePort: 0 });
   const link = fs.readFileSync(op.identity.file('operator-link.txt'), 'utf8').trim();
@@ -136,9 +145,35 @@ try {
     assert.equal(guidance.sha256, profile.sha256);
     assert.equal(guidance.enabled, false);
   }
+  let codex;
+  if (values['codex-profile']) {
+    await page.getByText('Review text with Codex', { exact: true }).click();
+    const form = page.locator('#connections-codex-form');
+    const brief = 'The batch contract opens a dependent only after receiving an independently verified signed receipt. ' +
+      'The snippet `const ready = upstream.state === "completed"` omits a check. Identify the missing check in one sentence.';
+    await form.getByLabel('Codex model').selectOption(values['codex-model']);
+    await form.getByLabel('Text to review').fill(brief);
+    const response = page.waitForResponse((reply) => reply.url().endsWith('/api/action') &&
+      reply.request().postDataJSON()?.action === 'codex-review', { timeout: 145000 });
+    await form.getByRole('button', { name: 'Run on ChatGPT account', exact: true }).click();
+    const returned = await (await response).json();
+    assert.equal(returned.payload?.phase, 'completed', JSON.stringify(returned.payload ?? returned));
+    assert.ok(op.identity.verifies(returned));
+    assert.match(returned.payload.result.output, /receip/i);
+    assert.match(returned.payload.result.output, /verif/i);
+    assert.ok(returned.payload.result.inputTokens > 0);
+    assert.ok(returned.payload.result.outputTokens > 0);
+    await page.locator('#connections-codex-result pre').getByText(/receip/i).waitFor();
+    const confirmed = await stationAction(root, 'codex-review-status', { id: returned.payload.id });
+    assert.deepEqual(confirmed, returned);
+    assert.deepEqual(await stationAction(root, 'codex-review', { id: returned.payload.id,
+      model: values['codex-model'], brief }), returned);
+    codex = returned;
+  }
   assert.deepEqual(errors, []);
-  const evidence = { verified: true, browser: browser.version(), platform: process.platform, modelCalls: 0,
-    writes, runId: run.id, result: served[1], viewports, bundleInstalled: true, connectionsOpened: true, ...(guidance ? { guidance } : {}) };
+  const evidence = { verified: true, browser: browser.version(), platform: process.platform, modelCalls: codex ? 1 : 0,
+    writes, runId: run.id, result: served[1], viewports, bundleInstalled: true, connectionsOpened: true,
+    ...(guidance ? { guidance } : {}), ...(codex ? { codex, stationPublicKey: op.identity.publicKeyB64 } : {}) };
   fs.writeFileSync(path.resolve(values.out), JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   console.log(JSON.stringify(evidence));
 } finally {

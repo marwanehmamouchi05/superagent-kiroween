@@ -34,6 +34,7 @@ import { stationKiroBudget } from './environment/kiro-budget.js';
 import { advanceAutomations, automationAction } from './environment/automation.js';
 import { listModelConnections, modelConnectionAction, savedModelProviders, stationModelProvider } from './environment/model-connections.js';
 import { savedCodexConnection } from './environment/codex-connection.js';
+import { codexReviewStatus, runCodexReview } from './environment/codex-review.js';
 import { sharingAction } from './environment/sharing.js';
 import { createPluginHosts, pluginAction } from './environment/plugins.js';
 import { guideAction } from './environment/guidance.js';
@@ -50,6 +51,8 @@ export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('share-')) return sharingAction(root, action, data);
   if (action.startsWith('plugin-')) return pluginAction(root, action, data);
   if (action.startsWith('guide-')) return guideAction(root, action, data);
+  if (action === 'codex-review') return runCodexReview(root, data);
+  if (action === 'codex-review-status') return codexReviewStatus(root, data.id);
   if (['model-save', 'model-disconnect', 'model-connections', 'model-test'].includes(action)) {
     return modelConnectionAction(openOperator(root), action, data);
   }
@@ -263,10 +266,15 @@ async function startAirport(op, root, {
         if (action.startsWith('creator-')) return json(res, 200, await creatorAction(root, action, data, op.platform));
         if (action === 'assistant-grant') return json(res, 403, { error: 'Save assistant credentials through the local CLI.' });
         if (action === 'batch-preview') return json(res, 200, await previewWorkspaceBatch(op, data));
-        if (action === 'connections-list') return json(res, 200, { models: listModelConnections(op),
-          active: [...op.platform.models.values()].map(({ id, digest }) => ({ id, digest })),
-          codex: savedCodexConnection(op), kiro: await stationKiroBudget(root), plugins: await pluginAction(root, 'plugin-list', {}),
-          guides: await guideAction(root, 'guide-list', {}) });
+        if (action === 'connections-list') {
+          const codex = savedCodexConnection(op);
+          return json(res, 200, { models: listModelConnections(op),
+            active: [...op.platform.models.values()].map(({ id, digest }) => ({ id, digest })),
+            codex: codex && { status: codex.status, auth: codex.auth, models: codex.models,
+              review: codex.auth === 'chatgpt' && Boolean(codex.executableDigest) && codex.instructionsApproved === true },
+            kiro: await stationKiroBudget(root), plugins: await pluginAction(root, 'plugin-list', {}),
+            guides: await guideAction(root, 'guide-list', {}) });
+        }
         if (['model-save', 'model-disconnect', 'model-test'].includes(action)) {
           return json(res, 200, await modelConnectionAction(op, action, data));
         }

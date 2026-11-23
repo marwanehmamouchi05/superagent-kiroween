@@ -30,6 +30,7 @@ const ok = (c, ...f) => { c.stdout.write(frames(...f)); exit(c); };
 const rejectsWith = (p, code) => assert.rejects(p, (e) => e instanceof StationError && e.code === code);
 
 test('argv, spawn options, env scrub, stdin prompt, success shape', async () => {
+  const prior = process.env.OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = 'sk-test';
   try {
     const ctx = run((c) => ok(c, { type: 'thread.started' }, { type: 'turn.started' }, MSG, DONE));
@@ -39,12 +40,17 @@ test('argv, spawn options, env scrub, stdin prompt, success shape', async () => 
     assert.deepEqual(args.slice(0, 2), ['-a', 'never']);
     for (const f of ['shell_tool', 'plugins', 'hooks', 'apps', 'multi_agent_v2']) assert.ok(args.includes(`features.${f}=false`));
     assert.ok(args.includes('web_search="disabled"'));
+    assert.ok(args.includes('project_doc_max_bytes=0'));
+    assert.ok(args.includes('mcp_servers={}'));
     assert.deepEqual(args.slice(args.indexOf('exec')), ['exec', '--json', '--ephemeral', '--ignore-user-config',
-      '--skip-git-repo-check', '--sandbox', 'read-only', '-m', 'gpt-admitted', '-']);
+      '--ignore-rules', '--skip-git-repo-check', '--sandbox', 'read-only', '-m', 'gpt-admitted', '-']);
     assert.equal(opts.shell, false); assert.equal(opts.windowsHide, true); assert.equal(opts.cwd, '/tmp/review-1');
     assert.equal(opts.env.OPENAI_API_KEY, undefined);
     assert.equal(ctx.child.stdinText, 'review ✓');
-  } finally { delete process.env.OPENAI_API_KEY; }
+  } finally {
+    if (prior === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prior;
+  }
 });
 
 test('framing: frames and a UTF-8 char split across chunks', async () => {
@@ -71,7 +77,7 @@ for (const [name, usage] of [
 });
 
 for (const ev of [
-  { type: 'item.started', item: { type: 'command_execution', command: 'SECRET-cat /etc/passwd' } },
+  { type: 'item.started', item: { type: 'command_execution', command: 'SECRET-placeholder command' } },
   { type: 'item.completed', item: { type: 'mcp_tool_call' } },
   { type: 'item.started', item: { type: 'web_search' } },
   { type: 'item.completed', item: { type: 'file_change' } },
@@ -94,7 +100,7 @@ test('empty final answer', async () => {
   await rejectsWith(run((c) => ok(c, { type: 'item.completed', item: { type: 'agent_message', text: '  ' } }, DONE)).p, 'CODEX_REVIEW');
 });
 test('agent message too long', async () => {
-  const big = { type: 'item.completed', item: { type: 'agent_message', text: 'x'.repeat(256 * 1024 + 1) } };
+  const big = { type: 'item.completed', item: { type: 'agent_message', text: '✓'.repeat(24 * 1024) } };
   await rejectsWith(run((c) => c.stdout.write(frames(big))).p, 'CODEX_REVIEW');
 });
 test('nonzero exit / signal', async () => {

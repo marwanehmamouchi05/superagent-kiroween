@@ -7,6 +7,8 @@ export function wireConnections({ request, button, report, text, enabled }) {
   let last;
   const guideForm = el('connections-guide-form');
   const guideReview = el('connections-guide-review');
+  const codexForm = el('connections-codex-form');
+  const codexResult = el('connections-codex-result');
 
   async function tool(action, model) {
     try {
@@ -31,6 +33,17 @@ export function wireConnections({ request, button, report, text, enabled }) {
     codex.append(text('strong', 'Codex'), text('p', state.codex?.status === 'connected'
       ? `${state.codex.auth === 'chatgpt' ? 'ChatGPT sign-in' : 'API key'} · ${state.codex.models.length} models discovered`
       : 'Verify the installed Codex CLI with codex-probe.', 'muted'));
+    if (state.codex?.auth === 'chatgpt' && !state.codex.review) {
+      codex.append(text('p', 'Review native Codex instructions and enable text reviews with codex-probe.', 'muted'));
+    }
+    el('connections-codex-review').hidden = !state.codex?.review;
+    if (state.codex?.review) {
+      const field = codexForm.elements.model;
+      const selected = field.value;
+      field.replaceChildren(...state.codex.models.map(({ id }) => new Option(id, id)));
+      if (state.codex.models.some(({ id }) => id === selected)) field.value = selected;
+      else field.value = state.codex.models.find(({ isDefault }) => isDefault)?.id ?? field.options[0]?.value ?? '';
+    }
     const kiro = text('li', '', 'dot-row');
     kiro.append(text('strong', 'Kiro'), text('p', state.kiro
       ? `${(state.kiro.confirmed / 100).toFixed(2)} credits used · ${(state.kiro.headroom / 100).toFixed(2)} available to reserve${state.kiro.fresh ? '' : ' · Reading needs refresh'}`
@@ -104,6 +117,37 @@ export function wireConnections({ request, button, report, text, enabled }) {
     finally { submit.disabled = false; }
   });
   guideForm.addEventListener('change', () => { guideReview.hidden = true; });
+  codexForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = codexForm.querySelector('button[type="submit"]');
+    const id = crypto.randomUUID();
+    function showReview(record) {
+      const { phase, result } = record.payload;
+      codexResult.replaceChildren(text('p', `Review ${id}`, 'muted'));
+      if (phase === 'completed') {
+        codexResult.append(text('pre', result.output), text('p',
+          `${result.inputTokens} input · ${result.cacheReadInputTokens} cached · ${result.outputTokens} output tokens`, 'muted'));
+      } else {
+        codexResult.append(text('p', phase === 'running' ? 'The review is running.' :
+          record.payload.message ?? 'The review ended without a verified answer.'));
+        if (phase === 'running') codexResult.append(check);
+      }
+    }
+    const check = button('Check status', async () => {
+      try { showReview(await request('codex-review-status', { id })); }
+      catch (error) { report(error.message, true); }
+    });
+    submit.disabled = true;
+    codexResult.hidden = false;
+    codexResult.replaceChildren(text('p', `Running review ${id}`, 'muted'));
+    try {
+      const { model, brief } = Object.fromEntries(new FormData(codexForm));
+      showReview(await request('codex-review', { id, model, brief }));
+    } catch (error) {
+      codexResult.append(check);
+      report(error.message, true);
+    } finally { submit.disabled = false; }
+  });
   new MutationObserver(refresh).observe(page, { attributes: true, attributeFilter: ['hidden'] });
   setInterval(refresh, 2000);
 }

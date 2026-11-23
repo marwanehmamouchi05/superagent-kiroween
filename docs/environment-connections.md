@@ -22,4 +22,13 @@ superagent codex-probe --file codex-profile.json --state-dir STATION_STATE
 superagent kiro-probe --file kiro-profile.json --state-dir STATION_STATE
 ~~~
 
-The live Windows Codex probe verified ChatGPT account mode and discovered ten models without starting a turn. Kiro reviews use the separately signed-in Kiro CLI and account budget. [Kiro connections and review commands](environment-kiro.md)
+With an active ChatGPT sign-in, the verified native Codex CLI can review text supplied by the operator. If the probe shows an `instructionsDigest`, inspect the native `AGENTS.md` and `AGENTS.override.md` files and include the exact digest in your probe file to approve those instructions for reviews. A changed executable or instruction file requires another probe. Open **Review text with Codex** in Connections, pick a discovered model, and submit the exact text you want reviewed. The CLI accepts the same request with `id`, `model`, and `brief`.
+
+~~~text
+superagent codex-review --file approved-codex-review.json --state-dir STATION_STATE
+superagent codex-review-status --id WORK_ID --state-dir STATION_STATE
+~~~
+
+The native ephemeral review uses the connected ChatGPT account. The returned Station-signed record includes the model, execution identity, final text and reported input, cached input and output tokens. A duplicate work ID and brief returns the saved record. Check the original work ID when a review is interrupted. [Codex CLI developer commands](https://developers.openai.com/codex/cli/reference)
+
+Kiro reviews use the separately signed-in Kiro CLI and account budget. [Kiro connections and review commands](environment-kiro.md)

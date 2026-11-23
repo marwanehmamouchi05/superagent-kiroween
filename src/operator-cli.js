@@ -58,6 +58,7 @@ const help = `SuperAgent operator
   kiro-budget-status | kiro-budget-update --file <approved-credit-reading-or-event.json>
   kiro-probe --file <kiro-profile.json>
   codex-probe --file <codex-profile.json>
+  codex-review --file <approved-review.json> | codex-review-status --id <work-id>
   model-connections | model-save | model-test | model-disconnect --file <model-profile-or-request.json>
   share-build | share-read --file <bundle-definition-or-release.json> --out <bundle.json>
   share-inspect | share-install | share-publish --file <bundle.json> --pin <verified-publisher-fingerprint>
@@ -125,13 +126,15 @@ try {
         'maintenance-profile', 'semantic-profile', 'approval',
       ].map((name) => [name, { type: 'string' }])),
       wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' }, headless: { type: 'boolean' }, creator: { type: 'boolean' },
+      version: { type: 'boolean' },
       'model-profile': { type: 'string', multiple: true },
     },
   });
   const [command] = positionals;
   const root = values['state-dir'] || process.env.SUPERAGENT_STATE_DIR;
   const revision = values.revision === undefined ? undefined : Number(values.revision);
-  if (values.help || !command) process.stdout.write(help);
+  if (values.version) process.stdout.write(JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version + '\n');
+  else if (values.help || !command) process.stdout.write(help);
   else if (positionals.length !== 1) throw new StationError('CONFIG', 'Choose one operator command.');
   else if (command === 'verify-record') print(verifyMissionRecord(readRecord(values.file), readRecord(values.trust)));
   else if (command === 'automation-verify') print(verifyAutomationReceipt(readRecord(values.file), values.pin));
@@ -264,6 +267,8 @@ try {
   else if (command === 'kiro-review') print(await runKiroReview(root, readRecord(values.file)));
   else if (command === 'kiro-review-status') print(await kiroReviewStatus(root, values.id));
   else if (command === 'kiro-review-cancel') print(requestKiroReviewCancellation(root, values.id));
+  else if (command === 'codex-review') print(await operatorAction(root, command, readRecord(values.file)));
+  else if (command === 'codex-review-status') print(await operatorAction(root, command, { id: values.id }));
   else if (['model-connections', 'model-save', 'model-test', 'model-disconnect'].includes(command)) {
     print(await operatorAction(root, command, values.file ? readRecord(values.file) : {}));
   }

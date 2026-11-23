@@ -179,6 +179,15 @@
         <section class="panel" aria-labelledby="connections-coding-title">
           <h2 id="connections-coding-title">Coding environments</h2>
           <ul class="dot-list" id="connections-coding"></ul>
+          <details id="connections-codex-review" hidden>
+            <summary>Review text with Codex</summary>
+            <form id="connections-codex-form" class="stack">
+              <label>Codex model<select name="model" required></select></label>
+              <label>Text to review<textarea name="brief" rows="4" maxlength="16000" required></textarea></label>
+              <button type="submit" class="secondary">Run on ChatGPT account</button>
+            </form>
+            <div id="connections-codex-result" class="workspace-review" aria-live="polite" hidden></div>
+          </details>
         </section>
         <section class="panel" aria-labelledby="connections-plugins-title">
           <h2 id="connections-plugins-title">Plugins and guidance</h2>

@@ -294,8 +294,8 @@ button[aria-current] { color: var(--accent); }
 .workspace-review { padding: .78rem .87rem; border: 1px solid #514872; background: #232131; border-radius: var(--radius); }
 .workspace-review h3 { margin-bottom: .5rem; }
 .workspace-review button { margin-top: .72rem; }
-#connections-guide-review { overflow-wrap: anywhere; }
-#connections-guide-review pre { white-space: pre-wrap; }
+#connections-guide-review, #connections-codex-result { overflow-wrap: anywhere; }
+#connections-guide-review pre, #connections-codex-result pre { white-space: pre-wrap; }
 
 .inspector {
   grid-row: 1;
