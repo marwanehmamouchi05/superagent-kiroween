@@ -17,6 +17,7 @@ const [record] = JSON.parse(packed.stdout);
 const files = new Set(record.files.map(({ path }) => path));
 for (const required of [
   'src/creator/recipes.js', 'src/creator/operator.js', 'src/creator/workbench.js', 'operator-console/creator.js',
+  'src/creator/repair.js', 'scripts/catalog/cognitive-probes.mjs', 'scripts/creator-repair-verification.mjs',
   'fixtures/ai-architecture-catalog.csv', 'scripts/catalog-benchmark.mjs', '.kiro/specs/superagent-creator/design.md', 'docs/creator.md',
   'src/airport-cli.js', 'src/workspace/operator.js', 'src/workspace/context.js', 'operator-console/workspace.js',
   'src/platform/hierarchy.js', 'src/workspace/maintenance.js',

@@ -7,12 +7,20 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkSchedule, associativeMemory, evidenceRevision, graphSearch, policies, retrieval, ruleGate, schedules, scheduling } from './catalog/experiments.mjs';
 import { boundedAssignment, boundedSynthesis, decisionUnderUncertainty, deduction, distributionShift, lifecycleBench, replicaMerge, utility } from './catalog/additional.mjs';
+import { allocateByContract, bayesianSignals, causalControls, finiteModelCheck, mutationChecks,
+  partialOrder, rollingController, rollouts } from './catalog/cpu-probes.mjs';
+import { cognitiveProbes } from './catalog/cognitive-probes.mjs';
+import { placementSearch } from './catalog/placement-search.mjs';
+import { verifyMaintenanceFinding, verifyRun } from '../sdk/index.js';
+import { recordDigest } from '../src/custody.js';
+import { choiceAblation, declarationModel, grammarProbes, minimizeTrace } from './catalog/quality-probes.mjs';
 
 const args = parseArgs({ options: Object.fromEntries(
-  ['out', 'catalog', 'release-log', 'solver-python', 'solver-deps', 'commit'].map((key) => [key, { type: 'string' }])),
+  ['out', 'catalog', 'release-log', 'solver-python', 'solver-deps', 'classical-deps', 'model-evidence', 'repair-evidence', 'commit']
+    .map((key) => [key, { type: 'string' }])),
 }).values;
 if (!args.out) throw Error('Provide --out for a new catalog benchmark evidence file.');
-if (Boolean(args['solver-python']) !== Boolean(args['solver-deps'])) throw Error('Set both optional solver paths.');
+if ((args['solver-deps'] || args['classical-deps']) && !args['solver-python']) throw Error('Set the Python interpreter for the selected solver dependencies.');
 const source = fs.readFileSync(args.catalog ?? new URL('../fixtures/ai-architecture-catalog.csv', import.meta.url));
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -60,8 +68,22 @@ const raw = {
   synthesis: await boundedSynthesis(),
   drift: await distributionShift(),
   annealing: await boundedAssignment(),
+  uct: await rollouts(),
+  protocol: await finiteModelCheck(),
+  partialOrder: await partialOrder(),
+  horizon: await rollingController(),
+  bayesian: await bayesianSignals(),
+  causal: await causalControls(),
+  mutation: await mutationChecks(),
+  contract: await allocateByContract(),
+  cognitive: await cognitiveProbes(),
+  placementSearch: await placementSearch(),
+  grammar: await grammarProbes(),
+  minimization: await minimizeTrace(),
+  lifecycleModel: await declarationModel(),
+  ablation: await choiceAblation(),
 };
-if (args['solver-python']) {
+if (args['solver-deps']) {
   const started = performance.now();
   const result = spawnSync(args['solver-python'], [
     fileURLToPath(new URL('./catalog/solvers.py', import.meta.url)), path.resolve(args['solver-deps']),
@@ -75,26 +97,46 @@ if (args['solver-python']) {
     }
   }
 }
+if (args['classical-deps']) {
+  const started = performance.now();
+  const result = spawnSync(args['solver-python'], [
+    fileURLToPath(new URL('./catalog/classical.py', import.meta.url)), path.resolve(args['classical-deps']),
+  ], { encoding: 'utf8', timeout: 12000, maxBuffer: 1024 * 1024, windowsHide: true });
+  if (result.status !== 0) raw.classicalGap = (result.stderr || result.error?.message || 'Classical solver process failed.').slice(0, 1800);
+  else {
+    raw.classical = JSON.parse(result.stdout);
+    raw.classical.processElapsedMicros = Math.round((performance.now() - started) * 1000);
+  }
+}
 
 const sources = {
   '01-01': 'https://www.cs.umd.edu/~nau/papers/nau2003shop2.pdf',
+  '01-03': 'https://github.com/aibasel/pyperplan',
   '01-09': 'https://ai.stanford.edu/~nilsson/OnlinePubs-Nils/PublishedPapers/astar.pdf',
   '01-12': 'https://developers.google.com/optimization/scheduling/job_shop',
   '02-04': 'https://microsoft.github.io/z3guide/docs/logic/propositional-logic/',
   '02-05': 'https://microsoft.github.io/z3guide/docs/logic/basiccommands/',
   '02-06': 'https://developers.google.com/optimization/scheduling/job_shop',
+  '02-08': 'https://potassco.org/clingo/',
+  '02-17': 'https://potassco.org/guide/language/',
   '03-14': 'https://cdn.aaai.org/AAAI/1990/AAAI90-164.pdf',
+  '03-16': 'https://arxiv.org/abs/cs/0004001',
+  '03-17': 'https://www.sciencedirect.com/science/article/pii/S0019995864902232',
   '04-09': 'https://doi.org/10.1561/1500000019',
   '04-12': 'https://doi.org/10.1007/s12559-009-9009-8',
   '04-14': 'https://webarchive.di.uminho.pt/haslab.uminho.pt/cbm/publications/conflict-free-replicated-data-types.html',
   '06-02': 'https://arxiv.org/abs/2310.03714',
   '06-05': 'https://research.google/pubs/alphaevolve-a-coding-agent-for-scientific-and-algorithmic-discovery/',
   '06-07': 'https://arxiv.org/abs/2505.22954',
+  '06-25': 'https://arxiv.org/abs/cs/0309048',
   '09-04': 'https://raft.github.io/raft.pdf',
   '09-06': 'https://webarchive.di.uminho.pt/haslab.uminho.pt/cbm/publications/conflict-free-replicated-data-types.html',
   '10-04': 'https://arxiv.org/abs/2312.00752',
   '10-14': 'https://platform.claude.com/docs/en/build-with-claude/prompt-caching',
   '12-01': 'https://doi.org/10.1007/s12559-009-9009-8',
+  '15-01': 'https://arxiv.org/abs/cs/0309048',
+  '15-02': 'https://arxiv.org/abs/cs/0004001',
+  '15-03': 'https://www.sciencedirect.com/science/article/pii/S0019995864902232',
 };
 
 const measured = new Map();
@@ -116,7 +158,13 @@ note('01-08', 'raw.utility', { candidate: count(raw.utility.result, (x) => x.eli
   baseline: count(raw.utility.result, (x) => x.naive === x.expected) });
 note('01-09', 'raw.aStar', routeSummary(raw.aStar));
 note('01-10', 'raw.weightedAStar', routeSummary(raw.weightedAStar), 'measured-surrogate', 'weighted A* only, without anytime improvement');
+note('01-11', 'raw.uct', { batches: raw.uct.result.length,
+  optimalChoices: raw.uct.result.map((x) => count(x.candidate, (entry) => entry.selected === x.expected)) },
+'measured', 'two-step finite UCT tree against a fixed routing policy');
 note('01-13', 'raw.uncertainty', { evaluatedBranches: raw.uncertainty.result.length }, 'measured-surrogate', 'one probe with two outcomes');
+note('01-14', 'raw.partialOrder', { ...raw.partialOrder.result }, 'measured-surrogate', 'execute independent steps from a fixed dependency plan');
+note('01-15', 'raw.horizon', { adaptive: count(raw.horizon.result, (x) => x.selected === x.expected),
+  pinned: count(raw.horizon.result, (x) => x.baseline === x.expected) }, 'measured-surrogate', 'one-step re-optimization using measured availability');
 note('01-16', 'raw.uncertainty', { affordableProbeCases: count(raw.uncertainty.result, (x) => x.analytic === 'probe') },
   'measured-surrogate', 'single-step belief model with a perfect probe');
 note('01-17', 'raw.uncertainty', { sampledAgreement: count(raw.uncertainty.result, (x) => x.sampled === x.analytic) },
@@ -124,6 +172,13 @@ note('01-17', 'raw.uncertainty', { sampledAgreement: count(raw.uncertainty.resul
 note('02-01', 'raw.rules', { correct: count(raw.rules.result, (x) => x.membership === x.expected) });
 note('02-02', 'raw.deduction', { correct: count(raw.deduction.result, (x) => JSON.stringify(x.closure) === JSON.stringify(x.expected)) },
   'measured-surrogate', 'fixed transitive relation, no Datalog engine');
+note('02-14', 'raw.protocol', raw.protocol.result, 'measured-surrogate', 'finite model for a single effect and two holders');
+note('02-19', 'raw.causal', { correctlyDiagnosed: count(raw.causal.result, (x) => x.intervention === x.expected),
+  baseline: count(raw.causal.result, (x) => x.correlatedBaseline === x.expected) },
+'measured-surrogate', 'fixed synthetic causal model with observed intervention outcomes');
+note('03-13', 'raw.bayesian', { posterior: count(raw.bayesian.result, (x) => x.decision === x.actual),
+  lastSignal: count(raw.bayesian.result, (x) => x.baseline === x.actual) },
+'measured-surrogate', 'one hidden variable and known independent observation likelihoods');
 note('04-03', 'raw.evidence', { replays: count(raw.evidence.result, (x) => JSON.stringify(x.snapshot) === JSON.stringify(x.rehydrated)) });
 note('04-09', 'raw.retrieval', { ...raw.retrieval.firstMatches, fixtures: raw.retrieval.fixtures.length }, 'measured', 'signed packaged controllers in QuickJS');
 for (const id of ['04-12', '12-01']) note(id, 'raw.hdc', { hdc: count(raw.hdc.result, (x) => x.hdc === x.expected),
@@ -139,13 +194,60 @@ note('06-16', 'raw.synthesis', { recipe: raw.synthesis.result.selected, holdout:
   'measured-surrogate', 'fixed program grammar and independent negative/positive cases');
 note('06-17', 'raw.synthesis', { recipe: raw.synthesis.result.selected, holdout: raw.synthesis.result.test.length },
   'measured-surrogate', 'three candidates and two counterexamples, no general synthesis engine');
+note('07-11', 'raw.causal', { effective: count(raw.causal.result, (x) => x.negativeControl) });
+note('07-12', 'raw.ablation', raw.ablation.result, 'measured', 'scope invariant ablation on a harmless fixture');
+note('08-01', 'raw.grammar', { cases: raw.grammar.result.reduce((n, x) => n + x.cases, 0),
+  wrongExpected: raw.grammar.result.reduce((n, x) => n + x.wrongExpected, 0) },
+  'measured', 'seeded recipes with required-field and boundary invariants');
+note('08-02', 'raw.lifecycleModel', raw.lifecycleModel.result, 'measured-surrogate', 'finite state traces and an independent lifecycle reducer');
+note('08-04', 'raw.grammar', { result: raw.grammar.result }, 'measured', 'generated harmless recipe forms and invalid grammar alternatives');
+note('08-05', 'raw.lifecycleModel', { disagreements: raw.lifecycleModel.result.disagreements.length },
+  'measured', 'compare two independent fixture state reducers');
+note('08-06', 'raw.mutation', { invariance: raw.mutation.result.metamorphic });
+note('08-07', 'raw.mutation', { killed: raw.mutation.result.killed });
+note('08-10', 'raw.protocol', raw.protocol.result, 'measured-surrogate', 'abstract state graph, no network vulnerability reproduction');
+note('08-17', 'raw.minimization', raw.minimization.result, 'measured', 'isolate a two-event failure in a synthetic log');
+note('09-02', 'raw.contract', { acceptedMatches: count(raw.contract.result, (x) => x.selected === x.expected) },
+  'measured-surrogate', 'bounded announce, evaluate and bid selection over synthetic live offers');
 note('10-18', 'raw.rules', { bitsetEquivalent: raw.rules.result.every((x) => x.bitset === x.membership) },
   'measured-surrogate', 'scalar bitsets, no SIMD performance inference');
 note('11-14', 'raw.annealing', raw.annealing.result);
+for (const [id, method] of Object.entries({
+  '06-11': 'random', '09-08': 'particles', '09-09': 'ants', '11-01': 'genetic', '11-05': 'particles',
+  '11-06': 'ants', '11-15': 'tabu', '11-16': 'distribution',
+})) {
+  const summary = raw.placementSearch.result.map((row) => ({
+    id: row.id, optimal: count(row.techniques[method], ({ score }) => score === row.exact.score),
+    randomOptimal: count(row.techniques.random, ({ score }) => score === row.exact.score),
+    feasible: count(row.techniques[method], ({ over }) => over === 0),
+    runs: row.techniques[method].length, evaluationsPerRun: row.techniques[method][0].evaluations,
+  }));
+  note(id, 'raw.placementSearch', { method, summary }, 'measured', 'fixed binary Station placements with exhaustive optima and independently constrained offers');
+}
+note('07-13', 'raw.placementSearch', { seeds: raw.placementSearch.result[0].techniques.random.map(({ seed }) => seed),
+  cases: raw.placementSearch.result.length }, 'measured', 'replication across four specified seeds');
 note('16-05', 'raw.uncertainty', { savedNegativeCost: count(raw.uncertainty.result, (x) => x.realizedBetter) },
   'measured-surrogate', 'fixed costs for measuring or acting, no durable debt log');
 note('16-11', 'raw.evidence', { retractedCase: raw.evidence.result.find(({ id }) => id === 'retracted') },
   'measured-surrogate', 'observation retraction, no learned memory falsification engine');
+note('16-08', 'raw.causal', { ruledOutConfounding: count(raw.causal.result, (x) => x.intervention === x.expected) },
+  'measured-surrogate', 'cause-directed intervention in a fixed diagnostic model');
+note('16-21', 'raw.protocol', { negativeControl: raw.protocol.result.missingGuardControl.violated },
+  'measured-surrogate', 'one invariant and a finite witness search');
+for (const [id, probe] of Object.entries(raw.cognitive)) {
+  note(id, 'raw.cognitive.' + id, { method: probe.method, baseline: probe.baseline,
+    cases: probe.samples.result.length, correctCandidate: count(probe.samples.result, (row) => row.correct.candidate) },
+  'measured', 'Kiro-authored bounded CPU fixtures');
+}
+if (raw.classical) {
+  const pddl = raw.classical.pddl;
+  const asp = raw.classical.asp;
+  const correct = (scenarios, expected) => count(scenarios, (row) =>
+    row.samples.every(({ result }) => JSON.stringify(result) === JSON.stringify(expected(row))));
+  note('01-03', 'raw.classical.pddl', { correct: correct(pddl, (row) => row.expected), cases: pddl.length }, 'measured', 'Pyperplan STRIPS subset');
+  note('02-08', 'raw.classical.asp', { correct: correct(asp, (row) => [row.expected]), cases: asp.length }, 'measured', 'native clingo stable-model solver');
+  note('02-17', 'raw.classical.asp', { revoked: asp.find(({ id }) => id === 'revoked').samples[0].result }, 'measured', 'one defeasible rule using negation as failure');
+}
 if (raw.solvers) {
   note('02-04', 'raw.solvers.sat', raw.solvers.sat[0].result, 'measured', 'Z3 boolean fragment positive/negative control');
   note('02-05', 'raw.solvers.smt', { correct: count(raw.solvers.smt, (rows) =>
@@ -156,6 +258,30 @@ if (raw.solvers) {
     release: raw.schedules.result.map((x) => ({ id: x.id, feasible: x.feasible, makespanMs: x.selected.makespanMs,
       unscheduled: x.selected.unscheduled.length, bytes: x.selected.bytes })),
   }, 'measured', 'OR-Tools CP-SAT compared with shipped planner on the same finite scheduling constraints');
+}
+if (args['model-evidence']) {
+  const bytes = fs.readFileSync(args['model-evidence']);
+  const result = JSON.parse(bytes);
+  if (!result.accepted || !result.local || result.accelerator !== 'cpu' || result.trials.length !== 2) throw Error('Supply the successful CPU learning trial.');
+  const checked = result.trials.map(({ record, trust, mode, wallMs }) => ({
+    mode, wallMs, ...verifyRun(record, trust),
+  }));
+  if (checked[0].metrics.modelCalls !== 1 || checked[1].metrics.modelCalls !== 0 ||
+      checked.some(({ outcome }) => outcome !== 'completed')) throw Error('The model and reuse calls differ from the signed results.');
+  raw.model = { sha256: hash(bytes), weightSha256: result.weights, checked };
+  note('10-02', 'raw.model', { checked, weightSha256: result.weights }, 'measured', 'approved quantized Qwen on CPU and verified offline reuse');
+}
+if (args['repair-evidence']) {
+  const bytes = fs.readFileSync(args['repair-evidence']);
+  const result = JSON.parse(bytes);
+  const checked = verifyRun(result.record, result.trust);
+  const finding = verifyMaintenanceFinding(result.signed, result.trust.stations[0]);
+  if (!finding.accepted || checked.outcome !== 'completed' ||
+      result.record.payload.run.result.output.finding !== recordDigest(result.signed)) {
+    throw Error('Supply the successful independently verified source repair.');
+  }
+  raw.repair = { sha256: hash(bytes), checked, baseline: finding.baseline, candidate: finding.accepted.id, trials: finding.candidates };
+  note('16-18', 'raw.repair', { checked, candidate: finding.accepted.id }, 'measured-surrogate', 'signed bounded planner fragment candidate with independent acceptance checks');
 }
 
 const replay = {
@@ -252,7 +378,9 @@ const ledger = rows.map((row) => {
 });
 const counts = Object.groupBy(ledger, ({ evidence }) => evidence);
 const byStatus = Object.fromEntries(Object.entries(counts).map(([key, values]) => [key, values.length]));
-const runnerInputs = ['./catalog-benchmark.mjs', './catalog/experiments.mjs', './catalog/additional.mjs', './catalog/solvers.py'];
+const runnerInputs = ['./catalog-benchmark.mjs', './catalog/experiments.mjs', './catalog/additional.mjs',
+  './catalog/solvers.py', './catalog/cpu-probes.mjs', './catalog/cognitive-probes.mjs', './catalog/classical.py',
+  './catalog/placement-search.mjs', './catalog/quality-probes.mjs'];
 const report = {
   format: 1, catalogSha256: hash(source), rows: ledger.length, byStatus, commit: args.commit ?? null,
   runtime: { os: process.platform, version: os.release(), arch: process.arch, node: process.version, cpus: os.availableParallelism() },
@@ -263,4 +391,5 @@ const report = {
 };
 fs.writeFileSync(path.resolve(args.out), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
 console.log(JSON.stringify({ rows: report.rows, byStatus, catalogSha256: report.catalogSha256,
-  retrieval: report.raw.retrieval.firstMatches, solverGap: report.raw.solverGap, output: path.resolve(args.out) }, null, 2));
+  retrieval: report.raw.retrieval.firstMatches, solverGap: report.raw.solverGap, classicalGap: report.raw.classicalGap,
+  output: path.resolve(args.out) }, null, 2));

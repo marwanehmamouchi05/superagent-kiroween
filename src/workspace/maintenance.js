@@ -10,6 +10,7 @@ import { createDurableApplicationHost } from '../platform/durable-application-ho
 import { openOperator } from '../operator-store.js';
 import { publicKeyFromWire, writeAtomic } from '../station.js';
 import { withStationLock } from '../station-lock.js';
+import { synthesizeCreatorEdits } from '../creator/repair.js';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const fail = (message) => { throw platformError('MAINTENANCE', message); };
@@ -85,6 +86,10 @@ export async function evaluateMaintenance(stateDir, { root, approval, verifier, 
   checkCases(target);
   checkCases(independent);
   if (target.some(({ id }) => independent.some((item) => item.id === id))) fail('Use separate targeted and independent checks.');
+  if (approval.synthesis !== undefined) {
+    if (candidates !== undefined) fail('Choose either Creator synthesis or a supplied set of candidates.');
+    candidates = synthesizeCreatorEdits(approval);
+  }
   if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 6 ||
       !candidates.every((item) => isSlug(item?.id) && typeof item.replacement === 'string' && item.replacement.trim() &&
         item.replacement.length <= 15000 && !item.replacement.includes('\r')) ||
@@ -109,6 +114,7 @@ export async function evaluateMaintenance(stateDir, { root, approval, verifier, 
   }
   return op.identity.sign({
     type: 'workspace-maintenance', format: 1, station: op.pin, signer: op.identity.publicKeyB64, mission: approval.mission, file: approval.file,
+    ...(approval.synthesis ? { synthesis: approval.synthesis } : {}),
     approvalDigest: recordDigest(approval), verifierDigest: approval.verifierDigest, baselineDigest: approval.sourceDigest,
     baseline: baselineChecks, candidates: results, accepted, recordedAt: new Date().toISOString(),
   });

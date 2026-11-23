@@ -40,6 +40,7 @@ const help = `SuperAgent operator
   unpair --pin <peer-fingerprint>
   workspace-list
   creator-setup | creator-profiles | creator-skills
+  creator-repair-setup --file <approved-repair-project.json>
   creator-preview | creator-launch | creator-install --file <request.json>
   creator-status | creator-review --id <mission-id> [--out <review.json>]
   creator-skill-promote | creator-skill-rollback --file <request.json>

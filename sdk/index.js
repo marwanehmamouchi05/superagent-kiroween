@@ -19,3 +19,4 @@ export { verifyMissionRecord as verifyRun } from '../src/run-record.js';
 export { createCreatorHost, createCreatorPackage } from '../src/creator/workbench.js';
 export { creatorProfiles } from '../src/creator/profiles.js';
 export { compileCreatorRecipe, validateCreatorRecipe } from '../src/creator/recipes.js';
+export { createCreatorRepairPackage, CREATOR_REPAIR } from '../src/creator/repair.js';

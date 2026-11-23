@@ -14,6 +14,7 @@ import { testAgentPackage } from '../platform/package-tools.js';
 import { validateCreatorRecipe } from './recipes.js';
 import { creatorError, creatorProfiles, creatorSpec, creatorTask, draftCreatorRecipe } from './profiles.js';
 import { candidateFor, createCreatorPackage, CREATOR_PROJECT } from './workbench.js';
+import { createCreatorRepairPackage } from './repair.js';
 
 const creatorPackage = (op, model) => createCreatorPackage({ privateKey: op.identity.privateKey, model });
 const own = (value, key) => Object.hasOwn(value ?? {}, key);
@@ -255,6 +256,16 @@ export async function creatorAction(root, action, data = {}, runtime) {
     return { artifact, recipe, profile: spec.profile, ref, package: signed, verification, trust };
   }
   if (action === 'creator-skills') return op.config().creatorSkills ?? {};
+  if (action === 'creator-repair-setup') {
+    if (!creatorId(data.project) || !creatorId(data.experiment)) throw creatorError('Name the maintenance project and its pinned experiment.');
+    return editOperator(root, (local, config) => {
+      const record = createCreatorRepairPackage({ privateKey: local.identity.privateKey, experiment: data.experiment });
+      const installed = configurePlatform(local, config, 'package-install', { record, publisherPin: local.pin });
+      configurePlatform(local, config, 'package-approve',
+        { ...scope(installed.ref, local, null, 'repair', ['evaluate'], true), project: data.project });
+      return { ...installed, record, project: data.project, operation: 'repair', initialState: {} };
+    });
+  }
   if (action === 'creator-setup') {
     const model = data.model ?? null;
     if (!(model === null || isSlug(model))) throw creatorError('Choose an approved model ID.');

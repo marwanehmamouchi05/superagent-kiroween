@@ -34,6 +34,10 @@ Use `--model-profile` with an explicitly configured provider. Run `creator-setup
 
 For protected builds, pair trusted Stations and configure the owner-approved standby and Lighthouse. Enable the Creator workbench on each compatible host and approve the originating publisher and exact package, project `creator`, `build` operation and command, and checkpoint scope. The workbench uses the existing application snapshot lineage. A recovering Station applies the committed snapshot before finishing.
 
+## Generate a source repair candidate
+
+The maintenance workbench can synthesize planner changes using the `planner-action-equivalence-v1` strategy. Pin the exact source file, fragment and verifier digest in the existing maintenance profile. Set `approval.synthesis` to the strategy name. Supply separate target and independent cases in the verifier. Start `superagent serve --maintenance-profile PROFILE` and run `creator-repair-setup` with the maintenance project and experiment ID. Launch the returned package's `repair` operation with an empty input and checkpoint. The signed finding records all trial results and an accepted patch if one passes. Review its digest and apply it in an isolated checkout using the ordinary change procedure.
+
 ## Reproduce the verification
 
 Run the checks from the installed `node_modules/superagent-station` directory.
@@ -42,8 +46,9 @@ Run the checks from the installed `node_modules/superagent-station` directory.
 node --test --test-concurrency=1
 node scripts/catalog-benchmark.mjs --out CATALOG.json
 node scripts/creator-model-verification.mjs --llama LLAMA_SERVER --weights GGUF --sha256 WEIGHTS_SHA256 --out MODEL.json
+node scripts/creator-repair-verification.mjs --out REPAIR.json
 ```
 
-For the OR-Tools and Z3 measurements, pass `--solver-python` and `--solver-deps` to the catalog runner. Install those Python engines into a dedicated dependency directory. The output records their versions. To attach the installed regression observations to the catalog, pass `--release-log` with the suite output. The report links measurements to source and runner SHA-256 hashes and records every catalog ID.
+For the OR-Tools and Z3 measurements, pass `--solver-python` and `--solver-deps` to the catalog runner. Pass `--classical-deps` for Pyperplan and clingo. Install the engines into dedicated dependency directories. The report records their versions. Attach regression results with `--release-log` and signed trials with `--model-evidence` or `--repair-evidence`. The report links measurements to source and runner SHA-256 hashes and records every catalog ID.
 
 Benchmark conclusions are scoped to the workloads and settings in the report. For search score ties the Creator defaults to BM25. The operator can choose the alternate profile. The current learner stores tested recipes and signed evidence. The local trial uses model inference with fixed weights.
