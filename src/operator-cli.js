@@ -30,6 +30,7 @@ import { endpointUrl } from './recovery-policy.js';
 import { createMaintenanceHost, evaluateMaintenance, verifyMaintenanceFinding } from './workspace/maintenance.js';
 import { createLocalSemanticRanker } from './environment/semantic-provider.js';
 import { verifyAutomationReceipt } from './environment/automation.js';
+import { kiroReviewStatus, requestKiroReviewCancellation, runKiroReview, verifyKiroConnection } from './environment/kiro-work.js';
 
 const help = `SuperAgent operator
 
@@ -54,6 +55,8 @@ const help = `SuperAgent operator
   project-create | project-read | project-entry | project-context | project-handoff | project-continue --file <request.json>
   project-context | project-handoff --file <request.json> [--semantic-profile <local-minilm.json>]
   kiro-budget-status | kiro-budget-update --file <approved-credit-reading-or-event.json>
+  kiro-probe --file <kiro-profile.json>
+  kiro-review --file <approved-review.json> | kiro-review-status | kiro-review-cancel --id <work-id>
   automation-list | automation-run --id <run-id>
   automation-account-approve | automation-account-revoke | automation-account-test --file <account-request.json>
   automation-preview | automation-approve --file <workflow-or-preview.json> [--out <result.json>]
@@ -248,6 +251,10 @@ try {
   }
   else if (command === 'kiro-budget-status') print(await operatorAction(root, command));
   else if (command === 'kiro-budget-update') print(await operatorAction(root, command, readRecord(values.file)));
+  else if (command === 'kiro-probe') print(await verifyKiroConnection(root, readRecord(values.file)));
+  else if (command === 'kiro-review') print(await runKiroReview(root, readRecord(values.file)));
+  else if (command === 'kiro-review-status') print(await kiroReviewStatus(root, values.id));
+  else if (command === 'kiro-review-cancel') print(requestKiroReviewCancellation(root, values.id));
   else if (command.startsWith('automation-')) {
     const input = values.file ? readRecord(values.file) : values.id ? { id: values.id } : {};
     const result = await operatorAction(root, command, input);
