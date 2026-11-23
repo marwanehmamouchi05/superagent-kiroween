@@ -4,16 +4,23 @@ import { performance } from 'node:perf_hooks';
 import { boundedJson, platformError } from './contracts.js';
 
 let engine;
+const controllerCpuUsage = process.threadCpuUsage ?? process.cpuUsage;
+const MAX_CONTROLLER_WALL_MS = 1000;
 
-export async function evaluateController(source, context, timeout) {
+export async function evaluateController(source, context, cpuLimitMs) {
   engine ??= newQuickJSWASMModuleFromVariant(variant);
   const module = await engine;
   const started = performance.now();
-  const cpu = process.cpuUsage();
+  const cpu = controllerCpuUsage();
   const runtime = module.newRuntime();
   runtime.setMemoryLimit(6 * 1024 * 1024);
   runtime.setMaxStackSize(128 * 1024);
-  runtime.setInterruptHandler(() => performance.now() - started > timeout);
+  let timedOut = false;
+  runtime.setInterruptHandler(() => {
+    const usage = controllerCpuUsage(cpu);
+    timedOut = usage.user + usage.system > cpuLimitMs * 1000 || performance.now() - started > MAX_CONTROLLER_WALL_MS;
+    return timedOut;
+  });
   const sandbox = runtime.newContext();
   try {
     const input = JSON.stringify(JSON.stringify(context));
@@ -26,7 +33,8 @@ export async function evaluateController(source, context, timeout) {
     const evaluated = sandbox.evalCode(program, 'agent.js', { type: 'global' });
     if (evaluated.error) {
       evaluated.error.dispose();
-      throw platformError('AGENT_SANDBOX', 'The controller failed, exceeded its limits, or used an unavailable API.');
+      throw platformError('AGENT_SANDBOX', timedOut ? 'The controller reached its execution time limit.' :
+        'The controller failed, exceeded its memory or stack limit, or used an unavailable API.');
     }
     let encoded;
     try {
@@ -38,7 +46,7 @@ export async function evaluateController(source, context, timeout) {
     if (Buffer.byteLength(encoded) > 16384) throw platformError('AGENT_PROTOCOL', 'The controller action exceeds 16 KiB.');
     const action = JSON.parse(encoded);
     if (!boundedJson(action, 16384)) throw platformError('AGENT_PROTOCOL', 'The controller returned an unsupported value.');
-    const usage = process.cpuUsage(cpu);
+    const usage = controllerCpuUsage(cpu);
     return { action, cpuMicros: usage.user + usage.system, wallMicros: Math.round((performance.now() - started) * 1000) };
   } finally {
     sandbox.dispose();

@@ -28,7 +28,7 @@ function main({ input, state, last }) {
 }
 ```
 
-Available actions are `command` and `delegate` with `name` and `input`, `infer` with `prompt`, and `finish` with `output`. The Station validates every action against the signed package and the current owner scope. The QuickJS WebAssembly sandbox has no host functions, filesystem, process or network APIs. Each turn has a CPU deadline, heap and stack limits, and a finite JSON result. The runtime discards the language context after the turn. Persist the fields needed for the next turn in `state`.
+Available actions are `command` and `delegate` with `name` and `input`, `infer` with `prompt`, and `finish` with `output`. The Station validates every action against the signed package and the current owner scope. The QuickJS WebAssembly sandbox has no host functions, filesystem, process or network APIs. Each turn has a `scriptMs` CPU budget, a one-second elapsed-time limit, heap and stack limits, and a finite JSON result. The runtime discards the language context after the turn. Persist the fields needed for the next turn in `state`.
 
 ## Embed in a controlled application
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { fixtureAnthropic, runCacheComparison } from '../scripts/cache-benchmark.mjs';
 import { runPlatformDemo } from '../scripts/platform-demo.mjs';
@@ -12,6 +13,24 @@ test('a user controller has a bounded VM with no Station host APIs', async () =>
   }`, {}, 100);
   assert.deepEqual(result.action, { process: 'undefined', require: 'undefined', fetch: 'undefined', fs: 'undefined' });
   await assert.rejects(evaluateController('function main(){ while(true) {} }', {}, 20), { code: 'AGENT_SANDBOX' });
+});
+
+test('controller execution tolerates a scheduling delay within its outer deadline', async (t) => {
+  let readings = 0;
+  const clock = t.mock.method(performance, 'now', () => readings++ === 0 ? 0 : 200);
+  const result = await evaluateController(`function main() {
+    let total = 0;
+    for (let i = 0; i < 10000; i++) total += i;
+    return { total };
+  }`, {}, 100);
+  assert.deepEqual(result.action, { total: 49995000 });
+  assert.ok(clock.mock.callCount() > 2);
+  clock.mock.restore();
+  readings = 0;
+  t.mock.method(performance, 'now', () => readings++ === 0 ? 0 : 1100);
+  await assert.rejects(evaluateController('function main(){ while(true) {} }', {}, 250), {
+    code: 'AGENT_SANDBOX', message: 'The controller reached its execution time limit.',
+  });
 });
 
 test('independent packages cooperate and recover a native project under the original Passport', { timeout: 65000 }, async () => {
