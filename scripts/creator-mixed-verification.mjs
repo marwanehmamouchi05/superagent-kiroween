@@ -6,11 +6,14 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, promisify } from 'node:util';
-import { exportRun, openStationProfile, startStation, stationAction, stationHistory, stationIdentity, verifyRun } from '../sdk/index.js';
+import { exportRun, openStationProfile, signAgentPackage, startStation, stationAction, stationHistory, stationIdentity,
+  verifyAgentPackage, verifyRun } from '../sdk/index.js';
+import { recordDigest } from '../src/custody.js';
 import { createLighthouseServer } from '../src/lighthouse.js';
 
 const required = ['out', 'ssh-key', 'known-hosts', 'ssh-port', 'guest-node', 'guest-package'];
-const { values } = parseArgs({ options: Object.fromEntries(required.map((key) => [key, { type: 'string' }])) });
+const { values } = parseArgs({ options: { ...Object.fromEntries(required.map((key) => [key, { type: 'string' }])),
+  team: { type: 'boolean' } } });
 if (required.some((key) => !values[key]) || !/^\d{1,5}$/.test(values['ssh-port']) ||
     [values['guest-node'], values['guest-package']].some((value) => !value.startsWith('/') || /[\r\n\0]/.test(value))) {
   throw Error('Supply the authorized loopback Ubuntu SSH connection, installed guest runtime, absolute Node path and a new output directory.');
@@ -87,6 +90,36 @@ async function startGuest() {
   }, 'the Ubuntu workbench listener');
 }
 
+async function launchReviewTeam(home, active, preview, cases) {
+  const integer = { type: 'integer', min: 0, max: 16 };
+  const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
+  const record = signAgentPackage({ privateKey: home.op.identity.privateKey, manifest: {
+    id: 'reference.build-checklist', version: '1.0.0', title: 'Build verification checklist', role: 'agent', runtime: 'quickjs-v1',
+    checkpoint: 1, operations: { review: { input: object({ expected: { type: 'array', items: integer, maxItems: 16 } }),
+      output: object({ positive: integer, negative: integer }) } },
+    state: object({}), hosts: { app: null, data: [], cpu: 1, memoryMiB: 16, gpu: false, model: null },
+    commands: {}, delegates: {}, limits: { turns: 2, scriptMs: 120 },
+  }, source: `function main({ input, state }) {
+    const positive = input.expected.filter(count => count > 0).length;
+    return { type: 'finish', state, output: { positive, negative: input.expected.length - positive } };
+  }` });
+  const { ref, publisherPin } = verifyAgentPackage(record);
+  await home.action('package-install', { record, publisherPin });
+  await home.action('package-approve', { ref, publisherPin, project: 'creator', owners: [home.peer.pin],
+    operations: ['review'], commands: [], delegates: [], model: null, returns: ['positive', 'negative'], snapshots: false, holdAfter: 0 });
+  const input = { name: 'Build and review the recovery library specialist', jobs: [
+    { id: 'build', estimatedMs: 2000, request: { kind: 'agent', protected: true,
+      input: { ref: preview.ref, project: 'creator', operation: 'build', input: { spec: preview.spec },
+        initialState: { phase: 0 }, budget: { turns: 4 } } } },
+    { id: 'review', estimatedMs: 500, after: ['build'], request: { kind: 'agent', input: { ref, project: 'creator',
+      operation: 'review', input: { expected: cases.map(({ expected }) => expected.ids.length) }, initialState: {} } } },
+  ] };
+  const decision = await home.action('batch-preview', input);
+  assert.deepEqual(decision.payload.comparison.selected.assignments.map(({ job, station }) => [job, station]),
+    [['build', active.pin], ['review', home.peer.pin]]);
+  return home.action('batch-launch', { ...input, approval: decision.payload.approval });
+}
+
 const start = performance.now();
 try {
   const topology = {
@@ -140,19 +173,27 @@ try {
   };
   const preview = await home.action('creator-preview', request);
   assert.equal(preview.state, 'review', JSON.stringify(preview));
-  const launched = await home.action('creator-launch', { preview: preview.preview });
+  const batch = values.team ? await launchReviewTeam(home, active, preview.preview.payload, request.cases) : null;
+  const launched = batch ? { id: batch.jobs[0].missionId } : await home.action('creator-launch', { preview: preview.preview });
   const stage = await waitFor(async () => {
     const view = stationHistory(home.op, launched.id)[0];
     if (view?.error && view.state === 'paused') throw Error(JSON.stringify(view.error));
     return (await guest('visits')).find(({ stage }) => stage?.missionId === launched.id && stage.turn === 1);
   }, 'the committed Ubuntu Creator build');
+  const agentId = stage.stage.agentId;
+  if (launched.agentId) assert.equal(agentId, launched.agentId);
+  if (batch) {
+    const before = await home.action('batch-status', { id: batch.id });
+    assert.equal(before.jobs[1].state, 'waiting');
+    assert.equal(stationHistory(home.op, before.jobs[1].missionId).length, 0);
+  }
   await stopGuest();
   const takeover = await waitFor(() => {
     const view = stationHistory(standby.op, launched.id)[0];
     if (view?.error && view.state === 'paused') throw Error(JSON.stringify(view.error));
     return view?.recovered && view;
   }, 'the Windows standby acquisition');
-  assert.equal(takeover.agentId, launched.agentId);
+  assert.equal(takeover.agentId, agentId);
   await startGuest();
   const fenced = await waitFor(async () => (await guest('visits')).find(({ id, state }) => id === stage.id && state === 'fenced'),
     'the returning Ubuntu holder to be fenced');
@@ -165,19 +206,39 @@ try {
   const record = exportRun(home.op, launched.id);
   const verified = verifyRun(record, trust);
   assert.equal(verified.recoveryHops, 1);
-  assert.equal(verified.agentId, launched.agentId);
+  assert.equal(verified.agentId, agentId);
   assert.equal(verified.turns, 2);
   assert.equal(verified.metrics.modelCalls, 0);
   const checkpoint = standby.service.op.platform.hosts.get('superagent-creator@1.0.0').snapshot('creator');
   assert.equal(checkpoint.revision, 1);
   const review = await home.action('creator-review', { id: launched.id });
   await home.action('creator-install', { id: launched.id, artifact: review.artifact });
+  let team;
+  if (batch) {
+    const done = await waitFor(async () => {
+      const value = await home.action('batch-status', { id: batch.id });
+      if (['failed', 'paused', 'cancelled'].includes(value.state)) throw Error(JSON.stringify(value));
+      return value.state === 'completed' && value;
+    }, 'the dependent review to settle');
+    assert.deepEqual(done.jobs.map(({ missionId }) => missionId), batch.jobs.map(({ missionId }) => missionId));
+    const [builder, reviewer] = done.jobs;
+    assert.equal(builder.agentId, agentId);
+    assert.equal(builder.receipt, recordDigest(record));
+    const reviewRecord = exportRun(home.op, reviewer.missionId);
+    const reviewResult = verifyRun(reviewRecord, trust);
+    assert.equal(reviewer.receipt, recordDigest(reviewRecord));
+    assert.notEqual(reviewResult.agentId, agentId);
+    assert.equal(reviewResult.metrics.modelCalls, 0);
+    assert.deepEqual(reviewRecord.payload.run.result.output, { positive: 1, negative: 1 });
+    team = { batch: done, review: reviewResult, reviewRecord, dependentHeldUntilVerified: true };
+  }
   const evidence = { topology, verified, stage, fenced, review: { profile: review.profile, ref: review.ref }, checkpointRevision: checkpoint.revision,
-    elapsedMs: Math.round(performance.now() - start) };
+    elapsedMs: Math.round(performance.now() - start), ...(team ? { team } : {}) };
   for (const [name, value] of Object.entries({ evidence, record, trust })) {
     fs.writeFileSync(path.join(localState, name + '.json'), JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   }
-  console.log(JSON.stringify({ verified, checkpointRevision: checkpoint.revision, evidence: path.join(localState, 'evidence.json') }, null, 2));
+  console.log(JSON.stringify({ verified, checkpointRevision: checkpoint.revision, evidence: path.join(localState, 'evidence.json'),
+    ...(team ? { batch: team.batch.id, reviews: team.batch.jobs.length } : {}) }, null, 2));
 } finally {
   await stopGuest().catch((error) => console.error('Guest stop: ' + error.message));
   tunnel?.kill();
