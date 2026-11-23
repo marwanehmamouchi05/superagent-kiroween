@@ -1,6 +1,6 @@
 {
   "name": "superagent-station",
-  "version": "1.4.0-preview.8",
+  "version": "1.4.0-preview.9",
   "private": true,
   "description": "Portable, operator-approved SuperAgents with a public SDK and signed application recovery",
   "type": "module",
