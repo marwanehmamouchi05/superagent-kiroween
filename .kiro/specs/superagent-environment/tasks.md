@@ -16,7 +16,11 @@
 - [x] Verify a 200-agent inventory over two Station identities with 100 jobs per operating system. Independently verify every receipt. Verify the eight-agent pre-dispatch outage and resume the original batch after the Ubuntu Station returns.
 - [x] Add support sets for project evidence with Kiro ENV-I05. Verify all 40 signed context checks and the preview.10 project upgrade from clean preview.11 installs on Windows and Ubuntu.
 - [x] Build preview.11 from `6e47255`. Verify 530 Windows passes with one POSIX-only skip, 531 Ubuntu passes, active-mission upgrades from preview.10, and the mixed-OS protected takeover. Independently verify the four signed release-check findings.
-- [ ] Complete the wider model connections, outside-SDK application tests, plugin policy comparisons, catalog research, and multi-Station team failure matrix.
+- [x] Verify Qwen on the CPU and signed-in Codex from the installed release. Exercise the OpenAI and Anthropic wire paths with controlled transport fixtures.
+- [x] Execute real Git and SQLite commands under scoped application grants on Windows and Ubuntu. Verify the native SQLite effect once after replay and both signed run records on each OS.
+- [x] Add executable evidence for 97 catalog IDs. Reproduce 70 independent probe rows on both operating systems. Record all 299 IDs, held-out results, and the exact adaptive-data gates.
+- [ ] Exercise live OpenAI and Anthropic API profiles with operator-authorized credentials and finish the 42 catalog rows that still require experiments. Retain 17 theoretical assessments and 19 apparatus requirements.
+- [ ] Complete the plugin policy comparisons and multi-Station team failure matrix.
 - [ ] Run installed verification and produce the release and evidence against the approved acceptance matrix.
 
 Record actual changes and checks here before marking a milestone complete.
