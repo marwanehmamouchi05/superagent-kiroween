@@ -1,9 +1,8 @@
-// Bounded Creator recipes compiled into model-free QuickJS agent packages.
-// This module is pure: no file, network, clock, randomness or model access.
-// The signed controller source is the fixed functions below followed by the
-// checked recipe as JSON data. Nothing from a recipe is emitted as code.
+// Creator recipes compile into QuickJS packages without host commands or model access.
+// Built-in recipes embed rules as data. A program recipe supplies sandboxed controller code.
 import { isSlug, platformError } from '../platform/contracts.js';
 import { validatePackageManifest } from '../platform/packages.js';
+import { validateSchema } from '../platform/schemas.js';
 
 const CODE = 'CREATOR_RECIPE';
 // Unicode control, format, surrogate, private-use, unassigned, and line or paragraph separators.
@@ -232,7 +231,7 @@ function recipeKind(recipe) {
   if (!isPlainObject(recipe)) throw fail('the recipe must be a plain object');
   const descriptor = Object.getOwnPropertyDescriptor(recipe, 'kind');
   const kind = descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
-  if (kind !== 'triage' && kind !== 'search') throw fail('the recipe kind must be triage or search');
+  if (!['triage', 'search', 'program'].includes(kind)) throw fail('choose a classification, search, or typed program recipe');
   return kind;
 }
 
@@ -266,7 +265,22 @@ function checkSearch(recipe) {
 }
 
 export function validateCreatorRecipe(recipe) {
-  return recipeKind(recipe) === 'triage' ? checkTriage(recipe) : checkSearch(recipe);
+  const kind = recipeKind(recipe);
+  if (kind === 'triage') return checkTriage(recipe);
+  if (kind === 'search') return checkSearch(recipe);
+  const { source, input, output } = dataFields(recipe, ['kind', 'source', 'input', 'output'], 'the program recipe');
+  if (typeof source !== 'string' || !source.isWellFormed() || !/^\s*function compute\s*\(/.test(source) ||
+      source.includes('\u0000') || Buffer.byteLength(source) > 2200 || input?.type !== 'object' || output?.type !== 'object') {
+    throw fail('supply function compute(input) and closed input and output object schemas');
+  }
+  try {
+    validateSchema(input, 'program input');
+    validateSchema(output, 'program output');
+  } catch (error) {
+    if (error.code !== 'SCHEMA') throw error;
+    throw fail(error.message);
+  }
+  return { kind, input, output, source: source.replace(/\r\n?/g, '\n').trim() };
 }
 
 // ---------- compilation ----------
@@ -275,6 +289,7 @@ const string = (maxLength) => ({ type: 'string', maxLength });
 const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
 
 function operationContract(recipe) {
+  if (recipe.kind === 'program') return { input: recipe.input, output: recipe.output };
   if (recipe.kind === 'triage') {
     return { input: object({ text: string(MAX_TEXT) }), output: object({ label: string(MAX_LABEL) }) };
   }
@@ -298,6 +313,8 @@ export function compileCreatorRecipe(definition) {
     commands: {}, delegates: {}, limits: { turns: 1, scriptMs: 250 },
   };
   validatePackageManifest(manifest);
-  const source = `${CONTROLLER}\n\nfunction main(context) {\n  return creatorRun(${JSON.stringify(checked)}, context);\n}\n`;
+  const source = checked.kind === 'program'
+    ? checked.source + '\n\nfunction main({ input }) {\n  return { type: "finish", output: compute(input), state: {} };\n}\n'
+    : `${CONTROLLER}\n\nfunction main(context) {\n  return creatorRun(${JSON.stringify(checked)}, context);\n}\n`;
   return { manifest: JSON.parse(JSON.stringify(manifest)), source, initialState: {}, operation: 'run' };
 }

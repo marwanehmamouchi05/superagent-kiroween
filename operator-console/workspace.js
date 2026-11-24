@@ -2,13 +2,13 @@ import { options, wireConversation } from './conversation.js';
 const el = (id) => document.getElementById(id);
 const values = (form) => Object.fromEntries(new FormData(form));
 
-export function wireWorkspace({ action, button, report, text, enabled, shell, onDots, openRun }) {
+export function wireWorkspace({ action, transferFile, button, report, text, enabled, shell, onDots, openRun }) {
   const dotEditor = el('dot-editor');
   let dotPreview;
   let skillPreview;
   let inventory = [];
   let inventoryKey;
-  const conversation = wireConversation({ action, button, report, text, enabled, shell, refreshListing, openRun });
+  const conversation = wireConversation({ action, transferFile, button, report, text, enabled, shell, refreshListing, openRun });
 
   async function refreshListing() {
     const snapshot = await action('workspace-list', {});

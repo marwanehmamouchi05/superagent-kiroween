@@ -18,7 +18,7 @@ internal static class Program
 
 internal sealed class WorkspaceWindow : Form
 {
-    private readonly Color canvas = Color.FromArgb(24, 23, 22);
+    private readonly Color canvas = Color.FromArgb(23, 26, 32);
     private readonly Label status = new Label();
     private const int UseImmersiveDarkMode = 20;
 
@@ -37,7 +37,7 @@ internal sealed class WorkspaceWindow : Form
         status.Text = "Opening your workspace…";
         status.Dock = DockStyle.Fill;
         status.TextAlign = ContentAlignment.MiddleCenter;
-        status.ForeColor = Color.FromArgb(240, 234, 223);
+        status.ForeColor = Color.FromArgb(239, 241, 245);
         Controls.Add(status);
         Shown += Connect;
     }

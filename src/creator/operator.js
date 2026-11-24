@@ -75,7 +75,7 @@ async function recommendations(op, data, runtime, launchId = randomUUID()) {
   if (!creatorId(base.id) || base.id === 'creator' || base.id === 'creator-model') {
     throw creatorError('Choose a distinct package ID for the new agent.');
   }
-  if (data.kind !== undefined && !['search', 'triage'].includes(data.kind)) throw creatorError('Choose a supported authoring task.');
+  if (data.kind !== undefined && !creatorProfiles(data.kind).length) throw creatorError('Choose a supported authoring task.');
   if (data.offline !== undefined && typeof data.offline !== 'boolean') throw creatorError('Use an explicit offline setting.');
   if (data.protected !== undefined && typeof data.protected !== 'boolean') throw creatorError('Use an explicit protection setting.');
   const config = op.config();
@@ -89,7 +89,7 @@ async function recommendations(op, data, runtime, launchId = randomUUID()) {
   }
   const explicit = data.recipe === undefined ? null : validateCreatorRecipe(data.recipe);
   const kind = data.kind ?? explicit?.kind ?? learned?.recipe.kind ?? creatorTask(base.goal);
-  if (!kind) return { state: 'clarification', question: 'Should the agent classify text by rules or rank the supplied documents?' };
+  if (!kind) return { state: 'clarification', question: 'Describe the inputs and expected results, or supply a typed program recipe.' };
   if ((explicit && explicit.kind !== kind) || (learned && learned.recipe.kind !== kind)) {
     throw creatorError('The recipe or learned skill is for a different kind of agent.', 'CREATOR_PROFILE');
   }
@@ -101,6 +101,7 @@ async function recommendations(op, data, runtime, launchId = randomUUID()) {
   }
   if (explicit && learned) throw creatorError('Choose one recipe source for this build.');
   const recipe = explicit ?? learned?.recipe ?? draftCreatorRecipe(base.goal, kind);
+  if (kind === 'program' && !recipe) return { state: 'clarification', question: 'Provide the program recipe and its input and output schemas.' };
   const mode = recipe ? 'recipe' : 'model';
   const model = mode === 'model' ? data.model ?? null : null;
   if (mode === 'model' && (!model || data.offline)) {
@@ -241,7 +242,7 @@ async function checkSkillEvidence(op, data, active) {
     throw creatorError('The skill misses a held-out expected result.', 'CREATOR_SKILL');
   }
   const negative = (test) => recipe.kind === 'triage' ? test.expected.label === recipe.fallback : test.expected.ids.length === 0;
-  if (!data.cases.some(negative) || data.cases.every(negative)) {
+  if (recipe.kind !== 'program' && (!data.cases.some(negative) || data.cases.every(negative))) {
     throw creatorError('Verify both a matching case and a fallback case before activating this skill.', 'CREATOR_SKILL');
   }
   return { examples, revision: { recipe, profile: built.spec.profile, source: built.spec.mode, evidence: recordDigest(built.record),
@@ -250,7 +251,7 @@ async function checkSkillEvidence(op, data, active) {
 
 export async function creatorAction(root, action, data = {}, runtime, { launchId } = {}) {
   const op = openOperator(root);
-  if (action === 'creator-profiles') return ['triage', 'search'].flatMap(creatorProfiles);
+  if (action === 'creator-profiles') return ['triage', 'search', 'program'].flatMap(creatorProfiles);
   if (action === 'creator-preview') return recommendations(op, data, runtime, launchId);
   if (action === 'creator-status') {
     readLocalRun(op, data.id);

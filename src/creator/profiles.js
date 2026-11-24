@@ -11,6 +11,10 @@ const taskProfiles = Object.freeze({
     { id: 'overlap-v1', version: '1.0.0', task: 'search', ranking: 'overlap', method: 'Distinct term overlap',
       evidence: ['04-09'], rationale: 'Use simple term counting when its rankings are sufficient. The child uses zero model calls.' },
   ],
+  program: [
+    { id: 'quickjs-program-v1', version: '1.0.0', task: 'program', method: 'Typed QuickJS controller',
+      evidence: [], rationale: 'Build a custom transformation or decision rule with typed examples and zero model calls at runtime.' },
+  ],
 });
 
 export function creatorError(message, code = 'CREATOR') {
@@ -32,6 +36,7 @@ export function creatorTask(goal) {
 }
 
 export function draftCreatorRecipe(goal, kind) {
+  if (kind === 'program') return null;
   if (kind === 'search') {
     const numbers = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
     const count = /\b(?:top|best)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i.exec(goal)?.[1];

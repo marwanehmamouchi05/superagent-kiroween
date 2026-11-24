@@ -12,7 +12,7 @@ const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
 if (/^#[a-f0-9]{64}$/.test(location.hash)) {
   sessionStorage.setItem(tokenKey, location.hash.slice(1));
-  history.replaceState(null, '', '/');
+  history.replaceState(null, '', location.pathname + location.search);
 }
 const bearer = sessionStorage.getItem(tokenKey);
 let snapshot;
@@ -21,6 +21,9 @@ let updatePending = false;
 let lastState;
 let noticeTimer;
 let findingRun;
+let liveWorkKey;
+const inactiveStates = new Set(['verified', 'completed', 'cancelled', 'unverified', 'paused', 'standby-approved']);
+const activeRuns = (state) => (state?.runs ?? []).filter((run) => !inactiveStates.has(run.state));
 
 function text(tag, value, css) {
   const node = document.createElement(tag);
@@ -37,6 +40,18 @@ async function api(route, message) {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
+}
+
+async function transferFile({ projectId, chatId }, id, file) {
+  try {
+    const route = ['/api/attachments', projectId, chatId, id].join('/');
+    const headers = { Authorization: 'Bearer ' + bearer };
+    const response = await fetch(route, file ? {
+      method: 'POST', headers: { ...headers, 'X-SuperAgent-Filename': encodeURIComponent(file.name) }, body: file,
+    } : { headers });
+    if (!response.ok) throw new Error((await response.json()).error);
+    return file ? await response.json() : await response.blob();
+  } catch (error) { report(error.message, true); }
 }
 
 function report(message, failure = false) {
@@ -66,13 +81,13 @@ async function action(name, data, { quiet = false } = {}) {
       selected = result.id;
       shell.inspect('run', !matchMedia('(max-width: 55rem)').matches);
     }
-    if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'workspace-chat-actions'].includes(name)) {
+    if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'workspace-chat-actions', 'workspace-files'].includes(name)) {
       const message = ['launch', 'dot-launch', 'skill-launch'].includes(name) ? 'Mission queued.'
         : name === 'workspace-consult' ? 'Model response ready.'
           : name === 'project-handoff' ? 'Continuation ready.'
             : name.endsWith('preview') ? 'Preview ready.' : 'Station saved the request.';
       if (!quiet) report(message);
-      await refresh();
+      await poll();
     }
     return result;
   } catch (error) {
@@ -103,6 +118,38 @@ function mission() {
 
 function setList(id, values, map) {
   element(id).replaceChildren(...values.map(map));
+}
+
+function renderLiveWork(state) {
+  const active = activeRuns(state);
+  const work = active.map((run) => {
+    const ref = run.mission?.input?.ref;
+    const installed = state.packages.find(({ ref: listed }) => listed.digest === ref?.digest);
+    const title = run.workspace?.dot ?? installed?.manifest.title ?? ref?.id ?? run.planVersion?.definition.name ?? 'Mission';
+    const station = run.holder ? label(run.holder) : 'Awaiting assignment';
+    return { id: run.id, title, station, state: run.state, operation: run.platform?.current?.name, passport: run.agentId };
+  });
+  const key = JSON.stringify(work);
+  if (key === liveWorkKey) return;
+  liveWorkKey = key;
+  element('open-live-work').dataset.active = String(Boolean(active.length));
+  element('live-work-count').textContent = active.length ? active.length + ' active' : 'Work';
+  element('live-work-empty').hidden = Boolean(active.length);
+  setList('live-work-list', work, (job) => {
+    const row = text('li', '', 'work-item');
+    row.dataset.state = job.state;
+    const details = text('div', '');
+    const status = job.state.replaceAll('-', ' ');
+    details.append(text('strong', job.title), text('p', [job.station, status, job.operation].filter(Boolean).join(' · '), 'muted'),
+      text('p', 'Passport ' + job.passport, 'work-passport'));
+    const view = button('Open run', () => {
+      selected = job.id;
+      render(snapshot);
+      shell.inspect('run');
+    }, 'quiet-button');
+    row.append(text('span', '', 'work-dot'), details, view);
+    return row;
+  });
 }
 
 function currentRun() {
@@ -249,6 +296,7 @@ function render(state) {
   });
   if (!state.runs.length) element('runs').append(text('p', 'Launch a mission to begin a run history.', 'muted'));
   renderRun(currentRun());
+  renderLiveWork(state);
   setList('visits', state.visits, (visit) => {
     const card = document.createElement('article');
     card.className = 'visit';
@@ -374,6 +422,7 @@ element('finding-preview').addEventListener('submit', async (event) => {
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 const updatePlatform = wirePlatform({ action, report, text });
 const shell = wireShell();
+element('open-live-work').addEventListener('click', () => shell.show('dots'));
 wireCreator({ action, button, report, text });
 const automation = wireAutomation({ request: (name, data) => api('/api/action', { action: name, data }),
   button, report, text, enabled: Boolean(bearer) });
@@ -386,7 +435,7 @@ const batchConsole = wireBatch({ action, button, report, text, openRun(id) {
   render(snapshot);
   shell.show('activity');
 } });
-const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer), shell, openRun(id) {
+const updateWorkspace = wireWorkspace({ action, transferFile, button, report, text, enabled: Boolean(bearer), shell, openRun(id) {
   if (!snapshot?.runs.some((run) => run.id === id)) return report('Open this mission by ID through the CLI.');
   selected = id;
   render(snapshot);
@@ -395,5 +444,13 @@ const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: B
   batchConsole.setDots(dots);
   automation.setDots(dots);
 } });
-void refresh();
-if (bearer) setInterval(refresh, 1300);
+let pollTimer;
+let pollEpoch = 0;
+async function poll() {
+  clearTimeout(pollTimer);
+  const epoch = ++pollEpoch;
+  await refresh();
+  if (bearer && epoch === pollEpoch) pollTimer = setTimeout(poll, document.hidden ? 18000 : activeRuns(snapshot).length ? 1300 : 6500);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && bearer) void poll(); });
+void poll();

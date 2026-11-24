@@ -46,7 +46,7 @@ function headingFor(request) {
   return request.replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
-export function wireConversation({ action, button, report, text, enabled, shell, refreshListing, openRun }) {
+export function wireConversation({ action, transferFile, button, report, text, enabled, shell, refreshListing, openRun }) {
   const composer = el('conversation-composer');
   const prompt = el('compose-request');
   const history = el('transcript');
@@ -70,6 +70,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   let askRetry;
   let handoff;
   let firstListing = true;
+  let draftFiles = [];
 
   function currentIntent() {
     const entries = project?.entries ?? [];
@@ -175,7 +176,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   }
 
   function updateMissionCards() {
-    for (const { id, status, route, result, review } of missionCards) {
+    for (const { id, status, route, result, review, update } of missionCards) {
       const run = stationSnapshot?.runs.find((item) => item.id === id);
       const name = (pin) => {
         if (!pin) return '';
@@ -188,7 +189,14 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       route.textContent = lastRoute ? [lastRoute.event, name(lastRoute.detail.target), lastRoute.detail.reason].filter(Boolean).join(' · ') : '';
       result.hidden = !run?.platform?.output;
       if (!result.hidden) result.textContent = JSON.stringify(run.platform.output, null, 2).slice(0, 2500);
-      if (review) review.hidden = run?.state !== 'completed';
+      if (review) {
+        review.hidden = run?.state !== 'completed';
+        if (update && !review.hidden) {
+          const active = stationSnapshot.workspaceRevision?.active === run.platform?.output?.revision;
+          review.textContent = active ? 'Update active' : 'Activate update';
+          review.disabled = active;
+        }
+      }
     }
     updateActionInspector();
   }
@@ -228,14 +236,17 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     const scope = { projectId: project.id, chatId: chat, id: entry.id };
     const details = entry.details;
     card.append(text('h3', entry.title));
-    if (entry.kind === 'edit-code') {
-      card.append(text('p', details.checkout + ' · ' + details.file), text('p', details.check, 'muted'));
-      const diff = text('details', '');
-      diff.append(text('summary', 'Review exact replacement'),
-        text('pre', details.before.split('\n').map((line) => '− ' + line).join('\n')),
-        text('pre', details.after.split('\n').map((line) => '+ ' + line).join('\n')));
-      diff.open = !entry.result;
-      card.append(diff);
+    if (entry.kind === 'edit-code' || entry.kind === 'update-workspace') {
+      card.append(text('p', details.checkout));
+      if (details.check) card.append(text('p', details.check, 'muted'));
+      for (const { file, before, after } of details.edits ?? [details]) {
+        const diff = text('details', '', 'source-change');
+        diff.append(text('summary', file),
+          text('pre', before.split('\n').map((line) => '− ' + line).join('\n'), 'source-removed'),
+          text('pre', after.split('\n').map((line) => '+ ' + line).join('\n'), 'source-added'));
+        diff.open = !entry.result;
+        card.append(diff);
+      }
     } else if (entry.kind === 'create-agent') {
       card.append(text('p', details.name + ' · ' + details.goal));
       const checks = text('details', '');
@@ -253,7 +264,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     }
     if (!entry.result) {
       const labels = { 'create-agent': 'Approve and build', 'run-dot': 'Run Dot', 'save-dot': 'Approve and save Dot',
-        'run-agent': 'Launch SuperAgent', 'edit-code': 'Apply with SuperAgent' };
+        'run-agent': 'Launch SuperAgent', 'edit-code': 'Apply with SuperAgent', 'update-workspace': 'Approve and stage' };
       const approve = button(labels[entry.kind], async () => {
         approve.disabled = true;
         try {
@@ -278,7 +289,14 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     const result = text('pre', '');
     const inspect = button('View mission', () => openRun(missionId));
     let review;
-    if (entry.kind === 'create-agent') {
+    const update = entry.kind === 'update-workspace';
+    if (update) {
+      review = button('Activate update', async () => {
+        review.disabled = true;
+        if (await action('workspace-chat-activate', scope, { quiet: true })) location.replace('/');
+        else review.disabled = false;
+      }, 'primary');
+    } else if (entry.kind === 'create-agent') {
       review = button('Review built package', async () => {
         review.disabled = true;
         const found = await action('creator-review', { id: missionId }, { quiet: true });
@@ -297,7 +315,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
         review.replaceWith(sources, install);
       });
     }
-    missionCards.push({ id: missionId, status, route, result, review });
+    missionCards.push({ id: missionId, status, route, result, review, update });
     card.append(status, text('p', 'Passport ' + passport, 'muted'), route, result, inspect);
     if (review) card.append(review);
     return card;
@@ -311,6 +329,33 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       chatActions = new Map(actions.map((entry) => [entry.id, entry]));
       renderConversation(false);
     }
+  }
+
+  async function readChatFiles() {
+    const scope = { projectId: project?.id, chatId: chat };
+    const pane = el('chat-files-section');
+    if (!scope.projectId || !chatIdPattern.test(chat)) {
+      pane.hidden = true;
+      return;
+    }
+    const files = await action('workspace-files', scope, { quiet: true });
+    if (!files || project?.id !== scope.projectId || chat !== scope.chatId) return;
+    pane.hidden = !files.length;
+    el('chat-files').replaceChildren(...files.map(({ id, name, bytes }) => {
+      const row = text('li', '', 'chat-file');
+      const size = bytes < 1024 ? bytes + ' B' : (bytes / 1024).toFixed(1) + ' KiB';
+      row.append(text('span', name), text('small', size, 'muted'), button('Download', async () => {
+        const blob = await transferFile(scope, id);
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.download = name;
+        link.href = url;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }, 'quiet-button'));
+      return row;
+    }));
   }
 
   function renderConversation(goToLatest) {
@@ -380,13 +425,18 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   }
 
   function updateComposer() {
-    const asking = composer.elements.purpose.value === 'ask';
+    const develop = composer.elements.purpose.value === 'develop';
+    const asking = composer.elements.purpose.value !== 'plan';
     const model = composer.elements.model;
     const connected = [...model.options].some(({ value, disabled }) => value && !disabled);
     el('model-select').hidden = !asking || !connected;
     el('connect-model').hidden = !asking || connected;
     el('compose-options').hidden = asking;
     el('compose-context').hidden = !asking;
+    el('pick-files').hidden = !asking;
+    el('pick-files').disabled = busy || !enabled;
+    el('draft-file-row').hidden = !asking || !draftFiles.length;
+    composer.elements.shareFileText.disabled = busy || !draftFiles.length;
     const submit = el('compose-send');
     submit.disabled = !enabled || busy || openingProject || (asking && !model.value);
     const label = asking ? 'Send message' : 'Review mission';
@@ -396,12 +446,14 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     const kiro = asking && isKiroModel(model.value);
     el('compose-kiro-limit').hidden = !kiro;
     composer.elements.kiroLimit.disabled = !kiro;
-    el('compose-code-file').hidden = !(codex || kiro) || !development;
-    prompt.placeholder = asking ? (codex ? 'Message Codex…' : kiro ? 'Message Kiro…' : 'Message SuperAgent…') : 'Describe a mission…';
+    el('compose-code-file').hidden = develop || !(codex || kiro) || !development;
+    prompt.placeholder = develop ? 'Describe a change to this workspace…'
+      : asking ? (codex ? 'Message Codex…' : kiro ? 'Message Kiro…' : 'Message SuperAgent…') : 'Describe a mission…';
     const attached = (codex || kiro) && composer.elements.codeFile.value;
     let caption = 'Local planning · Scope is saved on approval';
-    if (asking) caption = attached ? 'Selected file goes to ' + (kiro ? 'Kiro' : 'Codex')
-      : kiro ? 'Uses Kiro credits · Saved to this project' : codex ? 'Codex via ChatGPT · Saved to this project' : 'Saved to this project';
+    if (asking) caption = develop ? 'Reads workspace source · Review before activation'
+      : attached ? 'Selected file goes to ' + (kiro ? 'Kiro' : 'Codex')
+        : kiro ? 'Uses Kiro credits · Saved to this project' : codex ? 'Codex via ChatGPT · Saved to this project' : 'Saved to this project';
     el('compose-caption').textContent = caption;
     el('new-chat').disabled = busy || openingProject || !enabled;
     el('new-project').disabled = busy || openingProject || !enabled;
@@ -412,6 +464,9 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     for (const name of draftFields) composer.elements[name].value = '';
     composer.elements.includeContext.checked = false;
     composer.elements.codeFile.value = '';
+    draftFiles = [];
+    composer.elements.shareFileText.checked = false;
+    renderDraftFiles();
     pending = preview = askRetry = handoff = undefined;
     el('use-handoff').hidden = true;
     el('handoff-summary').textContent = '';
@@ -425,7 +480,9 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     chat = id;
     chatActions.clear();
     renderSelection();
+    el('chat-files-section').hidden = true;
     void readChatActions();
+    void readChatFiles();
     if (show) {
       shell.show('chat');
       prompt.focus();
@@ -455,7 +512,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     if (next && project?.id === id) {
       project = next;
       renderSelection();
-      await readChatActions();
+      await Promise.all([readChatActions(), readChatFiles()]);
     }
   }
 
@@ -521,11 +578,12 @@ export function wireConversation({ action, button, report, text, enabled, shell,
 
   async function submit(event) {
     event.preventDefault();
-    const { request, purpose, model, includeContext, codeFile, kiroLimit, mode, supersedes, objective, deliverable,
+    const { request, purpose, model, includeContext, codeFile, shareFileText, kiroLimit, mode, supersedes, objective, deliverable,
       acceptance, constraints, assumptions } = values(composer);
     const question = request.trim();
     if (!question || busy || openingProject || !enabled) return;
-    const asking = purpose === 'ask';
+    const develop = purpose === 'develop';
+    const asking = purpose !== 'plan';
     if (asking && !model) return;
     showBusy(true);
     preview = undefined;
@@ -534,15 +592,23 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       const chatId = await requireChat(question);
       if (!chatId) return;
       const projectId = project.id;
-      pending = { question, model: asking ? modelLabel(model) : 'Local plan', status: asking ? 'Waiting for the model…' : 'Preparing a review…' };
+      pending = { question, model: asking ? modelLabel(model) : 'Local plan', status: asking && draftFiles.length ? 'Saving files to this Station…' : develop ? 'Inspecting workspace source…'
+        : asking ? 'Waiting for the model…' : 'Preparing a review…' };
       renderConversation(true);
       if (asking) {
-        const attachment = supportsCode(model) && codeFile ? { codeFile } : {};
+        for (const record of draftFiles) {
+          if (!record.saved) record.saved = await transferFile({ projectId, chatId }, record.id, record.file);
+          if (!record.saved) { await readChatFiles(); return; }
+        }
+        const files = draftFiles.length ? { attachments: draftFiles.map(({ id }) => id), shareFileText: Boolean(shareFileText) } : {};
+        pending.status = develop ? 'Inspecting workspace source…' : 'Waiting for the model…';
+        renderConversation(true);
+        const attachment = !develop && supportsCode(model) && codeFile ? { codeFile } : {};
         const credit = isKiroModel(model) ? { kiroCreditLimit: Math.round(Number(kiroLimit) * 100) } : {};
-        const key = JSON.stringify([projectId, chatId, question, model, Boolean(includeContext), attachment, credit]);
+        const key = JSON.stringify([projectId, chatId, question, model, develop, Boolean(includeContext), attachment, files, credit]);
         if (askRetry?.key !== key) askRetry = { key, id: crypto.randomUUID() };
         const result = await action('workspace-consult', { id: askRetry.id, question, model, chatId,
-          projectId, projectRevision: project.revision, includeContext: Boolean(includeContext), ...attachment, ...credit }, { quiet: true });
+          projectId, projectRevision: project.revision, develop, includeContext: Boolean(includeContext), ...attachment, ...files, ...credit }, { quiet: true });
         if (result) {
           if (result.saved && !result.replayed) displayedAnswers.set(result.saved.id, result);
           if (displayedAnswers.size > 12) displayedAnswers.delete(displayedAnswers.keys().next().value);
@@ -569,8 +635,45 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     }
   }
 
+  function renderDraftFiles() {
+    el('draft-file-row').hidden = !draftFiles.length || composer.elements.purpose.value === 'plan';
+    el('draft-files').replaceChildren(...draftFiles.map(({ id, file }) => {
+      const chip = text('li', '', 'file-chip');
+      const name = text('span', file.name);
+      name.title = file.name;
+      const remove = button('×', () => {
+        if (busy) return;
+        draftFiles = draftFiles.filter((entry) => entry.id !== id);
+        if (!draftFiles.length) composer.elements.shareFileText.checked = false;
+        renderDraftFiles();
+        updateComposer();
+      }, 'quiet-button');
+      remove.setAttribute('aria-label', 'Remove ' + file.name);
+      chip.append(name, remove);
+      return chip;
+    }));
+  }
+
+  const filePicker = el('compose-files');
+  el('pick-files').addEventListener('click', () => filePicker.click());
+  filePicker.addEventListener('change', () => {
+    const files = [...filePicker.files];
+    filePicker.value = '';
+    if (busy || !files.length) return;
+    if (files.some(({ size }) => size > 32 * 1024 * 1024) || files.length + draftFiles.length > 4) {
+      report('Attach up to four files, each 32 MiB or smaller.', true);
+      return;
+    }
+    draftFiles.push(...files.map((file) => ({ id: crypto.randomUUID(), file })));
+    renderDraftFiles();
+    updateComposer();
+  });
   el('new-chat').addEventListener('click', () => { if (!busy) selectChat(''); });
   el('new-project').addEventListener('click', () => el('project-new').showModal());
+  el('workspace-rollback').addEventListener('click', async () => {
+    const expected = stationSnapshot?.workspaceRevision?.active;
+    if (expected && await action('workspace-live-rollback', { expected }, { quiet: true })) location.replace('/');
+  });
   el('chat-filter').addEventListener('input', renderSidebar);
   el('jump-latest').addEventListener('click', latest);
   scroller.addEventListener('scroll', updateJump, { passive: true });
@@ -736,6 +839,11 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     projectId: () => project?.id,
     updateStation(state) {
       stationSnapshot = state;
+      const revision = state.workspaceRevision;
+      const rollback = el('workspace-rollback');
+      el('workspace-revision').hidden = !revision || revision.active === 'base';
+      el('workspace-revision-label').textContent = revision?.active === 'base' ? '' : 'Revision ' + (revision?.active ?? '').slice(0, 12);
+      rollback.disabled = !revision?.previous;
       if (JSON.stringify(state.development) !== JSON.stringify(development)) {
         development = state.development;
         options(composer.elements.codeFile, (development?.files ?? []).map((file) => [file, file]), 'Attach code file');
@@ -764,7 +872,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       if (!select.value) select.value = (defaultCodex && 'codex:' + defaultCodex.id) ||
         codex[0]?.value || (defaultKiro && 'kiro:' + defaultKiro.id) || kiro[0]?.value || local[0]?.value ||
         api[0]?.value || configured[0]?.value || '';
-      if (initial && (codex.length || kiro.length)) composer.elements.purpose.value = 'ask';
+      if (initial && select.value) composer.elements.purpose.value = 'ask';
       updateComposer();
     },
   };

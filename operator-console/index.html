@@ -41,6 +41,7 @@
         <button class="icon-button nav-toggle" id="nav-toggle" type="button" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false"><span aria-hidden="true">☰</span></button>
         <div class="breadcrumb"><span id="page-project" class="muted"></span><span id="page-divider" class="muted" aria-hidden="true" hidden>/</span><h1 id="page-title">New chat</h1></div>
         <p class="connection" id="connection" data-status="connecting" role="status">Connecting</p>
+        <button class="work-status" id="open-live-work" type="button" aria-controls="live-work-list" title="View active SuperAgents"><span aria-hidden="true"></span><span id="live-work-count">Work</span></button>
         <button class="icon-button inspector-toggle" id="inspector-toggle" type="button" aria-label="Toggle inspector" aria-controls="inspector" aria-expanded="true" title="Toggle inspector"><span class="pane-glyph" aria-hidden="true"></span></button>
       </header>
       <p id="notice" role="status"></p>
@@ -48,8 +49,7 @@
         <div id="conversation-scroll" class="conversation-scroll">
           <div class="conversation-welcome" id="conversation-welcome">
             <span class="bridge-mark welcome-mark" aria-hidden="true"></span>
-            <h2>Start a conversation</h2>
-            <p>Plan work for your Stations or ask a connected model.</p>
+            <h2>What would you like to work on?</h2>
           </div>
           <div class="transcript" id="transcript" role="log" aria-label="Messages" aria-live="polite" hidden></div>
         </div>
@@ -57,9 +57,15 @@
         <div class="composer-dock">
           <form id="conversation-composer" class="composer">
             <textarea class="composer-input" id="compose-request" name="request" aria-label="Message" maxlength="2800" placeholder="Describe a mission…" rows="2" required></textarea>
+            <div id="draft-file-row" class="draft-file-row" hidden>
+              <ul id="draft-files" class="items" aria-label="Selected files"></ul>
+              <label class="context-toggle"><input type="checkbox" name="shareFileText"> Share readable excerpts</label>
+            </div>
             <div class="composer-tools">
+              <input type="file" id="compose-files" multiple hidden>
+              <button class="quiet-button file-picker" id="pick-files" type="button" title="Attach files" aria-label="Attach files" hidden>+</button>
               <label class="tool-select"><span class="visually-hidden">Composer mode</span>
-                <select name="purpose" id="compose-mode"><option value="plan">Plan</option><option value="ask">Ask</option></select>
+                <select name="purpose" id="compose-mode"><option value="plan">Plan</option><option value="ask">Ask</option><option value="develop">Develop</option></select>
               </label>
               <label class="tool-select model-select" id="model-select" hidden><span class="visually-hidden">Model profile</span><select name="model"></select></label>
               <label class="kiro-chat-limit" id="compose-kiro-limit" hidden>Reserve <input name="kiroLimit" type="number" min="0.01" step="0.01" value="0.50" aria-label="Kiro credit reservation" disabled required></label>
@@ -74,6 +80,11 @@
         </div>
       </section>
       <section class="page " data-page="dots" hidden>
+        <section class="panel work-live" aria-labelledby="live-work-title">
+          <h2 id="live-work-title">Active work</h2>
+          <p id="live-work-empty" class="muted">No SuperAgents running.</p>
+          <ul id="live-work-list" class="items work-list"></ul>
+        </section>
         <section id="dots" class="dots-panel" aria-labelledby="dots-title">
       <div>
         <h2 id="dots-title">Saved Dots</h2>
@@ -131,8 +142,8 @@
             <p class="muted">Supply a JSON array of inputs and expected outputs. Use separate positive and fallback cases.</p>
             <details>
               <summary>Profile and permissions</summary>
-              <label>Task<select name="kind"><option value="">Infer from the goal</option><option value="triage">Classify text</option><option value="search">Rank documents</option></select></label>
-              <label>Profile<select name="profile"><option value="">Recommend a profile</option><option value="rules-v1">Ordered rules</option><option value="bm25-v1">BM25 relevance</option><option value="overlap-v1">Term overlap</option></select></label>
+              <label>Task<select name="kind"><option value="">Infer from the goal</option><option value="triage">Classify text</option><option value="search">Rank documents</option><option value="program">Custom program</option></select></label>
+              <label>Profile<select name="profile"><option value="">Recommend a profile</option><option value="rules-v1">Ordered rules</option><option value="bm25-v1">BM25 relevance</option><option value="overlap-v1">Term overlap</option><option value="quickjs-program-v1">Typed QuickJS controller</option></select></label>
               <label>Approved model ID<input name="model" maxlength="64" placeholder="Optional"></label>
               <label>Saved skill ID<input name="skill" maxlength="64" placeholder="Optional"></label>
               <label class="context-toggle"><input type="checkbox" name="protected"> Protect the build with Lighthouse</label>
@@ -474,10 +485,10 @@
 
     </main>
     <aside class="inspector" id="inspector" aria-label="Inspector">
-      <header class="inspector-bar"><h2>Inspector</h2><button class="icon-button" id="inspector-close" type="button" aria-label="Close inspector" title="Close inspector">×</button></header>
+      <header class="inspector-bar"><h2>Workspace</h2><button class="icon-button" id="inspector-close" type="button" aria-label="Close inspector" title="Close inspector">×</button></header>
       <div class="inspector-tabs" aria-label="Inspector view">
         <button type="button" data-inspect="context" aria-pressed="true">Context</button>
-        <button type="button" data-inspect="actions" aria-pressed="false">Actions</button>
+        <button type="button" data-inspect="actions" aria-pressed="false">Work</button>
         <button type="button" data-inspect="run" aria-pressed="false">Run</button>
       </div>
       <section class="inspector-body" data-inspector-page="context">
@@ -495,11 +506,20 @@
           <h3>Decisions and files</h3>
           <ul id="context-records" class="items"></ul>
         </div>
+        <div class="inspector-section" id="chat-files-section" hidden>
+          <h3>Chat files</h3>
+          <ul id="chat-files" class="items"></ul>
+        </div>
         <div class="inspector-section station-overview">
           <h3>Station</h3>
           <p class="inspector-value" id="workspace-airport">Local workspace</p>
           <p class="muted" id="workspace-peer-count">Checking peers…</p>
           <button class="quiet-button" type="button" data-view="airport">Open Airport <span aria-hidden="true">↗</span></button>
+        </div>
+        <div class="inspector-section" id="workspace-revision" hidden>
+          <h3>Workspace update</h3>
+          <p class="inspector-value" id="workspace-revision-label"></p>
+          <button class="quiet-button" id="workspace-rollback" type="button">Roll back update</button>
         </div>
       </section>
       <section class="inspector-body" data-inspector-page="actions" aria-label="Chat actions" hidden>
