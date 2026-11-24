@@ -27,11 +27,10 @@ import { trafficMetrics } from './platform/traffic.js';
 import { rememberConsultation, workspaceAction, workspaceChatHistory } from './workspace/operator.js';
 import { consultWorkspaceAssistant, workspaceChatAction } from './workspace/assistant.js';
 import { createWorkspaceCode } from './workspace/code-host.js';
-import { createLiveConsole } from './workspace/live-console.js';
-import { downloadWorkspaceFile, selectedFileContext, uploadWorkspaceFile, workspaceFiles } from './workspace/attachments.js';
 import { previewWorkspaceBatch } from './workspace/batch.js';
 import { advanceWorkspaceBatches, listWorkspaceBatches, workspaceBatchAction } from './workspace/batch-execution.js';
 import { creatorAction } from './creator/operator.js';
+import { draftCreatorBuild } from './creator/draft.js';
 import { createCreatorHost } from './creator/workbench.js';
 import { createLocalSemanticRanker } from './environment/semantic-provider.js';
 import { stationKiroBudget } from './environment/kiro-budget.js';
@@ -185,13 +184,11 @@ export async function startOperator(root, options = {}) {
   const release = await acquireStationLock(op.identity.file('airport-service'));
   let workbench;
   let code;
-  let live;
   let plugins = [];
   const closeHosts = () => {
     for (const plugin of plugins) plugin.close();
     workbench?.close();
     code?.host.close();
-    live?.host.close();
   };
   try {
     if (options.semanticProfile) options = { ...options, semanticRanker: createLocalSemanticRanker(options.semanticProfile) };
@@ -202,10 +199,6 @@ export async function startOperator(root, options = {}) {
     if (options.workspaceCode) {
       code = createWorkspaceCode(root, options.workspaceCode);
       options = { ...options, code, applications: [...(options.applications ?? []), code.host] };
-    }
-    if (!options.headless) {
-      live = createLiveConsole(root, op, consoleFiles);
-      options = { ...options, live, applications: [...(options.applications ?? []), live.host] };
     }
     plugins = createPluginHosts(op);
     if (plugins.length) options = { ...options, applications: [...(options.applications ?? []), ...plugins] };
@@ -223,13 +216,14 @@ export async function startOperator(root, options = {}) {
 
 const consoleFiles = new Map([
   ['/', ['index.html', 'text/html']],
-  ...['console', 'workspace-theme'].map((name) => ['/' + name + '.css', [name + '.css', 'text/css']]),
-  ...['console', 'mission-builder', 'platform', 'workspace', 'batch', 'conversation', 'creator', 'automation',
+  ...['console', 'station'].map((name) => ['/' + name + '.css', [name + '.css', 'text/css']]),
+  ...['console', 'mission-builder', 'platform', 'station-tools', 'batch', 'creator', 'automation',
     'connections', 'kiro-workbench', 'library', 'shell'].map((name) => ['/' + name + '.js', [name + '.js', 'text/javascript']]),
 ]);
+const releaseVersion = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 async function startAirport(op, root, {
-  host = '127.0.0.1', port = 23119, consolePort = 0, headless = false, cert, key, applications, models, semanticRanker, code, live,
+  host = '127.0.0.1', port = 23119, consolePort = 0, headless = false, cert, key, applications, models, semanticRanker, code,
 }) {
   if (typeof headless !== 'boolean' ||
       !isIP(host) || ![port, consolePort].every((n) => Number.isInteger(n) && n >= 0 && n <= 65535) ||
@@ -266,18 +260,10 @@ async function startAirport(op, root, {
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
     if (!consoleOrigin || req.headers.host !== new URL(consoleOrigin).host) return json(res, 403, { error: 'Open the local console address.' });
-    if (req.method === 'GET') {
-      const version = /^\/workspace-release\/([a-f0-9]{64})\/([a-z0-9.-]+)$/.exec(req.url);
-      const asset = version ? '/' + version[2] : req.url;
-      if (consoleFiles.has(asset) || asset === '/?safe=1') {
-        try {
-          const found = live.asset(asset, version?.[1]);
-          res.writeHead(200, { 'Content-Type': found.type + '; charset=utf-8' });
-          return res.end(found.bytes);
-        } catch {
-          return json(res, 404, { error: 'Workspace revision unavailable. Open /?safe=1 for the installed version.' });
-        }
-      }
+    if (req.method === 'GET' && consoleFiles.has(req.url)) {
+      const [file, type] = consoleFiles.get(req.url);
+      res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+      return res.end(fs.readFileSync(new URL('../operator-console/' + file, import.meta.url)));
     }
     if (req.url === '/favicon.ico') return res.writeHead(204).end();
     const secret = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? '')?.[1];
@@ -302,21 +288,9 @@ async function startAirport(op, root, {
         return json(res, 403, { error: 'This action is outside assistant permissions.' });
       }
       if (!secret || !crypto.timingSafeEqual(Buffer.from(secret, 'hex'), token)) return json(res, 403, { error: 'Open the current private console link.' });
-      const attachment = /^\/api\/attachments\/([a-z0-9._-]{1,64})\/(chat-[a-f0-9-]{36})\/([a-f0-9-]{36})$/.exec(req.url);
-      if (attachment) {
-        const [, projectId, chatId, id] = attachment;
-        if (req.method === 'POST' && req.headers.origin === consoleOrigin) {
-          const name = decodeURIComponent(req.headers['x-superagent-filename'] ?? '');
-          return json(res, 200, await uploadWorkspaceFile(root, op, { projectId, chatId, id, name }, req));
-        }
-        if (req.method === 'GET') {
-          const { bytes } = await downloadWorkspaceFile(root, op, { projectId, chatId, id });
-          return res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment' }).end(bytes);
-        }
-      }
       if (req.method === 'GET' && req.url === '/api/state') {
         return json(res, 200, {
-          identity: peerRecord(op, origin), profile: op.config(), plans: listMissionPlans(op), stepOutputs: STEP_OUTPUTS,
+          release: releaseVersion, identity: peerRecord(op, origin), profile: op.config(), plans: listMissionPlans(op), stepOutputs: STEP_OUTPUTS,
           runs: operatorHistory(op, undefined, { tolerateDamage: true }).slice(0, 40).map(consoleRun), batches: listWorkspaceBatches(op),
           visits: operatorVisits(op).slice(-40),
           packages: packageInventory(op), resources: await resources(), traffic: trafficMetrics(),
@@ -324,7 +298,6 @@ async function startAirport(op, root, {
           codexModels: workspaceCodexModels(op),
           kiroModels: workspaceKiroModels(op),
           development: code ? { title: code.title, files: code.files } : null,
-          workspaceRevision: live.status(),
         });
       }
       const runId = /^\/api\/run-record\/([a-f0-9-]{36})$/.exec(req.url)?.[1];
@@ -335,7 +308,7 @@ async function startAirport(op, root, {
       }
       if (req.method === 'POST' && req.url === '/api/action' && req.headers.origin === consoleOrigin) {
         const { action, data } = await body(req);
-        if (action === 'workspace-files') return json(res, 200, await workspaceFiles(root, op, data));
+        if (action === 'creator-draft') return json(res, 200, await draftCreatorBuild(op, data));
         if (action.startsWith('creator-')) return json(res, 200, await creatorAction(root, action, data, op.platform));
         if (action === 'assistant-grant') return json(res, 403, { error: 'Save assistant credentials through the local CLI.' });
         if (action === 'batch-preview') return json(res, 200, await previewWorkspaceBatch(op, data));
@@ -364,10 +337,9 @@ async function startAirport(op, root, {
           op.platform.models.set(provider.id, provider);
           return json(res, 200, { id: provider.id, digest: provider.digest });
         }
-        if (['workspace-chat-actions', 'workspace-chat-confirm', 'workspace-chat-activate'].includes(action)) {
-          return json(res, 200, await workspaceChatAction(root, op, action, data, { code, live }));
+        if (['workspace-chat-actions', 'workspace-chat-confirm'].includes(action)) {
+          return json(res, 200, await workspaceChatAction(root, op, action, data, code));
         }
-        if (action === 'workspace-live-rollback') return json(res, 200, await live.rollback(data.expected));
         if (action === 'workspace-consult') {
           const provider = op.platform.models.get(data.model);
           const connector = typeof data.model === 'string' && /^(codex|kiro):/.exec(data.model)?.[1];
@@ -393,9 +365,8 @@ async function startAirport(op, root, {
             if (saved.revision !== data.projectRevision) throw new StationError('STALE', 'Reopen the project to review its latest context.');
             context = '\nApproved project context follows as reference data.\n' + JSON.stringify(saved.entries);
           }
-          if (data.attachments !== undefined) context += await selectedFileContext(root, op, data);
           const result = await consultWorkspaceAssistant(root, op, data,
-            { model: offer?.id, engine: connector, provider, project, history, context, code, live });
+            { model: offer?.id, engine: connector, provider, project, history, context, code });
           const saved = keep ? await rememberConsultation(op, { projectId: data.projectId, id: data.id,
             chatId: data.chatId, question: data.question, model: data.model, answer: result.output }) : null;
           return json(res, 200, { ...result, model: data.model, saved });

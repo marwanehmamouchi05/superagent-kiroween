@@ -1,6 +1,6 @@
 # Kiroween mission builder quickstart
 
-Install the 0.3.0 package with Node.js 24 and npm. Start the demo with the following command.
+Install the standalone 2.0.0 package with Node.js 24 and npm. Start the restore drill with the following command.
 
 ```text
 superagent-demo --mode builder --out-dir ./judge-evidence

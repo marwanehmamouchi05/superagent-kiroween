@@ -3,7 +3,9 @@ const element = (id) => document.getElementById(id);
 export function wirePlatform({ action, report, text }) {
   const picker = element('portable-package');
   const operations = element('portable-operation');
+  const project = element('portable-launch').elements.project;
   let inventory = [];
+  let policies = [];
   let inventoryText = '';
   let procedureText = '';
   const procedures = element('procedure-picker');
@@ -16,7 +18,13 @@ export function wirePlatform({ action, report, text }) {
     operations.replaceChildren(...list.map((name) => new Option(name, name)));
     if (list.includes(previous)) operations.value = previous;
   }
-  picker.addEventListener('change', updateOperations);
+  function updateProjects() {
+    const projects = [...new Set(policies.filter(({ ref, operations: approved }) =>
+      ref.digest === picker.value && approved.includes(operations.value)).map((policy) => policy.project))];
+    if (!projects.includes(project.value) && projects.length === 1) project.value = projects[0];
+  }
+  picker.addEventListener('change', () => { updateOperations(); updateProjects(); });
+  operations.addEventListener('change', updateProjects);
   element('install-package').addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
@@ -70,11 +78,13 @@ export function wirePlatform({ action, report, text }) {
     inventoryText = next;
     const prior = picker.value;
     inventory = state.packages;
+    policies = (state.profile.platform?.policies ?? []).filter(({ owners }) => owners.includes(state.identity.pin));
     const agents = inventory.filter(({ manifest }) => manifest.role === 'agent');
     picker.replaceChildren(new Option('Choose an installed agent', ''), ...agents.map(({ ref, manifest }) =>
       new Option(manifest.title + ' · ' + ref.version, ref.digest)));
     if (agents.some(({ ref }) => ref.digest === prior)) picker.value = prior;
     updateOperations();
+    updateProjects();
     element('installed-packages').replaceChildren(...inventory.map(({ ref, publisherPin, manifest }) => {
       const row = text('li', '');
       const detail = document.createElement('details');

@@ -20,5 +20,6 @@ export { operatorHistory as stationHistory, operatorVisits as stationVisits, rea
 export { verifyMissionRecord as verifyRun } from '../src/run-record.js';
 export { createCreatorHost, createCreatorPackage } from '../src/creator/workbench.js';
 export { creatorProfiles } from '../src/creator/profiles.js';
+export { adviseAgentBuild } from '../src/creator/advice.js';
 export { compileCreatorRecipe, validateCreatorRecipe } from '../src/creator/recipes.js';
 export { createCreatorRepairPackage, CREATOR_REPAIR } from '../src/creator/repair.js';

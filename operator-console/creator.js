@@ -1,11 +1,97 @@
 const el = (id) => document.getElementById(id);
 
-export function wireCreator({ action, button, report, text }) {
+export function wireCreator({ action, button, report, text, onInstall }) {
   const form = el('creator-form');
   const preview = el('creator-preview');
   const reviewForm = el('creator-review-form');
   const result = el('creator-result');
   const request = () => Object.fromEntries(new FormData(form));
+  const advisor = el('creator-advice');
+  const adviceResult = el('creator-advice-result');
+  const draftChoice = form.elements.draftModel;
+  let modelKey;
+
+  function downloadBrief(brief) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(brief, null, 2) + '\n'], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'superagent-build-brief.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  advisor.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const read = () => Object.fromEntries(new FormData(advisor));
+    const data = read();
+    const brief = await action('creator-advise', {
+      goal: data.goal, ...(data.workload ? { workload: data.workload } : {}), memory: data.memory === 'on',
+    }, { quiet: true });
+    if (!brief || JSON.stringify(data) !== JSON.stringify(read())) return;
+    adviceResult.replaceChildren();
+    if (brief.state === 'clarification') {
+      adviceResult.append(text('p', brief.question));
+      return;
+    }
+    const checks = text('ul', '');
+    checks.append(...brief.checks.map((check) => text('li', check)));
+    const inputs = text('ul', '');
+    inputs.append(...brief.requires.map((input) => text('li', input)));
+    adviceResult.append(text('strong', brief.method), text('p', brief.rationale, 'muted'),
+      text('h3', 'SDK entry point'), text('code', brief.sdk),
+      text('h3', 'What the author needs'), inputs, text('h3', 'Acceptance checks'), checks);
+    if (brief.memory) adviceResult.append(text('p', brief.memory.strategy, 'muted'));
+    adviceResult.append(button('Download build brief', () => downloadBrief(brief), 'secondary'));
+    if (['triage', 'search', 'program'].includes(brief.workload)) {
+      adviceResult.append(button('Use in package builder', () => {
+        form.elements.goal.value = brief.goal;
+        form.elements.kind.value = brief.workload;
+        form.elements.profile.value = brief.profile;
+        form.elements.recipe.value = '';
+        form.elements.goal.focus();
+        form.dispatchEvent(new Event('input'));
+      }, 'secondary'));
+    }
+  });
+
+  el('creator-example').addEventListener('click', () => {
+    const integer = { type: 'integer', min: 0, max: 1000 };
+    const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
+    const fields = {
+      goal: 'Calculate total hours for a schedule from days and hours per day.',
+      id: 'shift-hours', title: 'Shift Hours', kind: 'program', profile: 'quickjs-program-v1', model: '', skill: '',
+      recipe: JSON.stringify({ kind: 'program', source: 'function compute({days, hours}) { return {total: days * hours}; }',
+        input: object({ days: integer, hours: integer }),
+        output: object({ total: { type: 'integer', min: 0, max: 1000000 } }) }, null, 2),
+      cases: JSON.stringify([{ input: { days: 3, hours: 8 }, expected: { total: 24 } },
+        { input: { days: 0, hours: 5 }, expected: { total: 0 } }], null, 2),
+    };
+    for (const [key, value] of Object.entries(fields)) form.elements[key].value = value;
+    form.dispatchEvent(new Event('input'));
+  });
+
+  const draft = el('creator-draft');
+  draft.addEventListener('click', async () => {
+    const data = request();
+    if (!data.draftModel) return report('Connect and choose a model to draft a recipe.', true);
+    let cases;
+    try { cases = JSON.parse(data.cases); }
+    catch { return report('Supply independent examples before requesting a draft.', true); }
+    draft.disabled = true;
+    try {
+      const next = await action('creator-draft', { id: data.id, goal: data.goal, version: data.version,
+        ...(data.title.trim() ? { title: data.title.trim() } : {}), ...(data.kind ? { kind: data.kind } : {}),
+        model: data.draftModel, cases, requestId: crypto.randomUUID() }, { quiet: true });
+      if (!next || JSON.stringify(data) !== JSON.stringify(request())) return;
+      form.elements.recipe.value = JSON.stringify(next.recipe, null, 2);
+      form.elements.kind.value = next.recipe.kind;
+      form.elements.model.value = '';
+      form.dispatchEvent(new Event('input'));
+      report('Recipe drafted. Review it, then preview the build.');
+    } finally { draft.disabled = !draftChoice.value; }
+  });
+  draftChoice.addEventListener('change', () => { draft.disabled = !draftChoice.value; });
+  draft.disabled = true;
 
   form.addEventListener('input', () => {
     preview.hidden = true;
@@ -30,13 +116,17 @@ export function wireCreator({ action, button, report, text }) {
     preview.hidden = true;
     preview.replaceChildren();
     let cases;
-    try { cases = JSON.parse(data.cases); }
-    catch { return report('Enter the independent cases as a JSON array.', true); }
+    let recipe;
+    try {
+      cases = JSON.parse(data.cases);
+      recipe = data.recipe.trim() ? JSON.parse(data.recipe) : undefined;
+    } catch { return report('Enter valid JSON for the independent cases and recipe.', true); }
     if (submit) submit.disabled = true;
     let answer;
     try {
       answer = await action('creator-preview', {
         goal: data.goal, id: data.id, version: data.version, cases,
+        ...(data.title.trim() ? { title: data.title.trim() } : {}), ...(recipe ? { recipe } : {}),
         ...(data.kind ? { kind: data.kind } : {}), ...(data.profile ? { profile: data.profile } : {}),
         ...(data.model.trim() ? { model: data.model.trim() } : {}), ...(data.skill.trim() ? { skill: data.skill.trim() } : {}),
         protected: data.protected === 'on',
@@ -96,10 +186,21 @@ export function wireCreator({ action, button, report, text }) {
     result.append(details);
     const install = button('Approve and install on this Station', async () => {
       install.disabled = true;
-      const approved = await action('creator-install', { id, artifact: review.artifact }, { quiet: true });
+      const project = reviewForm.elements.project.value.trim();
+      const approved = await action('creator-install', { id, artifact: review.artifact, ...(project ? { project } : {}) }, { quiet: true });
       if (!approved) { install.disabled = false; return; }
       result.append(text('p', 'Package installed with its local run approval.'), text('code', approved.ref.digest));
+      await onInstall();
     });
     result.append(install);
   });
+  return (models) => {
+    const key = JSON.stringify(models);
+    if (key === modelKey) return;
+    modelKey = key;
+    const current = draftChoice.value;
+    draftChoice.replaceChildren(new Option('Choose a connected model', ''), ...models.map(({ id, model }) => new Option(model ?? id, id)));
+    if (models.some(({ id }) => id === current)) draftChoice.value = current;
+    draft.disabled = !draftChoice.value;
+  };
 }

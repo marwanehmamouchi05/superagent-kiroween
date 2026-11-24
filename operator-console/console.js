@@ -1,7 +1,7 @@
 import { wireMissionBuilder } from './mission-builder.js';
 import { wireBatch } from './batch.js';
 import { renderPortable, wirePlatform } from './platform.js';
-import { wireWorkspace } from './workspace.js';
+import { wireStationTools } from './station-tools.js';
 import { wireShell } from './shell.js';
 import { wireCreator } from './creator.js';
 import { wireAutomation } from './automation.js';
@@ -42,18 +42,6 @@ async function api(route, message) {
   return result;
 }
 
-async function transferFile({ projectId, chatId }, id, file) {
-  try {
-    const route = ['/api/attachments', projectId, chatId, id].join('/');
-    const headers = { Authorization: 'Bearer ' + bearer };
-    const response = await fetch(route, file ? {
-      method: 'POST', headers: { ...headers, 'X-SuperAgent-Filename': encodeURIComponent(file.name) }, body: file,
-    } : { headers });
-    if (!response.ok) throw new Error((await response.json()).error);
-    return file ? await response.json() : await response.blob();
-  } catch (error) { report(error.message, true); }
-}
-
 function report(message, failure = false) {
   clearTimeout(noticeTimer);
   const notice = element('notice');
@@ -79,9 +67,9 @@ async function action(name, data, { quiet = false } = {}) {
     const result = await api('/api/action', { action: name, data });
     if (['launch', 'dot-launch', 'skill-launch'].includes(name)) {
       selected = result.id;
-      shell.inspect('run', !matchMedia('(max-width: 55rem)').matches);
+      shell.inspect(!matchMedia('(max-width: 55rem)').matches);
     }
-    if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'workspace-chat-actions', 'workspace-files'].includes(name)) {
+    if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'creator-advise'].includes(name)) {
       const message = ['launch', 'dot-launch', 'skill-launch'].includes(name) ? 'Mission queued.'
         : name === 'workspace-consult' ? 'Model response ready.'
           : name === 'project-handoff' ? 'Continuation ready.'
@@ -132,8 +120,6 @@ function renderLiveWork(state) {
   const key = JSON.stringify(work);
   if (key === liveWorkKey) return;
   liveWorkKey = key;
-  element('open-live-work').dataset.active = String(Boolean(active.length));
-  element('live-work-count').textContent = active.length ? active.length + ' active' : 'Work';
   element('live-work-empty').hidden = Boolean(active.length);
   setList('live-work-list', work, (job) => {
     const row = text('li', '', 'work-item');
@@ -141,11 +127,11 @@ function renderLiveWork(state) {
     const details = text('div', '');
     const status = job.state.replaceAll('-', ' ');
     details.append(text('strong', job.title), text('p', [job.station, status, job.operation].filter(Boolean).join(' · '), 'muted'),
-      text('p', 'Passport ' + job.passport, 'work-passport'));
+      text('p', job.passport ? 'Passport ' + job.passport : 'Awaiting Passport', 'work-passport'));
     const view = button('Open run', () => {
       selected = job.id;
       render(snapshot);
-      shell.inspect('run');
+      shell.inspect();
     }, 'quiet-button');
     row.append(text('span', '', 'work-dot'), details, view);
     return row;
@@ -265,6 +251,35 @@ function render(state) {
   batchConsole.update(state);
   updatePlatform(state);
   element('station-name').textContent = state.identity.label;
+  element('station-version').textContent = state.release;
+  element('overview-station').textContent = state.identity.label + ' · ' + state.resources.platform + ' ' + state.resources.arch;
+  element('overview-agents').textContent = state.packages.filter(({ manifest }) => manifest.role === 'agent').length;
+  element('overview-runs').textContent = activeRuns(state).length;
+  element('overview-peers').textContent = state.profile.peers.length;
+  element('overview-capacity').textContent = state.resources.capacity;
+  element('overview-network-empty').hidden = Boolean(state.profile.peers.length);
+  setList('overview-network', [state.identity, ...state.profile.peers], ({ label: name, pin }) => {
+    const row = text('li', '');
+    const dot = text('span', '', 'network-dot' + (pin !== state.identity.pin ? ' peer' : ''));
+    dot.setAttribute('aria-hidden', 'true');
+    row.append(dot, text('span', name));
+    return row;
+  });
+  element('overview-recent-empty').hidden = Boolean(state.runs.length);
+  setList('overview-recent', state.runs.slice(0, 5), (run) => {
+    const row = text('li', '');
+    const copy = text('div', '');
+    const status = text('span', run.state.replaceAll('-', ' '), 'muted');
+    status.dataset.state = run.state;
+    const title = run.planVersion?.definition.name ?? run.mission?.input?.ref?.id ?? run.mission?.kind ?? 'Mission';
+    copy.append(text('strong', title), text('p', run.id, 'work-passport'));
+    row.append(copy, status, button('Inspect', () => {
+      selected = run.id;
+      render(snapshot);
+      shell.show('activity');
+    }, 'quiet-button'));
+    return row;
+  });
   element('identity').textContent = JSON.stringify(state.identity, null, 2);
   setList('peers', state.profile.peers, (peer) => {
     const row = text('li', peer.label + ' · ' + peer.endpoint);
@@ -282,6 +297,7 @@ function render(state) {
     return row;
   });
   const recovery = state.profile.recovery;
+  element('overview-recovery').textContent = recovery ? 'Recovery standby · ' + label(recovery.standby) : 'Recovery standby can be configured in Stations.';
   element('recovery').textContent = recovery
     ? 'Standby ' + label(recovery.standby) + ', Lighthouse ' + label(recovery.lighthouse) + ', lease ' + recovery.leaseSeconds + ' seconds.'
     : 'Choose paired Stations to protect a mission.';
@@ -324,7 +340,8 @@ async function refresh() {
   updatePending = true;
   try {
     const state = await api('/api/state');
-    updateWorkspace(state);
+    stationTools.update(state);
+    updateCreator(state.models);
     updateLibrary(state.packages);
     const serialized = JSON.stringify(state);
     if (serialized !== lastState) {
@@ -422,8 +439,7 @@ element('finding-preview').addEventListener('submit', async (event) => {
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 const updatePlatform = wirePlatform({ action, report, text });
 const shell = wireShell();
-element('open-live-work').addEventListener('click', () => shell.show('dots'));
-wireCreator({ action, button, report, text });
+const updateCreator = wireCreator({ action, button, report, text, onInstall: () => stationTools.refreshListing() });
 const automation = wireAutomation({ request: (name, data) => api('/api/action', { action: name, data }),
   button, report, text, enabled: Boolean(bearer) });
 wireConnections({ request: (name, data) => api('/api/action', { action: name, data }),
@@ -435,15 +451,30 @@ const batchConsole = wireBatch({ action, button, report, text, openRun(id) {
   render(snapshot);
   shell.show('activity');
 } });
-const updateWorkspace = wireWorkspace({ action, transferFile, button, report, text, enabled: Boolean(bearer), shell, openRun(id) {
-  if (!snapshot?.runs.some((run) => run.id === id)) return report('Open this mission by ID through the CLI.');
-  selected = id;
-  render(snapshot);
-  shell.inspect('run');
-}, onDots(dots) {
+const stationTools = wireStationTools({ action, button, report, text, enabled: Boolean(bearer), onDots(dots) {
   batchConsole.setDots(dots);
   automation.setDots(dots);
 } });
+
+const modelSettings = element('model-connect');
+function showModelFields() {
+  const local = modelSettings.elements.provider.value === 'llama';
+  element('model-local').hidden = !local;
+  element('model-credential').hidden = local || modelSettings.elements.remember.checked;
+  element('model-credential-reference').hidden = local || !modelSettings.elements.remember.checked;
+  modelSettings.elements.apiKey.value = '';
+}
+modelSettings.elements.provider.addEventListener('change', showModelFields);
+modelSettings.elements.remember.addEventListener('change', showModelFields);
+modelSettings.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const { id, provider, model, endpoint, weights, apiKey, keyEnvironment, remember } = formData(modelSettings);
+  modelSettings.elements.apiKey.value = '';
+  const connection = { id, provider, model, ...(provider === 'llama'
+    ? { endpoint, weights, chatTemplate: true } : remember ? { keyEnvironment } : { apiKey }) };
+  if (await action(remember ? 'model-save' : 'model-connect', connection)) element('model-settings').close();
+});
+showModelFields();
 let pollTimer;
 let pollEpoch = 0;
 async function poll() {

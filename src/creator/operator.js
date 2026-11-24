@@ -16,6 +16,7 @@ import { creatorError, creatorProfiles, creatorSpec, creatorTask, draftCreatorRe
 import { candidateFor, createCreatorPackage, CREATOR_PROJECT } from './workbench.js';
 import { createCreatorRepairPackage } from './repair.js';
 import { workspaceAction } from '../workspace/operator.js';
+import { adviseAgentBuild } from './advice.js';
 
 const creatorPackage = (op, model) => createCreatorPackage({ privateKey: op.identity.privateKey, model });
 const own = (value, key) => Object.hasOwn(value ?? {}, key);
@@ -251,6 +252,7 @@ async function checkSkillEvidence(op, data, active) {
 
 export async function creatorAction(root, action, data = {}, runtime, { launchId } = {}) {
   const op = openOperator(root);
+  if (action === 'creator-advise') return adviseAgentBuild(data);
   if (action === 'creator-profiles') return ['triage', 'search', 'program'].flatMap(creatorProfiles);
   if (action === 'creator-preview') return recommendations(op, data, runtime, launchId);
   if (action === 'creator-status') {

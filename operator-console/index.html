@@ -3,91 +3,105 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SuperAgent Workspace</title>
+  <title>SuperAgent Station</title>
   <link rel="stylesheet" href="/console.css">
-  <link rel="stylesheet" href="/workspace-theme.css">
+  <link rel="stylesheet" href="/station.css">
   <script type="module" src="/console.js"></script>
 </head>
 <body>
-  <div class="workbench" id="workbench">
+  <div class="workbench station-shell" id="workbench">
     <button class="nav-scrim" id="nav-scrim" type="button" aria-label="Close navigation" hidden></button>
-    <aside class="navigation" id="navigation" aria-label="Workspace navigation">
+    <aside class="navigation" id="navigation" aria-label="Station navigation">
       <div class="brand"><span class="bridge-mark" aria-hidden="true"></span><span>SuperAgent</span></div>
-      <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">+</span> New chat</button>
-      <div class="sidebar-scroll">
-        <div class="sidebar-heading"><h2>Projects</h2><button class="icon-button" id="new-project" type="button" title="New project" aria-label="New project">+</button></div>
-        <ul class="sidebar-items" id="project-list"></ul>
-        <div class="sidebar-heading chats-heading"><h2>Chats</h2><button class="icon-button quick-launch" id="open-quick" type="button" title="Quick open (Ctrl or Command + K)" aria-label="Quick open">⌕</button></div>
-        <input type="search" id="chat-filter" class="chat-filter" aria-label="Filter chats" placeholder="Filter chats">
-        <ul class="sidebar-items" id="conversation-list"></ul>
-      </div>
-      <nav class="sidebar-nav" aria-label="Tools">
-        <button type="button" data-view="dots"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Dots</button>
-        <button type="button" data-view="creator"><span class="nav-glyph glyph-dots" aria-hidden="true"></span>Creator</button>
-        <button type="button" data-view="library"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>SuperAgents</button>
-        <button type="button" data-view="automation"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>Automation</button>
-        <button type="button" data-view="connections"><span class="nav-glyph glyph-airport" aria-hidden="true"></span>Connections</button>
-        <button type="button" data-view="missions"><span class="nav-glyph glyph-missions" aria-hidden="true"></span>Missions</button>
-        <button type="button" data-view="airport"><span class="nav-glyph glyph-airport" aria-hidden="true"></span>Airport</button>
-        <button type="button" data-view="activity"><span class="nav-glyph glyph-activity" aria-hidden="true"></span>Activity</button>
+      <nav class="sidebar-nav station-nav" aria-label="Console pages">
+        <button type="button" data-view="overview"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z"></path></svg>Overview</button>
+        <button type="button" data-view="library"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6l6-3 6 3v8l-6 3-6-3z M4 6l6 3 6-3 M10 9v8"></path></svg>Agents</button>
+        <button type="button" data-view="creator"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 15l8-8 3 3-8 8z M14 2v4 M12 4h4 M5 3v4 M3 5h4"></path></svg>Creator</button>
+        <button type="button" data-view="missions"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h11 M10 5l5 5-5 5 M17 4v12"></path></svg>Missions</button>
+        <button type="button" data-view="airport"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h5v5H3z M12 11h5v5h-5z M8 6h7v5 M12 14H5V9"></path></svg>Stations</button>
+        <button type="button" data-view="activity"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 11h4l3-6 3 10 2-4h4"></path></svg>Activity</button>
+        <div class="station-nav-divider" aria-hidden="true"></div>
+        <button type="button" data-view="projects"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h7l2 2h7v9H2z"></path></svg>Projects</button>
+        <button type="button" data-view="dots"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12 M4 10h12 M4 15h8"></path></svg>Saved work</button>
+        <button type="button" data-view="automation"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 2l-6 9h5l-1 7 6-9h-5z"></path></svg>Automation</button>
+        <button type="button" data-view="connections"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 12l4-4 M5 13l-1 1a3 3 0 0 0 4 4l4-4 M15 7l1-1a3 3 0 0 0-4-4L8 6"></path></svg>Connections</button>
       </nav>
-      <div class="station-footer">
-        <span class="station-label" id="station-name">Local workspace</span>
-        <button class="icon-button settings-toggle" type="button" data-dialog="model-settings" aria-label="Model settings" title="Model settings"><span aria-hidden="true">⚙</span></button>
-      </div>
+      <footer class="station-footer"><span class="station-label" id="station-name">Local Station</span><span id="station-version"></span></footer>
     </aside>
     <main class="desk">
-      <header class="desk-bar">
-        <button class="icon-button nav-toggle" id="nav-toggle" type="button" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false"><span aria-hidden="true">☰</span></button>
-        <div class="breadcrumb"><span id="page-project" class="muted"></span><span id="page-divider" class="muted" aria-hidden="true" hidden>/</span><h1 id="page-title">New chat</h1></div>
+      <header class="desk-bar station-bar">
+        <button class="icon-button nav-toggle" id="nav-toggle" type="button" aria-label="Toggle navigation" aria-controls="navigation" aria-expanded="false"><span aria-hidden="true">☰</span></button>
+        <h1 id="page-title">Overview</h1>
         <p class="connection" id="connection" data-status="connecting" role="status">Connecting</p>
-        <button class="work-status" id="open-live-work" type="button" aria-controls="live-work-list" title="View active SuperAgents"><span aria-hidden="true"></span><span id="live-work-count">Work</span></button>
-        <button class="icon-button inspector-toggle" id="inspector-toggle" type="button" aria-label="Toggle inspector" aria-controls="inspector" aria-expanded="true" title="Toggle inspector"><span class="pane-glyph" aria-hidden="true"></span></button>
+        <button class="icon-button inspector-toggle" id="inspector-toggle" type="button" aria-label="Show selected mission" aria-controls="inspector" aria-expanded="false" title="Selected mission"><span class="pane-glyph" aria-hidden="true"></span></button>
       </header>
       <p id="notice" role="status"></p>
-      <section class="conversation" data-page="chat" aria-label="Conversation">
-        <div id="conversation-scroll" class="conversation-scroll">
-          <div class="conversation-welcome" id="conversation-welcome">
-            <span class="bridge-mark welcome-mark" aria-hidden="true"></span>
-            <h2>What would you like to work on?</h2>
+      <section class="page station-overview" data-page="overview" aria-labelledby="overview-title">
+        <div class="station-intro">
+          <div>
+            <p class="panel-caption">Local Station</p>
+            <h2 id="overview-title">SuperAgent Station</h2>
+            <p class="muted" id="overview-station">Connecting to the Station</p>
           </div>
-          <div class="transcript" id="transcript" role="log" aria-label="Messages" aria-live="polite" hidden></div>
+          <div class="actions overview-actions">
+            <button type="button" class="secondary" data-view="creator">Build an agent</button>
+            <button type="button" data-view="missions">Launch a mission</button>
+          </div>
         </div>
-        <button class="jump-latest icon-button" type="button" id="jump-latest" title="Jump to latest message" aria-label="Jump to latest message" hidden>↓</button>
-        <div class="composer-dock">
-          <form id="conversation-composer" class="composer">
-            <textarea class="composer-input" id="compose-request" name="request" aria-label="Message" maxlength="2800" placeholder="Describe a mission…" rows="2" required></textarea>
-            <div id="draft-file-row" class="draft-file-row" hidden>
-              <ul id="draft-files" class="items" aria-label="Selected files"></ul>
-              <label class="context-toggle"><input type="checkbox" name="shareFileText"> Share readable excerpts</label>
-            </div>
-            <div class="composer-tools">
-              <input type="file" id="compose-files" multiple hidden>
-              <button class="quiet-button file-picker" id="pick-files" type="button" title="Attach files" aria-label="Attach files" hidden>+</button>
-              <label class="tool-select"><span class="visually-hidden">Composer mode</span>
-                <select name="purpose" id="compose-mode"><option value="plan">Plan</option><option value="ask">Ask</option><option value="develop">Develop</option></select>
-              </label>
-              <label class="tool-select model-select" id="model-select" hidden><span class="visually-hidden">Model profile</span><select name="model"></select></label>
-              <label class="kiro-chat-limit" id="compose-kiro-limit" hidden>Reserve <input name="kiroLimit" type="number" min="0.01" step="0.01" value="0.50" aria-label="Kiro credit reservation" disabled required></label>
-              <label class="tool-select" id="compose-code-file" hidden><span class="visually-hidden">Code file</span><select name="codeFile"><option value="">Attach code file</option></select></label>
-              <button class="quiet-button" id="connect-model" type="button" data-dialog="model-settings" hidden>Connect model</button>
-              <button class="quiet-button" id="compose-options" type="button" data-dialog="intent-settings">Scope</button>
-              <label class="context-toggle" id="compose-context" hidden><input type="checkbox" name="includeContext"> Project context</label>
-              <button class="send-button" id="compose-send" type="submit" aria-label="Review mission" title="Review mission"><span aria-hidden="true">↑</span></button>
-            </div>
-          </form>
-          <div class="composer-caption"><span id="compose-caption">Local planning · Review before approval</span><span class="keyboard-hint">Shift + Enter for a new line</span></div>
-        </div>
-      </section>
-      <section class="page " data-page="dots" hidden>
-        <section class="panel work-live" aria-labelledby="live-work-title">
+        <dl class="station-metrics" aria-label="Station activity">
+          <div><dt>Installed agents</dt><dd id="overview-agents">—</dd></div>
+          <div><dt>Running missions</dt><dd id="overview-runs">—</dd></div>
+          <div><dt>Trusted peers</dt><dd id="overview-peers">—</dd></div>
+          <div><dt>Available slots</dt><dd id="overview-capacity">—</dd></div>
+        </dl>
+        <div class="page-columns overview-columns">
+          <section class="panel work-live" aria-labelledby="live-work-title">
           <h2 id="live-work-title">Active work</h2>
           <p id="live-work-empty" class="muted">No SuperAgents running.</p>
           <ul id="live-work-list" class="items work-list"></ul>
         </section>
+          <section class="panel" aria-labelledby="station-links-title">
+            <h2 id="station-links-title">Trusted network</h2>
+            <ul id="overview-network" class="items station-network"></ul>
+            <p id="overview-network-empty" class="muted">Pair another Station to send work there.</p>
+            <p id="overview-recovery" class="station-policy"></p>
+            <button type="button" class="secondary" data-view="airport">Configure Stations</button>
+          </section>
+        </div>
+        <section class="panel" aria-labelledby="recent-runs-title">
+          <div class="panel-header"><h2 id="recent-runs-title">Recent missions</h2><button type="button" class="quiet-button" data-view="activity">View history</button></div>
+          <ul id="overview-recent" class="items station-recent"></ul>
+          <p id="overview-recent-empty" class="muted">Mission results and signed receipts appear here.</p>
+        </section>
+      </section>
+      <section class="page page-columns" data-page="projects" hidden>
+        <section class="panel" aria-labelledby="projects-title">
+          <h2 id="projects-title">Projects</h2>
+          <label>Open project<select id="station-project"></select></label>
+          <form id="station-project-create">
+            <label>New project name<input name="title" maxlength="80" required></label>
+            <button type="submit" class="secondary">Create project</button>
+          </form>
+          <form id="station-project-decision">
+            <label>Decision to remember<textarea name="decision" rows="3" maxlength="2000" required></textarea></label>
+            <button type="submit" class="secondary">Save decision</button>
+          </form>
+        </section>
+        <section class="panel" aria-labelledby="project-memory-title">
+          <h2 id="project-memory-title">Project evidence</h2>
+          <p id="station-project-detail" class="muted">Choose a project to inspect its saved context.</p>
+          <form id="station-project-context">
+            <label>Find relevant evidence<input name="query" maxlength="1000" required></label>
+            <label>Retrieval<select name="profile"><option value="workspace-lexical-v1">Keyword</option><option value="workspace-minilm-v1">Local semantic</option></select></label>
+            <button type="submit" class="secondary">Find evidence</button>
+          </form>
+          <ul id="station-project-evidence" class="items project-evidence"></ul>
+        </section>
+      </section>
+      <section class="page " data-page="dots" hidden>
         <section id="dots" class="dots-panel" aria-labelledby="dots-title">
       <div>
-        <h2 id="dots-title">Saved Dots</h2>
+        <h2 id="dots-title">Saved runs</h2>
         <ul id="dot-list" class="items"></ul>
         <details>
           <summary>Verified skills</summary>
@@ -117,6 +131,7 @@
             <label>Installed agent<select name="package" required></select></label>
             <label>Operation<select name="operation" required></select></label>
           </div>
+          <label>Project<select name="project" required></select></label>
           <label>Operation input JSON<textarea name="input" rows="2" required>{}</textarea></label>
           <label>Starting state JSON<textarea name="initialState" rows="2" required>{}</textarea></label>
           <label class="check"><input name="protected" type="checkbox"> Protect with Lighthouse standby</label>
@@ -129,19 +144,51 @@
       </details>
     </section>
       </section>
-      <section class="page page-columns" data-page="creator" hidden>
+      <section class="page" data-page="creator" hidden>
+        <section class="panel creator-advisor" aria-labelledby="creator-advice-title">
+          <div>
+            <h2 id="creator-advice-title">Design an agent</h2>
+            <p class="muted">Get a build brief for a developer or model to use with the SDK.</p>
+            <form id="creator-advice">
+              <label>What should the agent achieve?<textarea name="goal" rows="3" maxlength="900" placeholder="Find a usable backup and replan if the first Station is unavailable." required></textarea></label>
+              <label>Workload<select name="workload">
+                <option value="">Infer from the goal</option>
+                <option value="workflow">Fixed workflow with typed steps</option>
+                <option value="planning">Replan around failures</option>
+                <option value="hierarchy">Break a goal into subtasks</option>
+                <option value="coordination">Schedule jobs across Stations</option>
+                <option value="application">Work inside an application</option>
+                <option value="search">Find and rank documents</option>
+                <option value="triage">Classify input</option>
+                <option value="program">Calculate or transform data</option>
+              </select></label>
+              <label class="check"><input type="checkbox" name="memory"> Use verified project evidence</label>
+              <button>Recommend a profile</button>
+            </form>
+          </div>
+          <div id="creator-advice-result" class="advisor-result" aria-live="polite">
+            <p class="muted">The brief includes the SDK entry point, approval scope, and acceptance checks.</p>
+          </div>
+        </section>
+        <div class="page-columns creator-build">
         <section class="panel" aria-labelledby="creator-title">
-          <h2 id="creator-title">Build a SuperAgent</h2>
+          <h2 id="creator-title">Build an agent package</h2>
           <form id="creator-form">
             <label>Goal<textarea name="goal" rows="3" maxlength="900" placeholder="Rank recovery instructions for a search query and return the top 2." required></textarea></label>
             <div class="form-row">
               <label>Package ID<input name="id" maxlength="64" pattern="[a-z0-9][a-z0-9._-]*" required></label>
               <label>Version<input name="version" value="1.0.0" maxlength="20" required></label>
             </div>
+            <label>Package title<input name="title" maxlength="80" placeholder="Optional"></label>
             <label>Independent cases<textarea name="cases" rows="5" maxlength="3900" spellcheck="false" required></textarea></label>
-            <p class="muted">Supply a JSON array of inputs and expected outputs. Use separate positive and fallback cases.</p>
+            <p class="muted">Supply independently expected inputs and outputs. Include a boundary or fallback case.</p>
             <details>
               <summary>Profile and permissions</summary>
+              <label>Recipe JSON<textarea name="recipe" rows="5" maxlength="3900" spellcheck="false" placeholder="Paste a typed recipe or draft one with a model."></textarea></label>
+              <div class="form-row">
+                <label>Draft model<select id="creator-model" name="draftModel"><option value="">Choose a connected model</option></select></label>
+                <button type="button" class="secondary" id="creator-draft">Draft recipe</button>
+              </div>
               <label>Task<select name="kind"><option value="">Infer from the goal</option><option value="triage">Classify text</option><option value="search">Rank documents</option><option value="program">Custom program</option></select></label>
               <label>Profile<select name="profile"><option value="">Recommend a profile</option><option value="rules-v1">Ordered rules</option><option value="bm25-v1">BM25 relevance</option><option value="overlap-v1">Term overlap</option><option value="quickjs-program-v1">Typed QuickJS controller</option></select></label>
               <label>Approved model ID<input name="model" maxlength="64" placeholder="Optional"></label>
@@ -149,6 +196,7 @@
               <label class="context-toggle"><input type="checkbox" name="protected"> Protect the build with Lighthouse</label>
             </details>
             <div class="form-row">
+              <button type="button" id="creator-example" class="secondary">Load an example</button>
               <button type="button" id="creator-setup" class="secondary">Set up Creator</button>
               <button type="submit">Preview build</button>
             </div>
@@ -159,16 +207,43 @@
           <h2 id="creator-review-title">Build review</h2>
           <form id="creator-review-form">
             <label>Creator mission ID<input name="id" maxlength="36" required></label>
+            <label>Install project<input name="project" maxlength="64" placeholder="creator"></label>
             <button type="submit" class="secondary">Check build</button>
           </form>
           <div class="workspace-review" id="creator-result" aria-live="polite" hidden></div>
         </section>
+        </div>
       </section>
       <section class="page page-columns" data-page="library" aria-label="SuperAgents" hidden>
         <section class="panel" aria-labelledby="library-installed-title">
           <h2 id="library-installed-title">Installed packages</h2>
           <ul class="dot-list" id="library-packages"></ul>
           <button class="secondary" type="button" data-view="creator">Create a SuperAgent</button>
+        </section>
+        <section class="panel" aria-labelledby="platform-title">
+          <h2 id="platform-title">Portable agents</h2>
+          <details><summary>Live applications and resources</summary><pre id="platform-resources"></pre></details>
+          <details><summary>Installed packages and approvals</summary>
+            <ul id="installed-packages" class="items"></ul>
+            <form id="install-package">
+              <label>Signed package JSON<textarea name="record" rows="3" required></textarea></label>
+              <label>Verified publisher fingerprint<input name="pin" required></label>
+              <button type="submit">Install package</button>
+            </form>
+            <form data-action="package-approve">
+              <label>Package approval JSON<textarea name="record" rows="3" required></textarea></label>
+              <button type="submit">Approve operation scope</button>
+            </form>
+          </details>
+          <form id="portable-launch">
+            <label>Agent package<select id="portable-package" name="package" required></select></label>
+            <label>Operation<select id="portable-operation" name="operation" required></select></label>
+            <label>Approved project<input name="project" required maxlength="64"></label>
+            <label>Operation input JSON<textarea name="input" rows="3" required>{}</textarea></label>
+            <label>Initial state JSON<textarea name="initialState" rows="2" required>{}</textarea></label>
+            <label class="check"><input type="checkbox" name="protected"> Protect with Lighthouse standby</label>
+            <button type="submit">Launch portable agent</button>
+          </form>
         </section>
         <section class="panel" aria-labelledby="library-share-title">
           <h2 id="library-share-title">Import a private bundle</h2>
@@ -429,31 +504,7 @@
             </form>
           </details>
         </section>
-<section class="panel" aria-labelledby="platform-title">
-          <h2 id="platform-title">Portable agents</h2>
-          <details><summary>Live applications and resources</summary><pre id="platform-resources"></pre></details>
-          <details><summary>Installed packages and approvals</summary>
-            <ul id="installed-packages" class="items"></ul>
-            <form id="install-package">
-              <label>Signed package JSON<textarea name="record" rows="3" required></textarea></label>
-              <label>Verified publisher fingerprint<input name="pin" required></label>
-              <button type="submit">Install package</button>
-            </form>
-            <form data-action="package-approve">
-              <label>Package approval JSON<textarea name="record" rows="3" required></textarea></label>
-              <button type="submit">Approve operation scope</button>
-            </form>
-          </details>
-          <form id="portable-launch">
-            <label>Agent package<select id="portable-package" name="package" required></select></label>
-            <label>Operation<select id="portable-operation" name="operation" required></select></label>
-            <label>Approved project<input name="project" required maxlength="64"></label>
-            <label>Operation input JSON<textarea name="input" rows="3" required>{}</textarea></label>
-            <label>Initial state JSON<textarea name="initialState" rows="2" required>{}</textarea></label>
-            <label class="check"><input type="checkbox" name="protected"> Protect with Lighthouse standby</label>
-            <button type="submit">Launch portable agent</button>
-          </form>
-        </section>
+
       </section>
       <section class="page page-columns activity-page" data-page="activity" hidden>
         <section class="panel" aria-labelledby="runs-title">
@@ -482,51 +533,10 @@
           <div id="visits"></div>
         </section>
       </section>
-
     </main>
-    <aside class="inspector" id="inspector" aria-label="Inspector">
-      <header class="inspector-bar"><h2>Workspace</h2><button class="icon-button" id="inspector-close" type="button" aria-label="Close inspector" title="Close inspector">×</button></header>
-      <div class="inspector-tabs" aria-label="Inspector view">
-        <button type="button" data-inspect="context" aria-pressed="true">Context</button>
-        <button type="button" data-inspect="actions" aria-pressed="false">Work</button>
-        <button type="button" data-inspect="run" aria-pressed="false">Run</button>
-      </div>
-      <section class="inspector-body" data-inspector-page="context">
-        <div class="inspector-section">
-          <h3>Project</h3>
-          <p class="inspector-value" id="inspector-project">Personal</p>
-          <p class="muted" id="project-revision">New chats are saved here.</p>
-          <button class="quiet-button" id="context-settings" type="button" data-dialog="project-context" disabled>Manage context</button>
-        </div>
-        <div class="inspector-section" id="active-intent" hidden>
-          <h3>Approved intent</h3>
-          <p id="approved-intent"></p>
-        </div>
-        <div class="inspector-section" id="context-records-section" hidden>
-          <h3>Decisions and files</h3>
-          <ul id="context-records" class="items"></ul>
-        </div>
-        <div class="inspector-section" id="chat-files-section" hidden>
-          <h3>Chat files</h3>
-          <ul id="chat-files" class="items"></ul>
-        </div>
-        <div class="inspector-section station-overview">
-          <h3>Station</h3>
-          <p class="inspector-value" id="workspace-airport">Local workspace</p>
-          <p class="muted" id="workspace-peer-count">Checking peers…</p>
-          <button class="quiet-button" type="button" data-view="airport">Open Airport <span aria-hidden="true">↗</span></button>
-        </div>
-        <div class="inspector-section" id="workspace-revision" hidden>
-          <h3>Workspace update</h3>
-          <p class="inspector-value" id="workspace-revision-label"></p>
-          <button class="quiet-button" id="workspace-rollback" type="button">Roll back update</button>
-        </div>
-      </section>
-      <section class="inspector-body" data-inspector-page="actions" aria-label="Chat actions" hidden>
-        <p id="chat-actions-empty" class="muted">Proposed actions in this conversation will appear here.</p>
-        <ul id="chat-actions-list" class="items"></ul>
-      </section>
-      <section class="inspector-body" data-inspector-page="run" hidden>
+    <aside class="inspector" id="inspector" aria-label="Selected mission" hidden>
+      <header class="inspector-bar"><h2>Selected mission</h2><button class="icon-button" id="inspector-close" type="button" aria-label="Close selected mission">×</button></header>
+      <section class="inspector-body" >
         <p class="muted" id="inspection-empty">Launch a mission to see its execution here.</p>
         <div id="inspection-run" hidden>
           <div class="inspector-section"><h3 id="inspection-title">Mission</h3><p class="inspector-value" id="inspection-state"></p>
@@ -538,36 +548,6 @@
       </section>
     </aside>
   </div>
-
-  <dialog id="quick-open" class="quick-open" aria-labelledby="quick-title">
-    <div class="dialog-head"><h2 id="quick-title">Quick open</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
-    <input id="quick-filter" type="search" aria-label="Search projects, chats and commands" placeholder="Search projects, chats and commands" autofocus>
-    <ul id="quick-results" class="sidebar-items"></ul>
-  </dialog>
-  <dialog id="project-new" aria-labelledby="project-new-title">
-    <div class="dialog-head"><h2 id="project-new-title">New project</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
-    <form id="project-create">
-      <label>Project name<input name="title" maxlength="80" autofocus required></label>
-      <details><summary>Project ID</summary><label>Custom ID<input name="id" pattern="[a-z][a-z0-9\-]*" maxlength="64" placeholder="Use the project name"></label></details>
-      <p class="failure dialog-error" role="status" hidden></p>
-      <div class="actions"><button type="submit">Create project</button></div>
-    </form>
-  </dialog>
-  <dialog id="intent-settings" aria-labelledby="intent-settings-title">
-    <div class="dialog-head"><h2 id="intent-settings-title">Mission scope</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
-    <div class="dialog-fields">
-      <label>Work type<select form="conversation-composer" name="mode">
-        <option value="">Infer from request</option><option value="test">Test</option><option value="research">Research</option><option value="build">Build</option>
-      </select></label>
-      <label>Correct an earlier intent<select form="conversation-composer" name="supersedes" id="intent-prior"><option value="">New intent</option></select></label>
-      <label>Objective<input form="conversation-composer" name="objective" maxlength="800"></label>
-      <label>Deliverable<input form="conversation-composer" name="deliverable" maxlength="800"></label>
-      <label>Acceptance checks, one per line<textarea form="conversation-composer" name="acceptance" rows="2" maxlength="2000"></textarea></label>
-      <label>Constraints, one per line<textarea form="conversation-composer" name="constraints" rows="2" maxlength="2000"></textarea></label>
-      <label>Assumptions, one per line<textarea form="conversation-composer" name="assumptions" rows="2" maxlength="2000"></textarea></label>
-      <div class="actions"><button type="button" data-close>Done</button></div>
-    </div>
-  </dialog>
   <dialog id="model-settings" aria-labelledby="model-settings-title">
     <div class="dialog-head"><h2 id="model-settings-title">Connect a model</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
     <form id="model-connect">
@@ -596,26 +576,6 @@
       <button type="submit" class="secondary">Review finding</button>
     </form>
     <div id="finding-memory-review" class="workspace-review" hidden></div>
-    <p class="failure dialog-error" role="status" hidden></p>
-  </dialog>
-  <dialog id="project-context" aria-labelledby="project-context-title">
-    <div class="dialog-head"><h2 id="project-context-title">Project context</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
-    <form id="project-decision">
-      <label>Project decision<textarea name="text" rows="2" maxlength="2000" required></textarea></label>
-      <div class="actions"><button>Save decision</button></div>
-      <p id="project-decision-ack" role="status"></p>
-    </form>
-    <form id="project-handoff">
-      <label>Resume task<input name="task" maxlength="500" required></label>
-      <label>Context matching<select name="profile">
-        <option value="workspace-lexical-v1">Keyword</option>
-        <option value="workspace-minilm-v1">Local semantic (MiniLM)</option>
-      </select></label>
-      <div class="actions"><button class="secondary">Prepare continuation</button></div>
-    </form>
-    <p id="handoff-summary" class="muted"></p>
-    <ul id="handoff-context" class="items"></ul>
-    <button id="use-handoff" type="button" hidden>Continue from this context</button>
     <p class="failure dialog-error" role="status" hidden></p>
   </dialog>
 </body>

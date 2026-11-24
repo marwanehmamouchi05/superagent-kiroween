@@ -45,6 +45,7 @@ const help = `SuperAgent operator
   unpair --pin <peer-fingerprint>
   workspace-list
   creator-setup | creator-profiles | creator-skills
+  creator-advise --file <goal.json> [--out <build-brief.json>]
   creator-repair-setup --file <approved-repair-project.json>
   creator-preview | creator-launch | creator-install --file <request.json>
   creator-status | creator-review --id <mission-id> [--out <review.json>]
@@ -222,7 +223,7 @@ try {
     })] : [];
     const service = await startOperator(root, {
       host: values.host, port: Number(values.port ?? 23119), consolePort: Number(values['console-port'] ?? 0),
-      headless: values.headless ?? false, creator: values.creator ?? false, cert: values.cert, key: values.key, models, applications,
+      headless: values.headless ?? false, creator: values.creator ?? !values.headless, cert: values.cert, key: values.key, models, applications,
       semanticProfile: values['semantic-profile'] ? readRecord(values['semantic-profile']) : undefined,
       workspaceCode: values['workspace-code-profile'] ? readRecord(values['workspace-code-profile']) : undefined,
     });

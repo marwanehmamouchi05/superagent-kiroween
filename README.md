@@ -1,6 +1,6 @@
-# SuperAgent
+# SuperAgent 2.0
 
-Start with the [SuperAgent 1.0 installation and integration guide](docs/platform-1.0.md). It covers portable packages, application residence, approved procedure automation, and protected recovery. The [Kiroween Resurrection quickstart](docs/kiroween-resurrection.md) uses the same installed runtime.
+Start with the [standalone Station guide](docs/workspace-install.md). It covers installation, the Station console, Creator, a headless Airport, and pairing through the Bridge. The [Kiroween Resurrection quickstart](docs/kiroween-resurrection.md) uses this runtime.
 
 The [goal planning guide](docs/goal-planning.md) covers signed action models, adaptive execution, and saved goal previews.
 
@@ -10,7 +10,7 @@ The Station runs on Node.js 24. Jobs can use the built-in deterministic model or
 
 ## Operator release
 
-[Build a SuperAgent with Creator](docs/creator.md) covers profile selection, verified package review, learned recipes, and the catalog benchmark commands.
+[Build a SuperAgent with Creator](docs/creator.md) covers task-specific build briefs for a developer or LLM, verified package review, learned recipes, and the catalog benchmark commands. It includes SDK entry points for typed programs, hierarchical plans, native app hosts, and multi-Station work.
 
 Version 0.4 adds publisher-signed agent packages, a WebAssembly controller sandbox, scoped cooperation between agents, a native application SDK, and resource-aware routing and recovery. The installed sample builds independent agent packages and runs them through an editable project notebook. [SDK and app integration](docs/platform-sdk.md) · [CLI reference](docs/platform-cli.md) · [Platform demo and benchmarks](docs/platform-demo.md)
 

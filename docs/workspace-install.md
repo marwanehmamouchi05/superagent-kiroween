@@ -1,25 +1,25 @@
-# SuperAgent private workspace
+# SuperAgent standalone Station
 
-SuperAgent uses Node.js 24 or later. The same release archive contains the full workspace, a headless Airport entry point, Lighthouse, and the SDK. The package bundles the controller sandbox and can install offline.
+SuperAgent uses Node.js 24 or later. The 2.0 archive contains the Station console, Creator, the headless Airport, Lighthouse, and the SDK. Its controller sandbox is bundled for offline installation.
 
 ```sh
-npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-release ./superagent-station-1.2.0.tgz
+npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-release ./superagent-station-2.0.0.tgz
 ```
 
 Use the launchers in `superagent-release/node_modules/.bin` or invoke the installed files with Node. PowerShell can invoke `superagent.cmd` and `superagent-airport.cmd` from that directory.
 
-## Workspace on your computer
+## Create a Station
 
 ```sh
-superagent init --state-dir /absolute/private/workspace-state --name "My workspace"
-superagent serve --state-dir /absolute/private/workspace-state --port 23119
+superagent init --state-dir /absolute/private/station-state --name "My Station"
+superagent serve --state-dir /absolute/private/station-state --port 0
 ```
 
 Open the private console link from `operator-link.txt` inside the state directory. The console listens on loopback. Keep the link private. The Station process runs missions independently of the browser tab. Its state directory should live outside source checkouts and outside folders approved for agent access.
 
-Start a chat from the left rail. Choose a project or let the first message create Personal. Use Plan in the composer to review a local intent draft, and open Scope to add requirements or correct an earlier interpretation. Approve the scope before selecting a mission or Dot. Existing pinned runs keep their approved revision. Choose Ask to consult a connected model. The selected chat supplies recent turns. Select Project context to include relevant material from the project. Saved chats can be reopened from the left rail, including unthreaded exchanges under Earlier history. Press Ctrl or Command and K for Quick open. In the inspector, choose Manage context to record a decision or review a signed continuation.
+**Overview** shows Station identity, capacity, peers, and active missions. Use **Creator** to generate a build brief from a goal. Use **Projects** to record decisions and retrieve current evidence. From **Activity**, save the permitted fields from a verified signed finding to its project.
 
-Install a signed agent package in Airport under Portable agents and approve its exact operation and project. Under Dots, choose the installed package and operation, review the requested scope, and approve a revision. Launching a pinned revision uses its saved input. The console shows the mission ID, custody, Visas and signed findings.
+Install a signed package in **Agents** and approve its operation and project. Use **Saved work** to pin a repeatable job as a Dot. Launching a revision uses its approved input. Inspect the mission ID, Passport, authority holder, Visas, and signed findings in **Activity**. [Creator build guide](creator.md)
 
 Use a completed, signed model-free agent run to preview and approve a skill. A skill reuses the demonstrated package and operation under the regular host policy. Its evidence records the original Passport and mission. A new run can supply another input that matches the pinned contract.
 
@@ -35,15 +35,15 @@ Run the command under the host's existing service supervisor for automatic start
 For a Bridge across devices, use authenticated loopback forwards or supply an HTTPS bind with a trusted certificate and key. Configure an advertised endpoint reachable by the other Station. Start the services and export the identity from each side using `identity --state-dir ...`. Verify the fingerprints with the owners through an independent channel. Pair on both Stations.
 
 ```sh
-superagent pair --state-dir /absolute/private/workspace-state --file airport.json --pin VERIFIED_AIRPORT_FINGERPRINT
-superagent-airport pair --state-dir /absolute/private/airport-state --file workspace.json --pin VERIFIED_WORKSPACE_FINGERPRINT
+superagent pair --state-dir /absolute/private/station-state --file airport.json --pin VERIFIED_AIRPORT_FINGERPRINT
+superagent-airport pair --state-dir /absolute/private/airport-state --file station.json --pin VERIFIED_STATION_FINGERPRINT
 ```
 
 Use `airport-status` for the Station fingerprint, Bridge address, peer list and recovery configuration. `unpair --pin FINGERPRINT` closes new admission from that peer. Historical signed records can still be verified using the previously pinned keys. The destination issues each Visa under its own policy. Approve capabilities, folders, and exact package operations on the host where they run.
 
 ## Inference
 
-In Model settings, connect a local llama-server or an approved OpenAI or Anthropic API profile. Keys entered into the private console live in the running Station process. For a headless process, supply `--model-profile profile.json` and configure its key environment variable in the service environment.
+In **Connections**, add a local llama-server or an approved OpenAI or Anthropic API profile. Keys entered into the private console live in the running Station process. For a headless process, supply `--model-profile profile.json` and configure its key environment variable in the service environment.
 
 ```json
 {
@@ -56,9 +56,7 @@ In Model settings, connect a local llama-server or an approved OpenAI or Anthrop
 }
 ```
 
-For the OpenAI or Anthropic API, set the provider to `openai` or `anthropic`, specify an exact model, and use the default `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` environment variable or set `keyEnvironment` to its alternate name. The chat action sends project context only when you select it. Anthropic uses eligible five-minute prompt caching by default. Built-in model-free planner packages work with an empty model list.
-
-Model exchanges are saved as evidence in the selected project. In a later session, review those exchanges and include relevant context only when the mission and data owner allow it.
+For the OpenAI or Anthropic API, set the provider to `openai` or `anthropic`, specify an exact model, and use the default `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` environment variable or set `keyEnvironment` to its alternate name. Creator's optional drafting action sends the entered goal and examples to the selected model. Model-free planner packages work with an empty model list.
 
 ## SDK and maintenance
 

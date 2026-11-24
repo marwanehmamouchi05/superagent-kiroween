@@ -1,6 +1,12 @@
 # SuperAgent Creator
 
-Creator is a signed SDK agent. It turns a reviewed goal and typed examples into a candidate package, runs its checks in QuickJS, and records the result under a Passport. The Station owner can inspect the generated source and approve the exact artifact for installation.
+Creator helps choose how an agent should reason from its task. It exports a build brief that a developer or an LLM can implement with the SDK. For typed recipes, Creator also builds and checks the candidate in QuickJS under its own Passport. The Station owner reviews the source and approves the exact artifact for installation.
+
+## Design the agent
+
+Open **Creator** and enter the goal under **Design an agent**. Choose the workload when a goal spans several methods. Creator recommends a typed program for known computations, lexical retrieval for approved documents, a bounded planner for replanning, or a hierarchical planner for larger goals with typed subtasks. For multi-Station jobs it points to scheduling, and for native application work it gives the durable host entry point. The brief names the SDK method, prerequisites, permission boundaries, and independent checks.
+
+Download the brief for your developer or model. A project-memory choice adds the current approved evidence profile and its requirements. Use `superagent creator-advise --state-dir STATION --file goal.json --out build-brief.json` for the same result from automation. The request is `{"goal":"Restore a usable backup and replan if a Station is unavailable.","memory":true}`. The SDK exposes `adviseAgentBuild` for use by other apps.
 
 ## Install and start
 
@@ -14,9 +20,9 @@ $superagent = Join-Path $installPrefix "node_modules/.bin/superagent.cmd"
 & $superagent serve --creator --state-dir "$station" --port 0
 ```
 
-On Ubuntu use `"$install_prefix/node_modules/.bin/superagent"` with the same arguments. Use `init` for new Station state. Open the private console link printed by `serve` and choose **Creator**. Enter a goal and the expected outputs for independent examples, preview the build, and inspect the recommended profile. If it matches the request, approve the build. Check the mission ID to inspect the signed evidence, permissions, generated source, and exact package digest.
+On Ubuntu use `"$install_prefix/node_modules/.bin/superagent"` with the same arguments. Use `init` for new Station state. Open the private console link printed by `serve` and choose **Creator**. Set up Creator, enter a goal and independent expected outputs, then preview the build. **Load an example** supplies a typed program and its test inputs. For a project-specific install, create its project in **Projects** before approving the package. Check the mission ID to inspect the signed evidence, permissions, source, and exact digest.
 
-Two available agent families cover ordered whole-phrase classification and retrieval against supplied documents. The search profile compares BM25 and distinct-term overlap on the submitted examples. The operator can set the profile explicitly. For natural-language classification goals, name the matching phrases and labels or select a configured model to propose a recipe. A Creator build may ask for clarification when the task, format, or scope is unresolved.
+The package builder supports ordered phrase classification, retrieval over supplied documents, and custom typed programs. The search profile compares BM25 and distinct-term overlap on the submitted examples. For a program, provide a recipe with `kind: "program"`, a JavaScript `function compute(input)`, and closed `input` and `output` schemas. **Draft recipe** can ask a selected Station model for the recipe after you enter independent examples. Review and test the resulting candidate through the usual build flow. A completed typed package can run with its authoring model disconnected.
 
 ## CLI and SDK
 

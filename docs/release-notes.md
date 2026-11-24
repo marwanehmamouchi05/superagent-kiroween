@@ -1,4 +1,8 @@
-# SuperAgent 1.0.0
+# SuperAgent 2.0.0
+
+The standalone Station console includes Creator, agent packages and approvals, protected missions, saved work, project evidence, and trusted Stations. Creator exports task-specific build briefs for developers and models. The current runtime supplies bounded and hierarchical planning, reusable signed skills, typed programs, application recovery, and resource-aware batches. [Install and use the Station](workspace-install.md) · [Creator guide](creator.md)
+
+## SuperAgent 1.0.0
 
 Application developers can embed the SQLite-backed durable host in an existing product with a generated integration patch and tests. Protected missions save compact project checkpoints and move the authenticated objects needed by an approved standby. Durable receipts make a retry safe when the application changed but its completion response was interrupted.
 
