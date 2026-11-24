@@ -11,6 +11,8 @@
 - [x] Verify a pinned upstream guidance import in the installed console and its use by an actual signed Kiro review.
 - [x] Verify the native Codex text review in preview.8 and the protected two-agent team in preview.9. Check both team results through the offline CLI. Simulate provider preflight failure and a lost model response, with no duplicate generation.
 - [x] Delegate the preview.9 release checks to four SuperAgents. Verify 467 Windows passes with one platform skip and 468 Ubuntu passes. Verify upgrade from 1.3.1 on both and independently verify the four signed findings. Integrate the Kiro ENV-V01 parser after its ten focused checks pass.
+- [x] Verify one actual Kiro work order approved in the installed preview.10 console. Deny altered input and reopen the original signed review after restart. Integrate the Kiro ENV-W01 approval module after its eight focused checks pass.
+- [x] Run the preview.10 package and regression checks through the verification team. Verify 485 Windows passes with one POSIX-only skip, 486 Ubuntu passes, upgrades from 1.3.1, and a fresh mixed-OS outage with both receipts verified offline.
 - [ ] Complete the wider model connections, outside-SDK application tests, plugin policy comparisons, catalog research, and multi-Station team failure matrix.
 - [ ] Run installed verification and produce the release and evidence against the approved acceptance matrix.
 
