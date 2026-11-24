@@ -1,0 +1,7 @@
+# Delegate release verification
+
+Use the public SDK from a clean installed Environment to create a release verification application host and an approved batch. Give separate SuperAgents the archive integrity, Windows regression, Ubuntu evidence, and recovery evidence checks. The Windows test agent runs the packaged suite with one worker under a pinned Node executable. The Ubuntu agent checks the copied evidence from the authorized guest and runs a fresh suite if needed through its pinned loopback SSH connection. Preserve the original log. The recovery agent verifies both team receipts against the independently recorded Station and Lighthouse identities. Every agent returns a signed, bounded finding under its own Passport. Aggregate only verified findings and include actual failed checks in the report.
+
+Keep the application host's files and command lines fixed by the operator. Run no cloud inference in the verification batch. The tests may write fresh verification logs. An interrupted test invocation leaves a record that prevents duplicate execution until the operator reviews it. Keep the prior artifact and experiment worktrees intact.
+
+Give Kiro ENV-V01 ownership of the pure Node test evidence parser and focused tests. It must reject missing, contradictory or duplicate test-summary counters. Codex owns the approved host adapter, package approvals, launch, signed evidence checks and integration. Verify the Windows suite through the batch and correlate the Ubuntu results with the same release version.

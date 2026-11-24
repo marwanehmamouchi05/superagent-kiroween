@@ -9,7 +9,8 @@
 - [x] Implement saved model connections, live Codex account discovery, private app and agent sharing, native analysis plugins and scoped publication of signed findings.
 - [x] Keep the controller's CPU limit under host scheduling delays. The preview.7 installs passed the CPU delay and lost application acknowledgment regressions. Ubuntu's full suite had one separate mission-builder timing failure that passed on an isolated rerun.
 - [x] Verify a pinned upstream guidance import in the installed console and its use by an actual signed Kiro review.
-- [ ] Verify the native Codex text review and the protected two-agent team from the installed Environment on the mixed lab.
+- [x] Verify the native Codex text review in preview.8 and the protected two-agent team in preview.9. Check both team results through the offline CLI. Simulate provider preflight failure and a lost model response, with no duplicate generation.
+- [x] Delegate the preview.9 release checks to four SuperAgents. Verify 467 Windows passes with one platform skip and 468 Ubuntu passes. Verify upgrade from 1.3.1 on both and independently verify the four signed findings. Integrate the Kiro ENV-V01 parser after its ten focused checks pass.
 - [ ] Complete the wider model connections, outside-SDK application tests, plugin policy comparisons, catalog research, and multi-Station team failure matrix.
 - [ ] Run installed verification and produce the release and evidence against the approved acceptance matrix.
 
