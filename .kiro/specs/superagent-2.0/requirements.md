@@ -9,3 +9,5 @@ Creator recommends a build profile from the goal and the operator's workload cla
 Package the Station console and agent runtime separately from the Workstation product shell, desktop launcher, chat attachments, and live edits of that shell. Preserve the Kiro specs and contribution evidence relevant to the shipped runtime. Install and run the standalone release with a separate Station state directory.
 
 Verify the package inventory and regressions. Launch a typed program authored through Creator, run model-free planning and signed skill reuse, and exercise the packaged takeover and restore workflows. Confirm the original mission ID and Passport survive the outage and that the former holder cannot resume. Record the release hash and the environments actually tested.
+
+Verify a model provider outage with two Stations that each advertise one execution slot. Keep the model branch paused and its dependent job waiting while a separately approved Station completes the independent job. Recover the original paused mission after the provider returns and verify all three signed results.

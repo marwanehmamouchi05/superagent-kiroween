@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { exportRun, openStationProfile, signAgentPackage, startStation, stationAction, stationHistory,
+import { exportRun, openStationProfile, signAgentPackage, startStation, stationAction, stationHistory, stationIdentity,
   verifyAgentPackage, verifyRun } from '../../sdk/index.js';
 import { recordDigest } from '../../src/custody.js';
 
@@ -42,17 +42,27 @@ async function waitFor(read, label) {
 test('a provider outage holds dependent work and retry restores the same mission', { timeout: 42000 }, async () => {
   const parent = fs.realpathSync(os.tmpdir());
   const root = fs.mkdtempSync(path.join(parent, 'superagent-provider-outage-'));
-  const op = openStationProfile(root, { init: 'Provider outage verification' });
-  const action = (name, data) => stationAction(root, name, data);
+  const home = path.join(root, 'home');
+  const worker = path.join(root, 'worker');
+  const op = openStationProfile(home, { init: 'Provider outage verification' });
+  const workerOp = openStationProfile(worker, { init: 'Independent work' });
+  const action = (name, data) => stationAction(home, name, data);
+  const workerAction = (name, data) => stationAction(worker, name, data);
   const { server, calls, restore } = providerFixture();
   const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
   let station;
+  let workerStation;
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     await action('model-save', { id: 'local-model', provider: 'llama', model: 'approved-local',
       endpoint: `http://127.0.0.1:${server.address().port}`, weights: 'a'.repeat(64) });
-    await action('resource-policy', { data: [], capacity: 2 });
+    await action('resource-policy', { data: [], capacity: 1 });
+    await workerAction('resource-policy', { data: [], capacity: 1 });
+    station = await startStation(home, { headless: true, port: 0 });
+    workerStation = await startStation(worker, { headless: true, port: 0 });
+    await action('pair', { peer: stationIdentity(workerOp, workerStation.origin), verifiedPin: workerOp.pin });
+    await workerAction('pair', { peer: stationIdentity(op, station.origin), verifiedPin: op.pin });
     async function approved(id, model, source) {
       const record = signAgentPackage({ privateKey: op.identity.privateKey, manifest: {
         id, version: '1.0.0', title: 'Review approved input', role: 'agent', runtime: 'quickjs-v1', checkpoint: 1,
@@ -63,7 +73,8 @@ test('a provider outage holds dependent work and retry restores the same mission
       }, source });
       const { ref, publisherPin } = verifyAgentPackage(record);
       await action('package-install', { record, publisherPin });
-      await action('package-approve', { ref, publisherPin, project: 'outage', owners: [op.pin], operations: ['check'],
+      const approve = model ? action : workerAction;
+      await approve('package-approve', { ref, publisherPin, project: 'outage', owners: [op.pin], operations: ['check'],
         commands: [], delegates: [], snapshots: false, holdAfter: 0, model, returns: ['answer'] });
       return { kind: 'agent', input: { ref, project: 'outage', operation: 'check', input: {}, initialState: model ? { phase: 0 } : {},
         budget: { turns: 4, ...(model ? { modelCalls: 1, inputTokens: 32, outputTokens: 16 } : {}) } } };
@@ -75,7 +86,6 @@ test('a provider outage holds dependent work and retry restores the same mission
     const plain = await approved('reference.plain-review', null, `function main({ state }) {
       return { type: 'finish', state, output: { answer: 'ok' } };
     }`);
-    station = await startStation(root, { headless: true, port: 0 });
     const input = { name: 'Review during provider outage', jobs: [
       { id: 'model', estimatedMs: 50, request: model },
       { id: 'independent', estimatedMs: 10, request: plain },
@@ -83,6 +93,8 @@ test('a provider outage holds dependent work and retry restores the same mission
     ] };
     const { payload: { approval, comparison } } = await action('batch-preview', input);
     assert.deepEqual(comparison.selected.unscheduled, []);
+    const placements = Object.fromEntries(comparison.selected.assignments.map(({ job, station }) => [job, station]));
+    assert.deepEqual(placements, { model: op.pin, independent: workerOp.pin, dependent: workerOp.pin });
     assert.ok(approval);
     const batch = await action('batch-launch', { ...input, approval });
     const read = () => action('batch-status', { id: batch.id });
@@ -109,14 +121,14 @@ test('a provider outage holds dependent work and retry restores the same mission
     assert.equal(calls.completion, 1);
     for (const [index, child] of done.jobs.entries()) {
       const record = exportRun(op, child.missionId);
-      const verified = verifyRun(record, { stations: [op.pin], lighthouses: [] });
+      const verified = verifyRun(record, { stations: [op.pin, workerOp.pin], lighthouses: [] });
       assert.equal(recordDigest(record), child.receipt);
       assert.equal(verified.agentId, child.agentId);
       assert.equal(verified.metrics.modelCalls, index === 0 ? 1 : 0);
       assert.equal(verified.metrics.paidInputTokens + verified.metrics.paidOutputTokens, 0);
     }
   } finally {
-    await station?.close();
+    await Promise.all([station?.close(), workerStation?.close()]);
     await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
     const safe = fs.realpathSync(root);
     if (path.dirname(safe) === parent && path.basename(safe).startsWith('superagent-provider-outage-')) {
