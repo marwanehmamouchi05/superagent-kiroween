@@ -13,6 +13,9 @@
 - [x] Delegate the preview.9 release checks to four SuperAgents. Verify 467 Windows passes with one platform skip and 468 Ubuntu passes. Verify upgrade from 1.3.1 on both and independently verify the four signed findings. Integrate the Kiro ENV-V01 parser after its ten focused checks pass.
 - [x] Verify one actual Kiro work order approved in the installed preview.10 console. Deny altered input and reopen the original signed review after restart. Integrate the Kiro ENV-W01 approval module after its eight focused checks pass.
 - [x] Run the preview.10 package and regression checks through the verification team. Verify 485 Windows passes with one POSIX-only skip, 486 Ubuntu passes, upgrades from 1.3.1, and a fresh mixed-OS outage with both receipts verified offline.
+- [x] Verify a 200-agent inventory over two Station identities with 100 jobs per operating system. Independently verify every receipt. Verify the eight-agent pre-dispatch outage and resume the original batch after the Ubuntu Station returns.
+- [x] Add support sets for project evidence with Kiro ENV-I05. Verify all 40 signed context checks and the preview.10 project upgrade from clean preview.11 installs on Windows and Ubuntu.
+- [x] Build preview.11 from `6e47255`. Verify 530 Windows passes with one POSIX-only skip, 531 Ubuntu passes, active-mission upgrades from preview.10, and the mixed-OS protected takeover. Independently verify the four signed release-check findings.
 - [ ] Complete the wider model connections, outside-SDK application tests, plugin policy comparisons, catalog research, and multi-Station team failure matrix.
 - [ ] Run installed verification and produce the release and evidence against the approved acceptance matrix.
 
