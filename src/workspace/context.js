@@ -51,7 +51,8 @@ export const WORKSPACE_CONTEXT_PROFILES = Object.freeze({
 
 const MODE_SOURCES = ['explicit', 'classified'];
 const PROJECT_KEYS = ['format', 'id', 'title', 'revision', 'entries'];
-const ENTRY_KEYS = ['id', 'kind', 'text', 'source', 'scope', 'links', 'supersedes', 'brief'];
+const ENTRY_KEYS = ['id', 'kind', 'text', 'source', 'scope', 'links', 'supersedes', 'brief', 'support'];
+const SUPPORT_LIMIT = 4;
 const STORED_ENTRY_KEYS = [...ENTRY_KEYS, 'revision'];
 const BRIEF_KEYS = ['request', 'objective', 'deliverable', 'mode', 'modeSource', 'acceptance', 'constraints', 'assumptions'];
 const DRAFT_KEYS = ['request', 'objective', 'deliverable', 'mode', 'acceptance', 'constraints', 'assumptions'];
@@ -435,6 +436,46 @@ function normalizeLinks(raw, state, scope, label) {
   return links;
 }
 
+function checkSupportArray(raw, label, what) {
+  if (!Array.isArray(raw) || raw.length === 0) fail('INVALID_INPUT', `${label} must be a non-empty array of ${what}`);
+  if (raw.length > SUPPORT_LIMIT) {
+    fail('LIMIT_EXCEEDED', `${label} has more than ${SUPPORT_LIMIT} ${what}`, { limit: SUPPORT_LIMIT, length: raw.length });
+  }
+  for (let index = 0; index < raw.length; index += 1) {
+    if (!Object.hasOwn(raw, index)) fail('INVALID_INPUT', `${label}[${index}] is missing; sparse arrays are not allowed`);
+  }
+}
+
+// Each alternative is validated as links, so scope and origin rules apply unchanged.
+function normalizeSupport(raw, state, scope, label) {
+  checkSupportArray(raw, label, 'alternatives');
+  const seen = new Set();
+  return raw.map((group, index) => {
+    checkSupportArray(group, `${label}[${index}]`, 'entry IDs');
+    const ids = normalizeLinks(group, state, scope, `${label}[${index}]`);
+    const key = JSON.stringify([...ids].sort());
+    if (seen.has(key)) fail('INVALID_INPUT', `${label}[${index}] repeats an earlier alternative`);
+    seen.add(key);
+    return ids;
+  });
+}
+
+// Support may only cite earlier entries, so one pass in append order settles it.
+// Maps each live entry ID to its first surviving alternative, or null without support.
+function currentSupport(state) {
+  const live = new Map();
+  for (const entry of state.entries) {
+    if (state.supersededBy.has(entry.id)) continue;
+    if (!entry.support) {
+      live.set(entry.id, null);
+      continue;
+    }
+    const group = entry.support.find((ids) => ids.every((id) => live.has(id)));
+    if (group) live.set(entry.id, group);
+  }
+  return live;
+}
+
 // A correction keeps the kind and scope of what it replaces, and only the
 // owner can replace an owner entry. Nothing is inherited from the target.
 function normalizeSupersedes(raw, candidate, state, label) {
@@ -480,6 +521,11 @@ function normalizeEntry(raw, state, revision, stored, label) {
     fail('SOURCE_NOT_AUTHORIZED', `${kind} entries can only come from the owner; source "${source.kind}" cannot create one`, { kind, source: source.kind });
   }
   const links = normalizeLinks(raw.links, state, scope, `${label}.links`);
+  let support;
+  if (Object.hasOwn(raw, 'support')) {
+    if (kind !== 'evidence') fail('INVALID_INPUT', `${label}.support is only allowed on evidence entries`);
+    support = normalizeSupport(raw.support, state, scope, `${label}.support`);
+  }
   const supersedes = normalizeSupersedes(raw.supersedes, { kind, source, scope }, state, `${label}.supersedes`);
   let brief;
   if (kind === 'intent') {
@@ -493,6 +539,7 @@ function normalizeEntry(raw, state, revision, stored, label) {
   if (links.length > 0) entry.links = links;
   if (supersedes) entry.supersedes = supersedes;
   if (brief) entry.brief = brief;
+  if (support) entry.support = support;
   return entry;
 }
 
@@ -655,6 +702,7 @@ function present(entry, state, caller, rationale) {
     if (links.length > 0) view.links = links;
   }
   if (entry.supersedes) view.supersedes = entry.supersedes;
+  if (entry.support) view.support = entry.support.map((ids) => [...ids]);
   if (entry.brief) {
     const { acceptance, constraints, assumptions } = entry.brief;
     view.brief = { ...entry.brief, acceptance: [...acceptance], constraints: [...constraints], assumptions: [...assumptions] };
@@ -682,13 +730,14 @@ function isAnchor(entry) {
 // intent is a candidate, so a pinned run never sees its own later correction.
 function selectContext(state, caller, { query, pinned, excludeId, maxChars, profile, semanticRanker }) {
   const terms = queryTerms(query);
+  const support = currentSupport(state);
   const candidates = state.entries.filter((entry) => {
     if (entry.id === excludeId || !canRead(caller, entry.scope)) return false;
     if (entry.kind === 'intent' && pinned) return entry.id === pinned.id;
-    return !state.supersededBy.has(entry.id);
+    return support.has(entry.id);
   });
 
-  const options = { terms, pinned, maxChars, profile };
+  const options = { terms, pinned, maxChars, profile, support };
   if (profile === WORKSPACE_CONTEXT_PROFILES.semantic) {
     if (!semanticRanker) fail('PROFILE_UNAVAILABLE', 'configure an approved local semantic encoder or choose lexical context');
     return Promise.resolve(semanticRanker.rank({ query, documents: candidates.map(({ text }) => text) }))
@@ -697,7 +746,7 @@ function selectContext(state, caller, { query, pinned, excludeId, maxChars, prof
   return renderContext(state, caller, candidates, options);
 }
 
-function renderContext(state, caller, candidates, { terms, pinned, maxChars, profile, similarities }) {
+function renderContext(state, caller, candidates, { terms, pinned, maxChars, profile, similarities, support }) {
   const anchors = new Set(pinned ? [pinned.id] : []);
   for (const entry of candidates) if (isAnchor(entry)) anchors.add(entry.id);
   const relations = new Map();
@@ -744,6 +793,8 @@ function renderContext(state, caller, candidates, { terms, pinned, maxChars, pro
       reasons.push(...related);
     }
     if (reasons.length === 0) reasons.push(`recent ${entry.kind} from ${entry.source.kind}`);
+    const premises = support.get(entry.id);
+    if (premises) reasons.push(`supported by ${premises.join(', ')}`);
     return { entry, tier, score, rationale: reasons.join('; ') };
   });
   ranked.sort((a, b) => a.tier - b.tier || b.score - a.score || b.entry.revision - a.entry.revision);
