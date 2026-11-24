@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -19,6 +20,10 @@ internal sealed class WorkspaceWindow : Form
 {
     private readonly Color canvas = Color.FromArgb(24, 23, 22);
     private readonly Label status = new Label();
+    private const int UseImmersiveDarkMode = 20;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     public WorkspaceWindow()
     {
@@ -35,6 +40,16 @@ internal sealed class WorkspaceWindow : Form
         status.ForeColor = Color.FromArgb(240, 234, 223);
         Controls.Add(status);
         Shown += Connect;
+    }
+
+    protected override void OnHandleCreated(EventArgs args)
+    {
+        base.OnHandleCreated(args);
+        if (!SystemInformation.HighContrast)
+        {
+            var dark = 1;
+            DwmSetWindowAttribute(Handle, UseImmersiveDarkMode, ref dark, sizeof(int));
+        }
     }
 
     private async void Connect(object sender, EventArgs args)
@@ -133,21 +148,21 @@ internal sealed class WorkspaceWindow : Form
 
                 core.Navigate(address);
             }
-            catch (Exception)
+            catch
             {
                 if (view != null)
                     view.Dispose();
-                if (!IsDisposed && !Disposing)
-                {
-                    Text = "SuperAgent";
-                    status.Text = "Could not initialize the SuperAgent workspace view.";
-                    status.Visible = true;
-                }
+                throw;
             }
         }
         catch (Exception error)
         {
-            status.Text = "Could not open SuperAgent.\n\n" + StationLink.StartupMessage(error);
+            if (!IsDisposed && !Disposing)
+            {
+                Text = "SuperAgent";
+                status.Text = "Could not open SuperAgent.\n\n" + StationLink.StartupMessage(error);
+                status.Visible = true;
+            }
         }
     }
 }

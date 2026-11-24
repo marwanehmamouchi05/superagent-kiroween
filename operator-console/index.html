@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SuperAgent Workspace</title>
   <link rel="stylesheet" href="/console.css">
+  <link rel="stylesheet" href="/workspace-theme.css">
   <script type="module" src="/console.js"></script>
 </head>
 <body>
@@ -467,6 +468,7 @@
       <header class="inspector-bar"><h2>Inspector</h2><button class="icon-button" id="inspector-close" type="button" aria-label="Close inspector" title="Close inspector">×</button></header>
       <div class="inspector-tabs" aria-label="Inspector view">
         <button type="button" data-inspect="context" aria-pressed="true">Context</button>
+        <button type="button" data-inspect="actions" aria-pressed="false">Actions</button>
         <button type="button" data-inspect="run" aria-pressed="false">Run</button>
       </div>
       <section class="inspector-body" data-inspector-page="context">
@@ -490,6 +492,10 @@
           <p class="muted" id="workspace-peer-count">Checking peers…</p>
           <button class="quiet-button" type="button" data-view="airport">Open Airport <span aria-hidden="true">↗</span></button>
         </div>
+      </section>
+      <section class="inspector-body" data-inspector-page="actions" aria-label="Chat actions" hidden>
+        <p id="chat-actions-empty" class="muted">Proposed actions in this conversation will appear here.</p>
+        <ul id="chat-actions-list" class="items"></ul>
       </section>
       <section class="inspector-body" data-inspector-page="run" hidden>
         <p class="muted" id="inspection-empty">Launch a mission to see its execution here.</p>

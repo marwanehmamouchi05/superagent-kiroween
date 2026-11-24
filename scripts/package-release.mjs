@@ -32,6 +32,8 @@ for (const required of [
   '.kiro/specs/superagent-workspace/requirements.md', '.kiro/specs/superagent-workspace/executable-batches.md',
   'src/operator-cli.js', 'src/restore-verifier.js', 'src/mission-definition.js', 'src/run-record.js',
   'operator-console/index.html', 'operator-console/conversation.js', 'operator-console/shell.js', 'operator-console/mission-builder.js', 'scripts/operator-demo.mjs',
+  'operator-console/workspace-theme.css', 'desktop/windows/Program.cs', 'desktop/windows/StationLink.cs',
+  'desktop/windows/Build-Desktop.ps1', 'desktop/windows/Install-SuperAgentDesktop.ps1', 'docs/windows-desktop.md',
   'src/workspace/assistant.js', 'src/workspace/code-host.js', 'scripts/verify-workspace-actions.mjs',
   'sdk/index.js', 'src/platform/application-host.js', 'src/platform/anthropic.js', 'scripts/platform-demo.mjs', 'scripts/cache-benchmark.mjs',
   'examples/project-notebook/app.mjs', 'examples/reference-library/library.mjs', 'docs/platform-sdk.md',

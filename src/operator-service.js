@@ -224,6 +224,7 @@ async function startAirport(op, root, {
     ['/console.js', ['console.js', 'text/javascript']],
     ['/mission-builder.js', ['mission-builder.js', 'text/javascript']],
     ['/console.css', ['console.css', 'text/css']],
+    ['/workspace-theme.css', ['workspace-theme.css', 'text/css']],
     ['/platform.js', ['platform.js', 'text/javascript']],
     ['/workspace.js', ['workspace.js', 'text/javascript']],
     ['/batch.js', ['batch.js', 'text/javascript']],

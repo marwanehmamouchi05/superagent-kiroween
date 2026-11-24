@@ -6,6 +6,8 @@ export function wireShell() {
   const compact = matchMedia('(max-width: 55rem)');
   const navigation = el('navigation');
   const inspector = el('inspector');
+  const navigationKey = 'superagent-project-sidebar';
+  let expandNavigation = localStorage.getItem(navigationKey) !== 'collapsed';
   let view = 'chat';
   let chat = { project: '', title: 'New chat' };
 
@@ -54,6 +56,10 @@ export function wireShell() {
   for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => button.closest('dialog').close());
   el('nav-toggle').addEventListener('click', () => {
     setNavigation(navigation.hidden);
+    if (!narrow.matches) {
+      expandNavigation = !navigation.hidden;
+      localStorage.setItem(navigationKey, expandNavigation ? 'expanded' : 'collapsed');
+    }
     if (!navigation.hidden) el('new-chat').focus();
   });
   el('nav-scrim').addEventListener('click', () => { setNavigation(false); el('nav-toggle').focus(); });
@@ -65,9 +71,9 @@ export function wireShell() {
       el('nav-toggle').focus();
     }
   });
-  narrow.addEventListener('change', () => setNavigation(!narrow.matches));
+  narrow.addEventListener('change', () => setNavigation(!narrow.matches && expandNavigation));
   compact.addEventListener('change', () => setInspector(!compact.matches));
-  setNavigation(!narrow.matches);
+  setNavigation(!narrow.matches && expandNavigation);
   setInspector(!compact.matches);
   return { show, inspect, setChat(project, name) { chat = { project, title: name }; title(); } };
 }

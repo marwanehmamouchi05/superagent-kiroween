@@ -42,6 +42,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   let stationSnapshot;
   let development;
   let missionCards = [];
+  let actionSnapshot;
   let modelKey;
   let busy = false;
   let preview;
@@ -169,10 +170,41 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       if (!result.hidden) result.textContent = JSON.stringify(run.platform.output, null, 2).slice(0, 2500);
       if (review) review.hidden = run?.state !== 'completed';
     }
+    updateActionInspector();
+  }
+
+  function updateActionInspector() {
+    const entries = [...chatActions.values()].reverse().map((entry) => {
+      const mission = entry.result?.missionId;
+      const run = mission && stationSnapshot?.runs.find(({ id }) => id === mission);
+      const state = run?.state ?? (mission ? 'queued' : entry.result ? 'saved' : 'review');
+      return { entry, mission, state };
+    });
+    const next = JSON.stringify(entries.map(({ entry, state }) => [entry.id, entry.result, state]));
+    if (next === actionSnapshot) return;
+    actionSnapshot = next;
+    el('chat-actions-empty').hidden = entries.length > 0;
+    el('chat-actions-list').replaceChildren(...entries.map(({ entry, mission, state }) => {
+      const row = text('li', '', 'chat-action-row');
+      row.dataset.state = state;
+      const label = entry.details.file ?? entry.details.name ?? entry.details.agent ?? entry.title;
+      const status = state === 'review' ? 'Ready for review' : state[0].toUpperCase() + state.slice(1);
+      const go = button(mission ? 'View mission' : state === 'saved' ? 'View in chat' : 'Review in chat', () => {
+        if (mission) return openRun(mission);
+        shell.show('chat');
+        const card = el('chat-action-' + entry.id);
+        card?.scrollIntoView({ block: 'center' });
+        card?.focus({ preventScroll: true });
+      }, 'quiet-button');
+      row.append(text('strong', label), text('p', status, 'chat-action-state'), go);
+      return row;
+    }));
   }
 
   function actionCard(entry) {
     const card = text('section', '', 'workspace-review chat-action-card');
+    card.id = 'chat-action-' + entry.id;
+    card.tabIndex = -1;
     const scope = { projectId: project.id, chatId: chat, id: entry.id };
     const details = entry.details;
     card.append(text('h3', entry.title));
@@ -492,6 +524,9 @@ export function wireConversation({ action, button, report, text, enabled, shell,
         }
         pending = undefined;
         await reread(projectId);
+        if (result?.saved?.id && chatActions.has(result.saved.id.slice('answer-'.length))) {
+          shell.inspect('actions', !matchMedia('(max-width: 55rem)').matches);
+        }
       } else {
         const lines = (value) => value.split('\n').map((line) => line.trim()).filter(Boolean);
         preview = await action('intent-preview', { projectId, chatId, supersedes, intent: {
