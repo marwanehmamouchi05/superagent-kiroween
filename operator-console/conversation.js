@@ -26,7 +26,7 @@ function headingFor(request) {
   return request.replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
-export function wireConversation({ action, button, report, text, enabled, shell, refreshListing }) {
+export function wireConversation({ action, button, report, text, enabled, shell, refreshListing, openRun }) {
   const composer = el('conversation-composer');
   const prompt = el('compose-request');
   const history = el('transcript');
@@ -38,6 +38,10 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   let chat = '';
   let openingProject = false;
   const displayedAnswers = new Map();
+  let chatActions = new Map();
+  let stationSnapshot;
+  let development;
+  let missionCards = [];
   let modelKey;
   let busy = false;
   let preview;
@@ -149,11 +153,120 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     updateJump();
   }
 
+  function updateMissionCards() {
+    for (const { id, status, route, result, review } of missionCards) {
+      const run = stationSnapshot?.runs.find((item) => item.id === id);
+      const name = (pin) => {
+        if (!pin) return '';
+        return pin === stationSnapshot.identity.pin ? stationSnapshot.identity.label
+          : stationSnapshot.profile.peers.find((station) => station.pin === pin)?.label ?? pin.slice(0, 10);
+      };
+      const state = run?.state ?? 'Queued';
+      status.textContent = [state[0].toUpperCase() + state.slice(1), name(run?.holder), run?.error?.message].filter(Boolean).join(' · ');
+      const lastRoute = run?.platform?.routes.at(-1)?.payload;
+      route.textContent = lastRoute ? [lastRoute.event, name(lastRoute.detail.target), lastRoute.detail.reason].filter(Boolean).join(' · ') : '';
+      result.hidden = !run?.platform?.output;
+      if (!result.hidden) result.textContent = JSON.stringify(run.platform.output, null, 2).slice(0, 2500);
+      if (review) review.hidden = run?.state !== 'completed';
+    }
+  }
+
+  function actionCard(entry) {
+    const card = text('section', '', 'workspace-review chat-action-card');
+    const scope = { projectId: project.id, chatId: chat, id: entry.id };
+    const details = entry.details;
+    card.append(text('h3', entry.title));
+    if (entry.kind === 'edit-code') {
+      card.append(text('p', details.checkout + ' · ' + details.file), text('p', details.check, 'muted'));
+      const diff = text('details', '');
+      diff.append(text('summary', 'Review exact replacement'),
+        text('pre', details.before.split('\n').map((line) => '− ' + line).join('\n')),
+        text('pre', details.after.split('\n').map((line) => '+ ' + line).join('\n')));
+      diff.open = !entry.result;
+      card.append(diff);
+    } else if (entry.kind === 'create-agent') {
+      card.append(text('p', details.name + ' · ' + details.goal));
+      const checks = text('details', '');
+      checks.append(text('summary', 'Review recipe and ' + details.examples.length + ' checks'),
+        text('pre', JSON.stringify({ recipe: details.recipe, cases: details.examples }, null, 2)));
+      card.append(checks);
+    } else {
+      card.append(text('p', [details.name ?? details.agent, details.version, details.revision && 'Revision ' + details.revision,
+        details.operation].filter(Boolean).join(' · ')));
+      if (details.input) {
+        const data = text('details', '');
+        data.append(text('summary', 'Review input'), text('pre', JSON.stringify(details.input, null, 2)));
+        card.append(data);
+      }
+    }
+    if (!entry.result) {
+      const labels = { 'create-agent': 'Approve and build', 'run-dot': 'Run Dot', 'save-dot': 'Approve and save Dot',
+        'run-agent': 'Launch SuperAgent', 'edit-code': 'Apply with SuperAgent' };
+      const approve = button(labels[entry.kind], async () => {
+        approve.disabled = true;
+        try {
+          const updated = await action('workspace-chat-confirm', scope, { quiet: true });
+          if (updated && project?.id === scope.projectId && chat === scope.chatId) {
+            chatActions.set(updated.id, updated);
+            renderConversation(false);
+          }
+          if (updated?.result.dot) await refreshListing();
+        } finally { approve.disabled = false; }
+      });
+      card.append(approve);
+      return card;
+    }
+    if (entry.result.dot) {
+      card.append(text('p', 'Saved Dot ' + entry.result.dot + ' · Revision ' + entry.result.revision));
+      return card;
+    }
+    const { missionId, passport } = entry.result;
+    const status = text('p', '', 'chat-run-status');
+    const route = text('p', '', 'muted');
+    const result = text('pre', '');
+    const inspect = button('View mission', () => openRun(missionId));
+    let review;
+    if (entry.kind === 'create-agent') {
+      review = button('Review built package', async () => {
+        review.disabled = true;
+        const found = await action('creator-review', { id: missionId }, { quiet: true });
+        if (!found) { review.disabled = false; return; }
+        const sources = text('details', '');
+        sources.append(text('summary', found.ref.id + ' · ' + found.ref.version + ' · verified build'),
+          text('pre', JSON.stringify(found.package.payload.manifest, null, 2)), text('pre', found.package.payload.source));
+        sources.open = true;
+        const install = button('Install in this project', async () => {
+          install.disabled = true;
+          const installed = await action('creator-install', { id: missionId, artifact: found.artifact, project: scope.projectId }, { quiet: true });
+          if (installed) {
+            install.replaceWith(text('p', 'Installed ' + installed.ref.id + ' · ' + installed.ref.version));
+          } else install.disabled = false;
+        });
+        review.replaceWith(sources, install);
+      });
+    }
+    missionCards.push({ id: missionId, status, route, result, review });
+    card.append(status, text('p', 'Passport ' + passport, 'muted'), route, result, inspect);
+    if (review) card.append(review);
+    return card;
+  }
+
+  async function readChatActions() {
+    const scope = { projectId: project?.id, chatId: chat };
+    if (!scope.projectId || !chatIdPattern.test(chat)) return;
+    const actions = await action('workspace-chat-actions', scope, { quiet: true });
+    if (actions && project?.id === scope.projectId && chat === scope.chatId) {
+      chatActions = new Map(actions.map((entry) => [entry.id, entry]));
+      renderConversation(false);
+    }
+  }
+
   function renderConversation(goToLatest) {
     const entries = project?.entries ?? [];
     const byId = new Map(entries.map((entry) => [entry.id, entry]));
     const related = chat && (chat === noThread ? entries.filter(legacyEntry) : entries.filter(({ links }) => links?.includes(chat)));
     const messages = [];
+    missionCards = [];
     for (const entry of related || []) {
       if (entry.kind === 'intent') {
         messages.push(userMessage(entry.brief.request), agentMessage(approvalCard(entry.brief, true), 'Local plan'));
@@ -165,7 +278,10 @@ export function wireConversation({ action, button, report, text, enabled, shell,
         const model = modelLabel(entry.source.ref.slice('model:'.length));
         const usage = live && Number.isSafeInteger(live.inputTokens) && Number.isSafeInteger(live.outputTokens)
           ? model + ' · ' + live.inputTokens + ' in / ' + live.outputTokens + ' out' : model;
-        messages.push(agentMessage(answerBody(live?.output ?? entry.text), usage));
+        const body = answerBody(live?.output ?? entry.text);
+        const proposed = chatActions.get(entry.id.slice('answer-'.length));
+        if (proposed) body.append(actionCard(proposed));
+        messages.push(agentMessage(body, usage));
       }
     }
     if (preview) {
@@ -175,6 +291,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       messages.push(userMessage(pending.question), agentMessage(text('p', pending.status, 'turn-thinking'), pending.model));
     }
     history.replaceChildren(...messages);
+    updateMissionCards();
     history.hidden = !messages.length;
     el('conversation-welcome').hidden = Boolean(messages.length);
     if (goToLatest) latest();
@@ -224,8 +341,10 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     submit.setAttribute('aria-label', label);
     submit.title = label;
     const codex = asking && isCodexModel(model.value);
+    el('compose-code-file').hidden = !codex || !development;
     prompt.placeholder = asking ? (codex ? 'Message Codex…' : 'Message SuperAgent…') : 'Describe a mission…';
-    el('compose-caption').textContent = asking ? (codex ? 'Codex via ChatGPT · Saved to this project' : 'Saved to this project')
+    el('compose-caption').textContent = asking ? (codex ? (composer.elements.codeFile.value
+      ? development?.title + ' · Selected file goes to Codex' : 'Codex via ChatGPT · Saved to this project') : 'Saved to this project')
       : 'Local planning · Scope is saved on approval';
     el('new-chat').disabled = busy || openingProject || !enabled;
     el('new-project').disabled = busy || openingProject || !enabled;
@@ -235,6 +354,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     prompt.value = '';
     for (const name of draftFields) composer.elements[name].value = '';
     composer.elements.includeContext.checked = false;
+    composer.elements.codeFile.value = '';
     pending = preview = askRetry = handoff = undefined;
     el('use-handoff').hidden = true;
     el('handoff-summary').textContent = '';
@@ -246,7 +366,9 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     resetDraft();
     if (show) report('');
     chat = id;
+    chatActions.clear();
     renderSelection();
+    void readChatActions();
     if (show) {
       shell.show('chat');
       prompt.focus();
@@ -276,6 +398,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     if (next && project?.id === id) {
       project = next;
       renderSelection();
+      await readChatActions();
     }
   }
 
@@ -341,7 +464,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
 
   async function submit(event) {
     event.preventDefault();
-    const { request, purpose, model, includeContext, mode, supersedes, objective, deliverable,
+    const { request, purpose, model, includeContext, codeFile, mode, supersedes, objective, deliverable,
       acceptance, constraints, assumptions } = values(composer);
     const question = request.trim();
     if (!question || busy || openingProject || !enabled) return;
@@ -357,10 +480,11 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       pending = { question, model: asking ? modelLabel(model) : 'Local plan', status: asking ? 'Waiting for the model…' : 'Preparing a review…' };
       renderConversation(true);
       if (asking) {
-        const key = JSON.stringify([projectId, chatId, question, model, Boolean(includeContext)]);
+        const attachment = isCodexModel(model) && codeFile ? { codeFile } : {};
+        const key = JSON.stringify([projectId, chatId, question, model, Boolean(includeContext), attachment]);
         if (askRetry?.key !== key) askRetry = { key, id: crypto.randomUUID() };
         const result = await action('workspace-consult', { id: askRetry.id, question, model, chatId,
-          projectId, projectRevision: project.revision, includeContext: Boolean(includeContext) }, { quiet: true });
+          projectId, projectRevision: project.revision, includeContext: Boolean(includeContext), ...attachment }, { quiet: true });
         if (result) {
           if (result.saved && !result.replayed) displayedAnswers.set(result.saved.id, result);
           if (displayedAnswers.size > 12) displayedAnswers.delete(displayedAnswers.keys().next().value);
@@ -408,6 +532,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   composer.addEventListener('submit', submit);
   composer.elements.purpose.addEventListener('change', updateComposer);
   composer.elements.model.addEventListener('change', updateComposer);
+  composer.elements.codeFile.addEventListener('change', updateComposer);
   prompt.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -548,6 +673,15 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   return {
     openProject, updateProjects, currentIntent, requireProject,
     projectId: () => project?.id,
+    updateStation(state) {
+      stationSnapshot = state;
+      if (JSON.stringify(state.development) !== JSON.stringify(development)) {
+        development = state.development;
+        options(composer.elements.codeFile, (development?.files ?? []).map((file) => [file, file]), 'Attach code file');
+        updateComposer();
+      }
+      updateMissionCards();
+    },
     updateModels(models, codexModels) {
       const key = JSON.stringify([models, codexModels]);
       if (key === modelKey) return;

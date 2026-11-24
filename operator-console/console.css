@@ -294,6 +294,11 @@ button[aria-current] { color: var(--accent); }
 .workspace-review { padding: .78rem .87rem; border: 1px solid #514872; background: #232131; border-radius: var(--radius); }
 .workspace-review h3 { margin-bottom: .5rem; }
 .workspace-review button { margin-top: .72rem; }
+.chat-action-card { margin-top: .65rem; white-space: normal; }
+.chat-action-card p { margin: .3rem 0; }
+.chat-action-card pre { white-space: pre-wrap; max-height: 18rem; overflow: auto; }
+.chat-action-card button + button { margin-left: .4rem; }
+.chat-run-status { color: var(--accent); }
 #connections-guide-review, #connections-codex-result, #connections-kiro-preview, #connections-kiro-result { overflow-wrap: anywhere; }
 #connections-guide-review pre, #connections-codex-result pre, #connections-kiro-preview pre, #connections-kiro-result pre { white-space: pre-wrap; }
 

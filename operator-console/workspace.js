@@ -2,13 +2,13 @@ import { options, wireConversation } from './conversation.js';
 const el = (id) => document.getElementById(id);
 const values = (form) => Object.fromEntries(new FormData(form));
 
-export function wireWorkspace({ action, button, report, text, enabled, shell, onDots }) {
+export function wireWorkspace({ action, button, report, text, enabled, shell, onDots, openRun }) {
   const dotEditor = el('dot-editor');
   let dotPreview;
   let skillPreview;
   let inventory = [];
   let inventoryKey;
-  const conversation = wireConversation({ action, button, report, text, enabled, shell, refreshListing });
+  const conversation = wireConversation({ action, button, report, text, enabled, shell, refreshListing, openRun });
 
   async function refreshListing() {
     const snapshot = await action('workspace-list', {});
@@ -102,6 +102,7 @@ export function wireWorkspace({ action, button, report, text, enabled, shell, on
     const peers = state.profile.peers.length;
     el('workspace-peer-count').textContent = peers + (peers === 1 ? ' trusted peer' : ' trusted peers');
     conversation.updateModels(state.models ?? [], state.codexModels ?? []);
+    conversation.updateStation(state);
     const next = state.packages.filter(({ manifest }) => manifest.role === 'agent');
     const key = JSON.stringify(next.map(({ ref }) => ref));
     if (key === inventoryKey) return;

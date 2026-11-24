@@ -33,4 +33,10 @@ The native ephemeral review uses the connected ChatGPT account. The returned Sta
 
 After verifying Codex, open **Workspace** and choose **Ask** with a Codex model. A fresh workspace selects the account's default. Each reply uses the message and up to three recent turns from the same conversation. Turn on **Project context** to include excerpts from the selected project. The Station saves the conversation locally and sends the selected text to the signed-in ChatGPT account. Choose **Plan** to prepare a local mission.
 
+Ask Codex what this Station can do. Then ask it to create a text classifier or document search agent with test examples, run an approved Dot, or launch an installed agent in the current project. Review the card and approve the operation. The chat shows the mission and Passport, and **View mission** opens the Station route and signed evidence. Once Creator verifies a package, review and install it into the current project. You can ask to save a specific operation and input as a Dot.
+
+Say **connect Kiro** to verify the approved native CLI through its existing Google sign-in and refresh the model list. This uses the Station's saved Kiro probe profile. Open **Connections** to approve a Kiro work order.
+
+For code edits, prepare a local JSON file with `title`, an absolute checkout `directory`, and `files` listing the approved relative source paths. Use an isolated checkout. Start the Station with `serve --creator --workspace-code-profile APPROVED_CHECKOUT.json`. In **Ask**, choose **Attach code file**, select one file, and describe the change. That file is sent to Codex for this message. Review the exact replacement and choose **Apply with SuperAgent**. The signed editor applies the approved change against the reviewed digest, verifies the resulting file, and reports its mission. Small UTF-8 files are supported, with a syntax check for JavaScript.
+
 Kiro reviews use the separately signed-in Kiro CLI and account budget. [Kiro connections and review commands](environment-kiro.md)

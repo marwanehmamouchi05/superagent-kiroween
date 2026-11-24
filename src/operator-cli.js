@@ -37,6 +37,7 @@ const help = `SuperAgent operator
 
   init --name <name> [--folder <absolute-path>]
   serve [--headless] [--creator] [--port <bridge-port>] [--console-port <port>] [--model-profile <profile.json>]
+        [--workspace-code-profile <approved-checkout.json>]
     [--maintenance-profile <local-approved-experiments.json>] [--semantic-profile <local-minilm.json>]
   identity [--endpoint <advertised-origin>]
   airport-status
@@ -129,6 +130,7 @@ try {
       wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' }, headless: { type: 'boolean' }, creator: { type: 'boolean' },
       version: { type: 'boolean' },
       'model-profile': { type: 'string', multiple: true },
+      'workspace-code-profile': { type: 'string' },
     },
   });
   const [command] = positionals;
@@ -222,6 +224,7 @@ try {
       host: values.host, port: Number(values.port ?? 23119), consolePort: Number(values['console-port'] ?? 0),
       headless: values.headless ?? false, creator: values.creator ?? false, cert: values.cert, key: values.key, models, applications,
       semanticProfile: values['semantic-profile'] ? readRecord(values['semantic-profile']) : undefined,
+      workspaceCode: values['workspace-code-profile'] ? readRecord(values['workspace-code-profile']) : undefined,
     });
     process.stdout.write(`Bridge ${service.origin}\n`);
     if (service.console) {

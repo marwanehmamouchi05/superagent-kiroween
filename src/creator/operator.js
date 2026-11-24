@@ -15,6 +15,7 @@ import { validateCreatorRecipe } from './recipes.js';
 import { creatorError, creatorProfiles, creatorSpec, creatorTask, draftCreatorRecipe } from './profiles.js';
 import { candidateFor, createCreatorPackage, CREATOR_PROJECT } from './workbench.js';
 import { createCreatorRepairPackage } from './repair.js';
+import { workspaceAction } from '../workspace/operator.js';
 
 const creatorPackage = (op, model) => createCreatorPackage({ privateKey: op.identity.privateKey, model });
 const own = (value, key) => Object.hasOwn(value ?? {}, key);
@@ -69,7 +70,7 @@ function reviewCandidate(op, id) {
   return { ...evidence, recipe, compiled, signed, ref, artifact };
 }
 
-async function recommendations(op, data, runtime) {
+async function recommendations(op, data, runtime, launchId = randomUUID()) {
   const base = creatorSpec(data);
   if (!creatorId(base.id) || base.id === 'creator' || base.id === 'creator-model') {
     throw creatorError('Choose a distinct package ID for the new agent.');
@@ -160,7 +161,7 @@ async function recommendations(op, data, runtime) {
   const serialized = JSON.stringify(spec);
   if (serialized.length > 4096 || Buffer.byteLength(serialized) > 7530) throw creatorError('Use shorter goals and independent examples for this portable build.');
   const preview = op.identity.sign({ type: 'creator-preview', format: 1, station: op.pin,
-    launchId: randomUUID(), expiresAt: Date.now() + previewLifetime, ref: storedPackage.ref, spec: serialized,
+    launchId, expiresAt: Date.now() + previewLifetime, ref: storedPackage.ref, spec: serialized,
     protected: data.protected === true });
   return { state: 'review', selected: profile, eligible, fits, profile: spec.profile, mode, model, recipe: spec.recipe,
     access: { project: CREATOR_PROJECT, commands: ['build'], modelCalls: model ? 1 : 0, childCommands: [], approvedTests: spec.cases.length,
@@ -247,10 +248,10 @@ async function checkSkillEvidence(op, data, active) {
     mission: built.verification.missionId, holdout: recordDigest(data.cases), checks: examples.length } };
 }
 
-export async function creatorAction(root, action, data = {}, runtime) {
+export async function creatorAction(root, action, data = {}, runtime, { launchId } = {}) {
   const op = openOperator(root);
   if (action === 'creator-profiles') return ['triage', 'search'].flatMap(creatorProfiles);
-  if (action === 'creator-preview') return recommendations(op, data, runtime);
+  if (action === 'creator-preview') return recommendations(op, data, runtime, launchId);
   if (action === 'creator-status') {
     readLocalRun(op, data.id);
     return operatorHistory(op, data.id)[0];
@@ -285,11 +286,13 @@ export async function creatorAction(root, action, data = {}, runtime) {
   if (action === 'creator-install') {
     const reviewed = reviewCandidate(op, data.id);
     if (data.artifact !== reviewed.artifact) throw creatorError('Approve the exact artifact shown in the signed build review.');
+    const project = data.project === undefined ? CREATOR_PROJECT
+      : (await workspaceAction(root, 'project-read', { projectId: data.project })).id;
     return editOperator(root, (local, config) => {
       const installed = configurePlatform(local, config, 'package-install', { record: reviewed.signed, publisherPin: local.pin });
-      const policy = scope(installed.ref, local, null, reviewed.compiled.operation, [], false);
+      const policy = { ...scope(installed.ref, local, null, reviewed.compiled.operation, [], false), project };
       configurePlatform(local, config, 'package-approve', policy);
-      return { ...installed, profile: reviewed.spec.profile, operation: reviewed.compiled.operation, project: CREATOR_PROJECT,
+      return { ...installed, profile: reviewed.spec.profile, operation: reviewed.compiled.operation, project,
         initialState: reviewed.compiled.initialState, manifest: reviewed.compiled.manifest, policy };
     });
   }

@@ -16,6 +16,16 @@ Show the verified ChatGPT connection's approved Codex models in Ask and select t
 
 Save each answer in the same signed project conversation and link the native review to the chat request using a stable ID. Reopening or retrying a saved turn retrieves its answer. Verify from an installed build that the composer selects Codex, a second turn uses the first answer, saved turns reopen, and replay returns the saved result. Verify the existing local plan and provider flows.
 
+## Operate SuperAgent from chat
+
+Describe this Station, Creator, its installed agents, the current project's approved Dots, and paired Stations from local records. Codex can propose a Creator build, a saved Dot run, or a scoped file change using the chat. The Station validates each proposal, shows its actual scope, and dispatches through the existing owner approval and signed mission path. Show the Passport, mission status and Station from the real run, with the signed route in the mission inspector. Reloading the conversation must preserve the proposal and its run.
+
+Allow a local operator to name a development checkout and approved files in a Station launch profile. The operator chooses a file to share with Codex. Codex proposes one exact replacement. After review, a signed SuperAgent applies it only at the approved path and against the reviewed source digest. Preserve unrelated changes. Use an operation receipt to reconcile an interrupted write. Reject unapproved paths, changed source, malformed proposals, and duplicate approval dispatches.
+
+Handle an explicit request to connect Kiro using the Station-approved native Kiro profile. Recheck the installed binary, Google sign-in and model discovery without issuing a paid model turn. Surface the next action when Kiro needs setup.
+
+Verify the installed chat recognition, signed Creator build and installation, saved Dot launch and route display, scoped file write and replay, and live Kiro recheck. Keep the existing local Plan and CLI workflows working.
+
 ## Approve a Kiro work order in the Environment
 
 The local CLI probe saves the approved native Kiro executable, its digest, and the verified Google account mode and model list in a signed Station profile. The console can propose a review using one of those models, a brief, an optional approved guidance revision, and a credit reservation. Preview checks the current ledger and signs the exact review inputs, including the current connection and bucket. The request is sent only after approval. An approved submission consumes the existing stable work ID and uses the shared Kiro review, budget, cancellation and restart reconciliation. Browser requests cannot choose their own executable, authentication, bucket or working directory.

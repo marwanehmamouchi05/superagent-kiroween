@@ -66,7 +66,7 @@ async function action(name, data, { quiet = false } = {}) {
       selected = result.id;
       shell.inspect('run', !matchMedia('(max-width: 55rem)').matches);
     }
-    if (!['workspace-list', 'project-read', 'project-context', 'share-list'].includes(name)) {
+    if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'workspace-chat-actions'].includes(name)) {
       const message = ['launch', 'dot-launch', 'skill-launch'].includes(name) ? 'Mission queued.'
         : name === 'workspace-consult' ? 'Model response ready.'
           : name === 'project-handoff' ? 'Continuation ready.'
@@ -157,8 +157,11 @@ function renderInspector(run, title, state, error) {
   const facts = [['Holder', label(run.holder)], ['Mission', run.id], ['Passport', run.agentId]].filter(([, value]) => value);
   element('inspection-facts').replaceChildren(...facts.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   element('inspection-error').textContent = error;
-  const route = (run.attempts ?? []).slice(-6);
-  setList('inspection-route', route, (step) => text('li', [label(step.pin), step.status, step.code].filter(Boolean).join(' · ')));
+  const portableRoute = (run.platform?.routes ?? []).map(({ payload }) =>
+    [payload.event, payload.detail.target ? label(payload.detail.target) : '', payload.detail.reason ?? payload.detail.code]);
+  const route = (portableRoute.length ? portableRoute : (run.attempts ?? []).map((step) =>
+    [label(step.pin), step.status, step.code])).slice(-6);
+  setList('inspection-route', route, (step) => text('li', step.filter(Boolean).join(' · ')));
   if (!route.length) element('inspection-route').append(text('li', 'No route recorded yet.', 'muted'));
   const visas = signedDetails('inspection-visas', run.visas ?? [], (visa) => visaDetails(visa, run));
   const findings = signedDetails('inspection-findings', run.findings ?? [], findingDetails);
@@ -383,7 +386,12 @@ const batchConsole = wireBatch({ action, button, report, text, openRun(id) {
   render(snapshot);
   shell.show('activity');
 } });
-const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer), shell, onDots(dots) {
+const updateWorkspace = wireWorkspace({ action, button, report, text, enabled: Boolean(bearer), shell, openRun(id) {
+  if (!snapshot?.runs.some((run) => run.id === id)) return report('Open this mission by ID through the CLI.');
+  selected = id;
+  render(snapshot);
+  shell.inspect('run');
+}, onDots(dots) {
   batchConsole.setDots(dots);
   automation.setDots(dots);
 } });

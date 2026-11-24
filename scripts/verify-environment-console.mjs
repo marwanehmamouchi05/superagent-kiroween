@@ -97,7 +97,9 @@ try {
       });
       assert.ok(op.identity.verifies(review));
       assert.equal(review.payload.phase, 'completed');
-      assert.equal(review.payload.result.output, result.output);
+      const raw = review.payload.result.output;
+      const reply = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+      assert.equal(reply.startsWith('{') ? JSON.parse(reply).message : raw, result.output);
       assert.equal((await answers.nth(index).textContent()).trim(), result.output.trim());
       return { request, result, usage: { inputTokens: result.inputTokens, cacheReadInputTokens: result.cacheReadInputTokens,
         outputTokens: result.outputTokens } };

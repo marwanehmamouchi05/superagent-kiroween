@@ -46,7 +46,7 @@ function persistProject(op, file, project, exclusive = false) {
 }
 
 
-function requireChat(project, chatId) {
+export function requireChat(project, chatId) {
   if (typeof chatId !== 'string' || !/^(chat|session)-/.test(chatId) || !isId(chatId.slice(chatId.indexOf('-') + 1)) ||
       !project.entries.some(({ id, kind, scope, source }) =>
         id === chatId && kind === 'task' && scope.kind === 'project' && source.kind === 'owner')) {
@@ -334,9 +334,13 @@ export async function workspaceAction(root, action, data, options) {
         intent = project.entries.find(({ id, kind }) => kind === 'intent' && id === data.intentId);
         if (!intent || intent.brief.mode !== 'build') fail('Approve a build intent before linking this product run.');
       }
-      return queueRun(station, config, approved.request, undefined, undefined, {
+      const run = queueRun(station, config, approved.request, options?.missionId, undefined, {
         dotId: config.dots[data.id].dotId, dot: data.id, revision: approved.revision, ...(intent ? { intent } : {}),
       });
+      if (options?.missionId && (run.workspace?.dotId !== config.dots[data.id].dotId || run.workspace.revision !== approved.revision)) {
+        fail('Choose an unused mission ID for this Dot.');
+      }
+      return run;
     });
   }
   if (action === 'skill-preview') {
