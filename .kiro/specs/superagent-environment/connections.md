@@ -10,4 +10,10 @@ Add an explicit text review through the installed official Codex CLI and the own
 
 Kiro ENV-C01 owns the subprocess and bounded JSONL protocol module. Codex owns executable and sign-in verification, the durable request boundary, operator surfaces, and integrated acceptance. Verify valid streamed Unicode and usage, blocked tool events, missing completion, wrong account or executable, an idempotent retry, and one live minimal review from the installed package.
 
+## Approve a Kiro work order in the Environment
+
+The local CLI probe saves the approved native Kiro executable, its digest, and the verified Google account mode and model list in a signed Station profile. The console can propose a review using one of those models, a brief, an optional approved guidance revision, and a credit reservation. Preview checks the current ledger and signs the exact review inputs, including the current connection and bucket. The request is sent only after approval. An approved submission consumes the existing stable work ID and uses the shared Kiro review, budget, cancellation and restart reconciliation. Browser requests cannot choose their own executable, authentication, bucket or working directory.
+
+Exercise approval tampering, an expired preview, changed connection, stale or insufficient credit reading, signed status inspection, and one real short review through the installed operator console. The default supervised review is text-only. Show actual model progress and the original durable work ID. Preserve the existing CLI entry points.
+
 Use a configured local llama-server to verify profile save, restart, connect test, and disconnect. Verify that a direct session credential never enters the signed configuration. Require a live installed Codex account probe before reporting a live Codex connection. Test actual paid coding work separately from account discovery.

@@ -95,8 +95,10 @@ function recoveryCheck() {
 const checks = {
   archive: archiveCheck,
   async ubuntu() {
-    const previous = suiteCheck('ubuntu', config.ubuntuLog, config.ubuntuUpgrade, 'linux');
-    if (previous.ok || !guest) return previous;
+    if (fs.existsSync(config.ubuntuLog) || !guest) {
+      const previous = suiteCheck('ubuntu', config.ubuntuLog, config.ubuntuUpgrade, 'linux');
+      if (previous.ok || !guest) return previous;
+    }
     assert.ok((await archiveCheck()).ok, 'Check the exact approved archive before running the guest tests.');
     const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
     const command = `cd ${quote(guest.installed)} && test "$(${quote(guest.node)} src/operator-cli.js --version)" = ${quote(version)}` +

@@ -1,3 +1,5 @@
+import { wireKiroWorkbench } from './kiro-workbench.js';
+
 const el = (id) => document.getElementById(id);
 
 export function wireConnections({ request, button, report, text, enabled }) {
@@ -9,6 +11,7 @@ export function wireConnections({ request, button, report, text, enabled }) {
   const guideReview = el('connections-guide-review');
   const codexForm = el('connections-codex-form');
   const codexResult = el('connections-codex-result');
+  const showKiroWorkbench = wireKiroWorkbench({ request, button, report, text, onSettled: refresh });
 
   async function tool(action, model) {
     try {
@@ -46,9 +49,10 @@ export function wireConnections({ request, button, report, text, enabled }) {
     }
     const kiro = text('li', '', 'dot-row');
     kiro.append(text('strong', 'Kiro'), text('p', state.kiro
-      ? `${(state.kiro.confirmed / 100).toFixed(2)} credits used · ${(state.kiro.headroom / 100).toFixed(2)} available to reserve${state.kiro.fresh ? '' : ' · Reading needs refresh'}`
+      ? `${(state.kiro.confirmed / 100).toFixed(2)} credits used in this allocation · ${(state.kiro.headroom / 100).toFixed(2)} available to reserve${state.kiro.fresh ? '' : ' · Reading needs refresh'}`
       : 'Verify the signed-in Kiro CLI with kiro-probe.', 'muted'));
     el('connections-coding').replaceChildren(codex, kiro);
+    showKiroWorkbench(state.kiroConnection, state.kiro, state.guides);
     const plugins = state.plugins.map((plugin) => {
       const row = text('li', '', 'dot-row');
       row.append(text('strong', plugin.id), text('p', `${plugin.version} · ${plugin.project} · ${plugin.fields.length} approved files`, 'muted'),

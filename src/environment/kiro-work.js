@@ -1,10 +1,11 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { recordDigest } from '../custody.js';
 import { openOperator } from '../operator-store.js';
-import { isSlug } from '../platform/contracts.js';
+import { isDigest, isSlug } from '../platform/contracts.js';
 import { StationError, writeAtomic } from '../station.js';
 import { acquireStationLock, withStationLock } from '../station-lock.js';
 import { createKiroAcpClient } from './kiro-acp.js';
@@ -13,10 +14,29 @@ import { openKiroSession } from './kiro-session.js';
 import { approvedGuidance } from './guidance.js';
 
 const execute = promisify(execFile);
+const CONNECTION = 'kiro-connection.json';
 const PROGRESS_KINDS = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update',
   'plan', 'session_info_update', 'config_option_update']);
 
 function fail(message, code = 'KIRO_WORK') { throw new StationError(code, message); }
+
+export function savedKiroConnection(op) {
+  if (!op.identity.has(CONNECTION)) return null;
+  const record = op.identity.readEnvelope(CONNECTION, 'KIRO_ACCOUNT', 'Kiro connection');
+  if (!op.identity.verifies(record) || record.payload.type !== 'kiro-connection' || record.payload.format !== 1 ||
+      record.payload.auth !== 'google' || !isDigest(record.payload.executableDigest) || !Array.isArray(record.payload.models)) {
+    fail('Verify the installed Kiro CLI again.', 'KIRO_ACCOUNT');
+  }
+  return record.payload;
+}
+
+export async function kiroExecutableDigest(executable) {
+  try {
+    const hash = createHash('sha256');
+    for await (const bytes of fs.createReadStream(executable)) hash.update(bytes);
+    return hash.digest('hex');
+  } catch { fail('The approved Kiro executable is unavailable.', 'KIRO_ACCOUNT'); }
+}
 
 function oauthEnvironment() {
   const env = { ...process.env };
@@ -53,8 +73,12 @@ export async function verifyKiroConnection(root, input) {
   const client = startClient(profile);
   try {
     const session = await openKiroSession(client, profile);
+    const connection = { type: 'kiro-connection', format: 1, auth: 'google', executable: profile.executable,
+      executableDigest: await kiroExecutableDigest(profile.executable), checkedAt: Date.now(), defaultModel: session.model,
+      models: [...new Set(session.availableModels)].slice(0, 64) };
+    writeAtomic(op.identity.file(CONNECTION), JSON.stringify(op.identity.sign(connection)), 0o600);
     return { connected: true, auth: 'google', protocolVersion: 1, model: session.model, models: session.availableModels,
-      budget: await stationKiroBudget(root) };
+      budget: await stationKiroBudget(root), executableDigest: connection.executableDigest };
   } finally { await client.close(); }
 }
 

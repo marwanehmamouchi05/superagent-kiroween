@@ -188,6 +188,23 @@
             </form>
             <div id="connections-codex-result" class="workspace-review" aria-live="polite" hidden></div>
           </details>
+          <details id="connections-kiro-workbench" hidden>
+            <summary>Review with Kiro</summary>
+            <form id="connections-kiro-form" class="stack">
+              <label>Kiro model<select name="model" required></select></label>
+              <label>Reviewed brief<textarea name="brief" rows="4" maxlength="32000" required></textarea></label>
+              <label>Credit reservation<input name="limit" type="number" min="0.01" step="0.01" required></label>
+              <label>Approved guidance<select name="guidance"></select></label>
+              <button type="submit" class="secondary">Preview Kiro review</button>
+            </form>
+            <p id="connections-kiro-budget-hint" class="muted" hidden>Record a fresh Kiro usage reading to approve paid work.</p>
+            <div id="connections-kiro-preview" class="workspace-review" aria-live="polite" hidden></div>
+            <form id="connections-kiro-inspect" class="stack">
+              <label>Kiro review ID<input name="id" maxlength="64" required></label>
+              <button type="submit" class="secondary">Inspect saved review</button>
+            </form>
+            <div id="connections-kiro-result" class="workspace-review" aria-live="polite" hidden></div>
+          </details>
         </section>
         <section class="panel" aria-labelledby="connections-plugins-title">
           <h2 id="connections-plugins-title">Plugins and guidance</h2>

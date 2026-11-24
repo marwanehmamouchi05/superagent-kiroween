@@ -66,6 +66,7 @@ const help = `SuperAgent operator
   plugin-list | plugin-install | plugin-enable | plugin-disable | plugin-specialist --file <plugin-profile-or-version.json>
   guide-list | guide-preview | guide-approve | guide-disable --file <repository-guide.json> [--out <record.json>]
   kiro-review --file <approved-review.json> | kiro-review-status | kiro-review-cancel --id <work-id>
+  kiro-review-preview --file <work-request.json> [--out <approval.json>] | kiro-review-submit --file <approval.json>
   automation-list | automation-run --id <run-id>
   automation-account-approve | automation-account-revoke | automation-account-test --file <account-request.json>
   automation-preview | automation-approve --file <workflow-or-preview.json> [--out <result.json>]
@@ -265,6 +266,12 @@ try {
   else if (command === 'kiro-probe') print(await verifyKiroConnection(root, readRecord(values.file)));
   else if (command === 'codex-probe') print(await verifyCodexConnection(root, readRecord(values.file)));
   else if (command === 'kiro-review') print(await runKiroReview(root, readRecord(values.file)));
+  else if (command === 'kiro-review-preview') {
+    const approval = await operatorAction(root, command, readRecord(values.file));
+    if (values.out) exportRecord(requireOutput(openOperator(root).identity, values.out), approval);
+    else print(approval);
+  }
+  else if (command === 'kiro-review-submit') print(await operatorAction(root, command, { approval: readRecord(values.file) }));
   else if (command === 'kiro-review-status') print(await kiroReviewStatus(root, values.id));
   else if (command === 'kiro-review-cancel') print(requestKiroReviewCancellation(root, values.id));
   else if (command === 'codex-review') print(await operatorAction(root, command, readRecord(values.file)));
