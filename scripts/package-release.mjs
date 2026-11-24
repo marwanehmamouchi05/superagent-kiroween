@@ -20,6 +20,8 @@ for (const required of [
   'src/creator/repair.js', 'scripts/catalog/cognitive-probes.mjs', 'scripts/creator-repair-verification.mjs',
   'src/environment/semantic-provider.js', 'src/environment/kiro-budget.js', 'src/workspace/context-relevance.js',
   'scripts/workspace-semantic.py', 'scripts/environment-intelligence-benchmark.mjs',
+  'scripts/verify-environment-context-support.mjs', 'scripts/verify-environment-team-distributed.mjs',
+  'scripts/lib/environment-team-evidence.mjs', 'test/workspace-context-support.test.js',
   '.kiro/specs/superagent-environment/design.md',
   'fixtures/ai-architecture-catalog.csv', 'scripts/catalog-benchmark.mjs', '.kiro/specs/superagent-creator/design.md', 'docs/creator.md',
   'src/airport-cli.js', 'src/workspace/operator.js', 'src/workspace/context.js', 'operator-console/workspace.js',

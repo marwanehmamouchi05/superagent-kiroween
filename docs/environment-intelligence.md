@@ -33,6 +33,18 @@ In Activity, open a completed agent mission and choose **Save finding to project
 
 Use `project-finding-preview --file request.json` through the CLI with `projectId`, `sourceRun`, `fields`, and `scope` set to `agent`, `mission`, or `project`. To approve it, use `project-finding-approve --file approval.json` with `projectId` and the signed `preview` returned by the first command.
 
+## Keep derived evidence current
+
+When recording project evidence through `project-entry`, the owner can include a `support` field under `entry`. For example, `"support": [["catalog-check", "integrity-check"], ["independent-restore"]]` keeps the evidence current while both checks in the first group are current or while the independent restore is current. Cite entry IDs that already exist in the same or a wider readable scope. Each evidence entry can carry up to four alternatives with up to four IDs in each.
+
+Record a correction with `supersedes` set to the corrected ID. The Station reevaluates dependent evidence before preparing context or a new continuation. An invalidated conclusion disappears from selection while its signed entry stays in project history. To use the replacement as a premise, record new evidence citing the replacement ID. Ordinary `links` still provide references. Retain a state backup when upgrading so a previous runtime can reopen its matching state.
+
+The benchmark uses 20 synthetic histories across five dependency patterns. It compares both lexical profiles over matched histories, checks the documents sent to the ranker, and reopens a signed handoff in a fresh CLI process. A supplied `--legacy-package` directory tests reading project state created by the earlier installed release. The run uses no generative model.
+
+~~~text
+node scripts/verify-environment-context-support.mjs --out NEW_DIRECTORY --legacy-package PRIOR_INSTALLED_PACKAGE
+~~~
+
 Run these checks from the installed package directory. Use a new output name for each benchmark.
 
 ~~~text

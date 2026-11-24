@@ -7,14 +7,14 @@ const B = 'sha256:bbbb';
 
 function fixture() {
   const expected = [
-    { jobId: 'job-1', station: B, project: 'inv', shard: 's1', sizes: [10, 20] },
-    { jobId: 'job-2', station: A, project: 'inv', shard: 's2', sizes: [] },
-    { jobId: 'job-3', station: A, project: 'inv', shard: 's3', sizes: [5] },
+    { jobId: 'job-1', station: B, project: 'inv', shard: 0, sizes: [10, 20] },
+    { jobId: 'job-2', station: A, project: 'inv', shard: 1, sizes: [] },
+    { jobId: 'job-3', station: A, project: 'inv', shard: 2, sizes: [5] },
   ];
   const outputs = [
-    { shard: 's1', files: 2, bytes: 30 },
-    { shard: 's2', files: 0, bytes: 0 },
-    { shard: 's3', files: 1, bytes: 5 },
+    { shard: 0, files: 2, bytes: 30 },
+    { shard: 1, files: 0, bytes: 0 },
+    { shard: 2, files: 1, bytes: 5 },
   ];
   const observed = expected.map((e, i) => ({
     jobId: e.jobId,
@@ -79,7 +79,8 @@ test('inherited-looking identifiers are ordinary keys', () => {
 const tampering = [
   ['wrong station', (e, o) => { o[0].station = A; }, /"job-1" station mismatch/],
   ['wrong project', (e, o) => { o[1].project = 'other'; }, /"job-2" project mismatch/],
-  ['wrong shard', (e, o) => { o[0].output.shard = 's2'; }, /"job-1" shard mismatch/],
+  ['wrong shard', (e, o) => { o[0].output.shard = 1; }, /"job-1" shard mismatch/],
+  ['string shard', (e, o) => { o[0].output.shard = '0'; }, /output\.shard must be a safe/],
   ['files total differs from sizes length', (e, o) => { o[0].output.files = 3; }, /"job-1" files mismatch/],
   ['bytes total differs from sizes sum', (e, o) => { o[0].output.bytes = 31; }, /"job-1" bytes mismatch/],
   ['additional output finding', (e, o) => { o[0].output.findings = []; }, /exactly the properties shard, files, bytes/],
@@ -93,11 +94,13 @@ const identity = [
   ['inherited key is not a job', (e, o) => { o[0].jobId = 'toString'; }, /extra job "toString"/],
   ['duplicate observed job', (e, o) => { o[1] = { ...o[0], missionId: 'mission-x', agentId: 'agent-x' }; }, /duplicate observed job "job-1"/],
   ['duplicate expected job', (e) => { e[1].jobId = 'job-1'; }, /duplicate expected job "job-1"/],
-  ['duplicate expected shard', (e) => { e[1].shard = 's1'; }, /duplicate expected shard "s1"/],
+  ['duplicate expected shard', (e) => { e[1].shard = 0; }, /duplicate expected shard 0/],
   ['duplicate agent', (e, o) => { o[1].agentId = 'agent-0'; }, /duplicate agent "agent-0"/],
   ['duplicate mission', (e, o) => { o[2].missionId = 'mission-0'; }, /duplicate mission "mission-0"/],
   ['empty identifier', (e, o) => { o[0].station = ''; }, /observed\[0\]\.station must be a nonempty string/],
   ['null row', (e, o) => { o[1] = null; }, /observed\[1\] must be an object/],
+  ['sparse expected rows', (e) => { delete e[1]; }, /expected\[1\] must be an object/],
+  ['sparse observed rows', (e, o) => { delete o[1]; }, /observed\[1\] must be an object/],
   ['no observed rows', (e, o) => { o.length = 0; }, /observed must be an array of 1 to 200 rows/],
   ['too many expected rows', (e) => { e.push(...Array(198).fill(e[0])); }, /expected must be an array of 1 to 200 rows/],
 ];

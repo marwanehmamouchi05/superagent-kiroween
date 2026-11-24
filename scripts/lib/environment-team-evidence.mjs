@@ -23,9 +23,9 @@ function requireRows(rows, name) {
   if (!Array.isArray(rows) || rows.length < 1 || rows.length > MAX_ROWS) {
     fail(`${name} must be an array of 1 to ${MAX_ROWS} rows`);
   }
-  rows.forEach((row, i) => {
-    if (!isRecord(row)) fail(`${name}[${i}] must be an object`);
-  });
+  for (let i = 0; i < rows.length; i++) {
+    if (!Object.hasOwn(rows, i) || !isRecord(rows[i])) fail(`${name}[${i}] must be an object`);
+  }
 }
 
 function requireId(record, key, where) {
@@ -63,7 +63,7 @@ function indexExpected(expected) {
     const jobId = requireId(row, 'jobId', where);
     const station = requireId(row, 'station', where);
     const project = requireId(row, 'project', where);
-    const shard = requireId(row, 'shard', where);
+    const shard = requireCount(row, 'shard', where);
     const sizes = own(row, 'sizes');
     if (!Array.isArray(sizes) || sizes.length > MAX_SIZES) {
       fail(`${where}.sizes must be an array of 0 to ${MAX_SIZES} sizes`);
@@ -117,7 +117,7 @@ export function reconcileInventoryFindings(expected, observed) {
     if (!isRecord(output) || Reflect.ownKeys(output).length !== OUTPUT_KEYS.length || !OUTPUT_KEYS.every((key) => Object.hasOwn(output, key))) {
       fail(`${where}.output must have exactly the properties ${OUTPUT_KEYS.join(', ')}`);
     }
-    const shard = requireId(output, 'shard', `${where}.output`);
+    const shard = requireCount(output, 'shard', `${where}.output`);
     const counts = {
       jobs: 1,
       files: requireCount(output, 'files', `${where}.output`),

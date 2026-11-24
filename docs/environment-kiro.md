@@ -29,3 +29,7 @@ ENV-T02 proposed the loopback provider outage workload in `845fe7f`. Its origina
 ENV-V01 wrote the Node test evidence parser and ten focused tests in `a746538`, integrated in `9b6a635`. All ten passed. The installed preview.9 release verification team used this parser for the actual Windows and Ubuntu test logs and produced independently verified findings under four distinct Passports.
 
 ENV-W01 used Claude Opus 5.5 to implement the signed review approval boundary in `cbddc44`, integrated in `99aaa2f`. All eight focused checks passed. The installed preview.10 Windows console approved a Claude Haiku 5.5 work order under the verified Google bonus account, denied a modified preview, and reopened the same signed review after restarting the Station. The account reading increased by 0.02 credits for the installed check.
+
+ENV-T03 used Claude Opus 5.5 to write inventory reconciliation against verified findings. The original helper and 32 passing checks are in `e003803`. Codex aligned the shard type with the package's numeric schema, rejected sparse input, and built the two-Station verification.
+
+ENV-I05 used Claude Opus 5.5 to implement current evidence support and supply eight tests. Codex integrated the engine and adapted the tests to the existing context interface in `82d3015`. The focused gate passed 75 checks, including older signed-record behavior and tests for pinned intent and malformed stored support. The before and after readings for the two work orders were 425.78 and 434.15 credits used of 4,000.
