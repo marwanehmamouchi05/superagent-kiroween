@@ -293,9 +293,12 @@ function surplus(as, { offers, tasks }) { // independent checker: recomputes cap
 }
 
 // 16-25 synthetic physics
-const fitAccel = ({ early }) => ({ a: r3((2 * sum(early, ([t, x]) => x * t * t)) / sum(early, ([t]) => t ** 4)) });
-const fitLinear = ({ early }) => { const [[t1, x1], [t2, x2]] = early.slice(-2); return { v: r3((x2 - x1) / (t2 - t1)), t0: t2, x0: x2 }; };
-const predict = (m, t) => ('a' in m ? 0.5 * m.a * t * t : m.x0 + m.v * (t - m.t0));
+const accelerationForecast = ({ a, v0 }) => ({ a, v0 });
+const constantVelocity = ({ early }) => {
+  const [[t1, x1], [t2, x2]] = early.slice(-2);
+  return { v: (x2 - x1) / (t2 - t1), t0: t2, x0: x2 };
+};
+const predict = (m, t) => ('a' in m ? 0.5 * m.a * t * t + m.v0 * t : m.x0 + m.v * (t - m.t0));
 const laterScore = (m, { later, tol }) => later.filter(([t, x]) => Math.abs(predict(m, t) - x) <= tol).length;
 
 export function platformFollowups() {
@@ -375,5 +378,97 @@ export function platformFollowups() {
         ['13-07-b', true, { cap0: 3, ticks: 4, cmds: [{ t: 0, cmd: 'enqueue', n: 6 }, { t: 1, cmd: 'setCapacity', value: 1 }, { t: 2, cmd: 'enqueue', n: 2 }], observed: [3, 2, 3, 2] }, [3, 2, 3, 2]],
         ['13-07-c', true, { cap0: 2, ticks: 3, cmds: [{ t: 0, cmd: 'enqueue', n: 4 }, { t: 0, cmd: 'setCapacity', value: 0 }], observed: [2, 2, 2] }, [4, 4, 4]],
       ])),
+  ];
+}
+
+export function platformTailFollowups() {
+  const forecastCases = [
+    { id: 'plateau', heldOut: false, train: ['steady', 'ramp'], test: [5, 5, 5, 5, 5] },
+    { id: 'shift', heldOut: true, train: ['ramp', 'alternating'], test: [2, 2, 2, 6, 6, 6] },
+    { id: 'growth', heldOut: true, train: ['steady', 'step'], test: [2, 4, 6, 8, 10] },
+  ].map(({ id, heldOut, train, test }) => {
+    const method = pickFc((f) => Math.max(...train.map((name) => fcErr(f, ENV[name]))));
+    const baseline = pickFc((f) => fcErr(f, ENV[train[0]]));
+    return { id, heldOut, expected: Math.min(...Object.keys(FC).map((f) => fcErr(f, test))),
+      actual: fcErr(method, test), baseline: fcErr(baseline, test), measurement: { method, comparator: baseline, train, test } };
+  });
+  const procedures = [
+    { id: 'ascending', heldOut: false, demonstrations: [[[3, 1, 2], [1, 2, 3]]], input: [4, -2, 1], expected: [-2, 1, 4] },
+    { id: 'scale-offset', heldOut: true, demonstrations: [[[1, 4], [3, 9]], [[0, 2], [1, 5]]], input: [-1, 3], expected: [-1, 7] },
+    { id: 'reverse-drop', heldOut: true, demonstrations: [[[7, 5, 2], [5, 7]], [[3, 9], [3]]], input: [9, 11, 4, 5], expected: [4, 11, 9] },
+  ].map(({ id, heldOut, demonstrations, input, expected }) => {
+    const method = invent(demonstrations, 3);
+    const baseline = invent(demonstrations, 1);
+    return { id, heldOut, expected, actual: method ? runP(method, input) : null,
+      baseline: baseline ? runP(baseline, input) : null, measurement: { method, comparator: baseline } };
+  });
+  const faults = [
+    { id: 'even', heldOut: false, c: [5, 5, 5], g: [1, 1, 1], G: 3 },
+    { id: 'growing-queue', heldOut: true, c: [8, 4, 2], g: [1, 3, 2], G: 3 },
+    { id: 'persistent-slowdown', heldOut: true, c: [2, 11, 3], g: [4, 1, 3], G: 3 },
+  ].map(({ id, heldOut, ...fixture }) => {
+    const options = KINDS.flatMap((first) => KINDS.flatMap((second) => KINDS.map((third) => [first, second, third])));
+    const method = ecology(fixture, true), baseline = ecology(fixture, false);
+    return { id, heldOut, expected: Math.max(...options.map((plan) => ecoScore(plan, fixture))),
+      actual: ecoScore(method, fixture), baseline: ecoScore(baseline, fixture),
+      measurement: { method, comparator: baseline, searchSpace: options.length } };
+  });
+  const evidenceCases = cases(separate, faceValue, metScore, [
+    ['confirmed', false, { truthMet: true, items: [{ id: 'r', basis: 'run', artifact: 'proof-r', says: 'pass' }] },
+      { met: true }],
+    ['prediction-only', true, { truthMet: false, items: [{ id: 'p', basis: 'estimate', says: 'pass' }] },
+      { met: false }],
+    ['prediction-conflict', true, { truthMet: false, items: [{ id: 'a', basis: 'estimate', says: 'pass' },
+      { id: 'b', basis: 'estimate', says: 'pass' }, { id: 'c', basis: 'run', artifact: 'proof-c', says: 'fail' }] },
+      { met: false }],
+  ]);
+  const infoCases = [
+    { id: 'cheap', heldOut: false, B: 2, opts: [{ id: 'a', cost: 2, value: 4, fresh: true }], realized: { a: 4 }, expected: 4 },
+    { id: 'scoped-observations', heldOut: true, B: 5, opts: [
+      { id: 'large', cost: 5, value: 8, fresh: true }, { id: 'independent', cost: 2, value: 5, fresh: true },
+      { id: 'cheap', cost: 3, value: 5, fresh: true }], realized: { large: 8, independent: 5, cheap: 5 }, expected: 10 },
+    { id: 'obsolete', heldOut: true, B: 4, opts: [
+      { id: 'stale', cost: 4, value: 9, fresh: false }, { id: 'current', cost: 4, value: 6, fresh: true }],
+    realized: { stale: 0, current: 6 }, expected: 6 },
+  ].map(({ id, heldOut, expected, ...fixture }) => {
+    const method = budgetPlan(fixture), baseline = greedyValue(fixture);
+    return { id, heldOut, expected, actual: realizedScore(method, fixture), baseline: realizedScore(baseline, fixture),
+      measurement: { method, comparator: baseline } };
+  });
+  const marketCases = [
+    { id: 'single', heldOut: false, offers: [{ id: 'one', auth: true, cap: 2, price: 1 }],
+      tasks: [{ id: 'job', max: 3, units: 2 }], expected: 4 },
+    { id: 'restricted-cheap', heldOut: true, offers: [{ id: 'restricted', auth: false, cap: 4, price: 0 },
+      { id: 'approved', auth: true, cap: 3, price: 2 }], tasks: [{ id: 'job', max: 4, units: 3 }], expected: 6 },
+    { id: 'scarce-fast', heldOut: true, offers: [{ id: 'slow', auth: true, cap: 1, price: 3 },
+      { id: 'fast', auth: true, cap: 1, price: 1 }],
+    tasks: [{ id: 'urgent', max: 7, units: 1 }, { id: 'routine', max: 5, units: 1 }], expected: 8 },
+  ].map(({ id, heldOut, expected, ...fixture }) => {
+    const method = allocate(fixture, true), baseline = allocate(fixture, false);
+    return { id, heldOut, expected, actual: surplus(method, fixture), baseline: surplus(baseline, fixture),
+      measurement: { method, comparator: baseline } };
+  });
+  const physics = [
+    { id: 'accelerates', heldOut: false, a: 2, v0: 0, early: [[1, 1], [2, 4]], later: [[3, 9], [4, 16]], tol: 0.01 },
+    { id: 'linear', heldOut: true, a: 0, v0: 4, early: [[1, 4], [2, 8]], later: [[3, 12], [4, 16]], tol: 0.01 },
+    { id: 'changed-friction', heldOut: true, a: 4, v0: 0, early: [[1, 2], [2, 8]], later: [[3, 15], [4, 22]], tol: 0.01 },
+  ].map(({ id, heldOut, ...fixture }) => ({ id, heldOut, expected: fixture.later.length,
+    actual: laterScore(accelerationForecast(fixture), fixture), baseline: laterScore(constantVelocity(fixture), fixture),
+    measurement: { declaredAcceleration: fixture.a, early: fixture.early, observed: fixture.later } }));
+  return [
+    followup('16-02', 'Forecast qualification across environments', 'Minimize worst-case observed forecast error across calibration regimes.',
+      'Three bounded forecasts tested on independent sequences.', 'Rank against the first calibration regime.', 'Absolute prediction error', forecastCases),
+    followup('16-04', 'Typed invention in a finite procedure language', 'Search a bounded whitelist of array transformations and verify on a held-out input.',
+      'No external effects. Three specified transformation tasks.', 'Limit the procedure to one declared operation.', 'Exact verified output', procedures),
+    followup('16-10', 'Repeated synthetic fault mixtures', 'Choose which growing simulated fault to treat after each observation.',
+      'Synthetic queue and timeout factors over three rounds.', 'Keep treating the initially largest fault.', 'Residual fault burden against exhaustive plans', faults),
+    followup('16-12', 'Hypothesis and observation separation', 'Use only the records marked as observed and carrying an evidence reference.',
+      'References are trusted fixture input. Cryptographic admission is assessed separately.', 'Count all claims equally.', 'Exact qualification decision', evidenceCases),
+    followup('16-15', 'Information value under an evidence budget', 'Select a feasible combination of fresh observations across costs.',
+      'Three known small evidence sets with independently recorded values.', 'Buy the highest advertised value first.', 'Realized evidence value', infoCases),
+    followup('16-17', 'Resource offer allocation', 'Allocate approved capacity using benefit and cost order.',
+      'Three synthetic pricing and authorization cases.', 'Use the first compatible offer.', 'Verified surplus with capacity and Visa limits', marketCases),
+    followup('16-25', 'Physics forecast and discrepancy detection', 'Forecast a harmless position from declared acceleration and compare with independent later positions.',
+      'Synthetic trajectories with an explicit change in friction.', 'Extrapolate the velocity from the two most recent positions.', 'Predictions within a preset tolerance', physics),
   ];
 }

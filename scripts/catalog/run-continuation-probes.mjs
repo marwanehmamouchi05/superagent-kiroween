@@ -9,6 +9,7 @@ const groups = {
   evidence: ['remaining-evidence.mjs', 'evidenceFollowups'],
   cognition: ['remaining-cognition.mjs', 'cognitionFollowups'],
   platform: ['remaining-platform.mjs', 'platformFollowups'],
+  'platform-tail': ['remaining-platform.mjs', 'platformTailFollowups'],
 };
 const { values } = parseArgs({ options: { group: { type: 'string', multiple: true }, out: { type: 'string' } } });
 const requested = values.group ?? Object.keys(groups);
