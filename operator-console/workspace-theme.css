@@ -1,0 +1,134 @@
+/* SuperAgent workspace chrome. Layout and accessibility behavior live in console.css. */
+
+:root {
+  color-scheme: dark;
+  --canvas: #201e1c;
+  --rail: #272420;
+  --surface: #2c2925;
+  --raised: #34302b;
+  --edge: #49423a;
+  --ink: #f2ebe1;
+  --muted: #c4b8aa;
+  --quiet: #a89b8d;
+  --accent: #d5ad72;
+  --accent-soft: #463826;
+  --good: #aac0a1;
+  --warning: #e1a49a;
+}
+
+.brand {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.bridge-mark {
+  color: var(--ink);
+  background-color: var(--raised);
+  border-color: var(--edge);
+}
+
+.new-chat {
+  color: #241d15;
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.new-chat:hover:not(:disabled):not([aria-disabled="true"]) {
+  background-color: #e2bd88;
+  border-color: #e2bd88;
+}
+
+.desk-bar {
+  color: var(--ink);
+  background-color: var(--rail);
+  border-color: var(--edge);
+}
+
+.turn-user {
+  color: var(--ink);
+  background-color: var(--raised);
+  border-color: var(--edge);
+}
+
+.composer {
+  color: var(--ink);
+  background-color: var(--surface);
+  border-color: #62584d;
+}
+
+.composer :is(textarea, input:not([type]), input[type="text"], [contenteditable="true"]) {
+  color: var(--ink);
+  caret-color: var(--ink);
+}
+
+.composer :is(textarea, input)::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+
+.composer:focus-within {
+  border-color: var(--muted);
+  box-shadow: 0 0 0 1px var(--muted);
+}
+
+.workspace-review,
+.chat-action-card {
+  color: var(--ink);
+  border-color: var(--edge);
+}
+
+.workspace-review {
+  background-color: var(--rail);
+}
+
+.chat-action-card {
+  background-color: var(--surface);
+}
+
+.workspace-review :is(button[type="submit"], .primary),
+.chat-action-card .primary {
+  color: #241d15;
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+:is(.workspace-review, .chat-action-card)[data-status="pending"] {
+  border-color: var(--accent);
+}
+
+#chat-actions-list {
+  color: var(--muted);
+  background-color: var(--rail);
+  border-color: var(--edge);
+}
+
+#chat-actions-list .chat-action-row {
+  color: var(--ink);
+  background-color: var(--surface);
+  border-color: var(--edge);
+}
+
+#chat-actions-list .chat-action-row:is(button, a, [role="button"]):hover {
+  background-color: var(--raised);
+}
+
+#chat-actions-list .chat-action-row:is(.selected, [aria-selected="true"], [aria-current="true"]) {
+  color: var(--ink);
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+:is(.workspace-review, .chat-action-card, #chat-actions-list) [role="status"] {
+  color: var(--muted);
+}
+
+:is(.workspace-review, .chat-action-card, #chat-actions-list) [role="alert"] {
+  color: var(--warning);
+}
+
+.new-chat:focus-visible,
+:is(.desk-bar, .composer, .workspace-review, .chat-action-card, #chat-actions-list) :focus-visible,
+#chat-actions-list .chat-action-row:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
