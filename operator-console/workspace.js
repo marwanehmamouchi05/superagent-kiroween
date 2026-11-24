@@ -101,7 +101,7 @@ export function wireWorkspace({ action, button, report, text, enabled, shell, on
     el('workspace-airport').textContent = state.identity.label;
     const peers = state.profile.peers.length;
     el('workspace-peer-count').textContent = peers + (peers === 1 ? ' trusted peer' : ' trusted peers');
-    conversation.updateModels(state.models ?? []);
+    conversation.updateModels(state.models ?? [], state.codexModels ?? []);
     const next = state.packages.filter(({ manifest }) => manifest.role === 'agent');
     const key = JSON.stringify(next.map(({ ref }) => ref));
     if (key === inventoryKey) return;

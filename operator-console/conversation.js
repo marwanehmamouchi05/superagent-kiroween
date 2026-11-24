@@ -4,6 +4,8 @@ const navigationKey = 'superagent-conversation';
 const chatIdPattern = /^(chat|session)-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const noThread = 'earlier';
 const draftFields = ['mode', 'supersedes', 'objective', 'deliverable', 'acceptance', 'constraints', 'assumptions'];
+const isCodexModel = (id) => id.startsWith('codex:');
+const modelLabel = (id) => isCodexModel(id) ? 'Codex · ' + id.slice('codex:'.length) : id;
 
 export function options(select, items, empty) {
   const previous = select.value;
@@ -160,7 +162,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
         const live = displayedAnswers.get(entry.id);
         const question = byId.get(entry.links?.[0]);
         if (question) messages.push(userMessage(question.text));
-        const model = entry.source.ref.slice('model:'.length);
+        const model = modelLabel(entry.source.ref.slice('model:'.length));
         const usage = live && Number.isSafeInteger(live.inputTokens) && Number.isSafeInteger(live.outputTokens)
           ? model + ' · ' + live.inputTokens + ' in / ' + live.outputTokens + ' out' : model;
         messages.push(agentMessage(answerBody(live?.output ?? entry.text), usage));
@@ -221,8 +223,10 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     const label = asking ? 'Send message' : 'Review mission';
     submit.setAttribute('aria-label', label);
     submit.title = label;
-    prompt.placeholder = asking ? 'Message SuperAgent…' : 'Describe a mission…';
-    el('compose-caption').textContent = asking ? 'Saved to this project' : 'Local planning · Scope is saved on approval';
+    const codex = asking && isCodexModel(model.value);
+    prompt.placeholder = asking ? (codex ? 'Message Codex…' : 'Message SuperAgent…') : 'Describe a mission…';
+    el('compose-caption').textContent = asking ? (codex ? 'Codex via ChatGPT · Saved to this project' : 'Saved to this project')
+      : 'Local planning · Scope is saved on approval';
     el('new-chat').disabled = busy || openingProject || !enabled;
     el('new-project').disabled = busy || openingProject || !enabled;
   }
@@ -350,7 +354,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       const chatId = await requireChat(question);
       if (!chatId) return;
       const projectId = project.id;
-      pending = { question, model: asking ? model : 'Local plan', status: asking ? 'Waiting for the model…' : 'Preparing a review…' };
+      pending = { question, model: asking ? modelLabel(model) : 'Local plan', status: asking ? 'Waiting for the model…' : 'Preparing a review…' };
       renderConversation(true);
       if (asking) {
         const key = JSON.stringify([projectId, chatId, question, model, Boolean(includeContext)]);
@@ -544,13 +548,18 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   return {
     openProject, updateProjects, currentIntent, requireProject,
     projectId: () => project?.id,
-    updateModels(models) {
-      const key = JSON.stringify(models);
+    updateModels(models, codexModels) {
+      const key = JSON.stringify([models, codexModels]);
       if (key === modelKey) return;
+      const initial = modelKey === undefined;
       modelKey = key;
       const select = composer.elements.model;
-      options(select, models.map(({ id }) => [id, id]), 'Choose model');
-      if (!select.value && models.length) select.value = models[0].id;
+      const codex = codexModels.map(({ id }) => 'codex:' + id);
+      const choices = [...codex, ...models.map(({ id }) => id)];
+      options(select, choices.map((id) => [modelLabel(id), id]), 'Choose model');
+      const preferred = codexModels.find(({ isDefault }) => isDefault);
+      if (!select.value && choices.length) select.value = preferred ? 'codex:' + preferred.id : choices[0];
+      if (initial && codex.length) composer.elements.purpose.value = 'ask';
       updateComposer();
     },
   };

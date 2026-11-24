@@ -10,6 +10,12 @@ Add an explicit text review through the installed official Codex CLI and the own
 
 Kiro ENV-C01 owns the subprocess and bounded JSONL protocol module. Codex owns executable and sign-in verification, the durable request boundary, operator surfaces, and integrated acceptance. Verify valid streamed Unicode and usage, blocked tool events, missing completion, wrong account or executable, an idempotent retry, and one live minimal review from the installed package.
 
+## Chat with Codex in the workspace
+
+Show the verified ChatGPT connection's approved Codex models in Ask and select the account's default on a fresh workspace. Use the existing native text-only execution boundary. Send the operator's message and the existing bounded history from that chat. Include approved project context only when the operator selects it. Keep the account connection scoped to the workspace and supervised reviews.
+
+Save each answer in the same signed project conversation and link the native review to the chat request using a stable ID. Reopening or retrying a saved turn retrieves its answer. Verify from an installed build that the composer selects Codex, a second turn uses the first answer, saved turns reopen, and replay returns the saved result. Verify the existing local plan and provider flows.
+
 ## Approve a Kiro work order in the Environment
 
 The local CLI probe saves the approved native Kiro executable, its digest, and the verified Google account mode and model list in a signed Station profile. The console can propose a review using one of those models, a brief, an optional approved guidance revision, and a credit reservation. Preview checks the current ledger and signs the exact review inputs, including the current connection and bucket. The request is sent only after approval. An approved submission consumes the existing stable work ID and uses the shared Kiro review, budget, cancellation and restart reconciliation. Browser requests cannot choose their own executable, authentication, bucket or working directory.

@@ -201,6 +201,7 @@ test('threaded consultation reopens signed turns, isolates sibling chats, and re
     assert.equal((await post({ ...followup, question: 'Different input for the same request ID' })).status, 400);
     assert.equal((await post(await ask(other, 'Wrong project scope'))).status, 400);
     assert.equal((await post({ ...(await ask(sibling, 'Stale draft')), projectRevision: 0 })).status, 400);
+    assert.equal((await post({ ...(await ask(sibling, 'Use an unapproved Codex model')), model: 'codex:gpt-test' })).status, 400);
     assert.equal(prompts.length, 3);
     const linked = (await read('shared')).entries.find(({ id }) => id === result.saved.id);
     assert.deepEqual(linked.links, ['question-' + followup.id, first]);

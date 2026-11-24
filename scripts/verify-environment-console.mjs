@@ -7,13 +7,15 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openStationProfile, signAgentPackage, signSharedBundle, startStation, stationAction, verifyAgentPackage } from '../sdk/index.js';
+import { recordDigest } from '../src/custody.js';
 import { verifyAutomationReceipt } from '../src/environment/automation.js';
 import { verifyCodexConnection } from '../src/environment/codex-connection.js';
 
 const { values } = parseArgs({ options: { playwright: { type: 'string' }, out: { type: 'string' }, channel: { type: 'string' },
-  guide: { type: 'string' }, 'codex-profile': { type: 'string' }, 'codex-model': { type: 'string' } } });
+  guide: { type: 'string' }, 'codex-profile': { type: 'string' }, 'codex-model': { type: 'string' }, 'codex-chat': { type: 'boolean' } } });
 if (!values.playwright || !values.out) throw Error('Supply the installed Playwright module path and a new evidence path.');
 if (Boolean(values['codex-profile']) !== Boolean(values['codex-model'])) throw Error('Supply the approved Codex profile and model together.');
+if (values['codex-chat'] && !values['codex-profile']) throw Error('Supply the approved profile for the Codex chat check.');
 const { chromium } = await import(pathToFileURL(path.resolve(values.playwright)));
 const temp = fs.realpathSync(os.tmpdir());
 const root = fs.mkdtempSync(path.join(temp, 'superagent-console-verification-'));
@@ -64,6 +66,61 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(link);
+  let codexChat;
+  if (values['codex-chat']) {
+    const composer = page.locator('#conversation-composer');
+    const mode = composer.getByLabel('Composer mode');
+    const message = composer.getByPlaceholder('Message Codex…');
+    await message.waitFor();
+    assert.equal(await mode.inputValue(), 'ask');
+    assert.equal(await composer.getByLabel('Model profile').inputValue(), 'codex:' + values['codex-model']);
+    await mode.selectOption('plan');
+    await composer.getByRole('button', { name: 'Review mission', exact: true }).waitFor();
+    await mode.selectOption('ask');
+
+    const answers = page.locator('#transcript .turn-agent .turn-text');
+    async function chatTurn(question, index) {
+      const pending = page.waitForResponse((reply) => reply.url().endsWith('/api/action') &&
+        reply.request().postDataJSON()?.action === 'workspace-consult', { timeout: 145000 });
+      await message.fill(question);
+      await composer.getByRole('button', { name: 'Send message', exact: true }).click();
+      const reply = await pending;
+      const result = await reply.json();
+      assert.ok(reply.ok(), result.error);
+      const request = reply.request().postDataJSON();
+      assert.equal(request.data.includeContext, false);
+      assert.ok(result.inputTokens > 0);
+      assert.ok(result.outputTokens > 0);
+      const { projectId, chatId, id } = request.data;
+      const review = await stationAction(root, 'codex-review-status', {
+        id: 'chat-' + recordDigest([projectId, chatId, id]).slice(0, 48),
+      });
+      assert.ok(op.identity.verifies(review));
+      assert.equal(review.payload.phase, 'completed');
+      assert.equal(review.payload.result.output, result.output);
+      assert.equal((await answers.nth(index).textContent()).trim(), result.output.trim());
+      return { request, result, usage: { inputTokens: result.inputTokens, cacheReadInputTokens: result.cacheReadInputTokens,
+        outputTokens: result.outputTokens } };
+    }
+
+    const first = await chatTurn('Invent a six-letter lowercase name using letters of your choice. Reply with only that name.', 0);
+    assert.match(first.result.output.trim(), /^[a-z]{6}$/);
+    const second = await chatTurn('Repeat the name from your previous answer exactly. Reply with only that name.', 1);
+    assert.equal(second.request.data.chatId, first.request.data.chatId);
+    assert.equal(second.result.output.trim(), first.result.output.trim());
+    const consoleLink = new URL(link);
+    const repeat = await fetch(new URL('/api/action', consoleLink), { method: 'POST',
+      headers: { origin: consoleLink.origin, authorization: 'Bearer ' + consoleLink.hash.slice(1), 'content-type': 'application/json' },
+      body: JSON.stringify(second.request) });
+    const replayed = await repeat.json();
+    assert.ok(repeat.ok, replayed.error);
+    assert.equal(replayed.replayed, true);
+    assert.equal(replayed.output, second.result.output);
+    await page.reload();
+    assert.equal((await answers.nth(1).textContent()).trim(), second.result.output.trim());
+    codexChat = { model: values['codex-model'], turns: [first.usage, second.usage], contextRecalled: true,
+      reopened: true, replayed: true, signedReviewsVerified: true };
+  }
   await page.getByRole('button', { name: 'Automation', exact: true }).click();
   await page.getByText('Approve an account', { exact: true }).click();
   const account = page.locator('#automation-account');
@@ -146,7 +203,7 @@ try {
     assert.equal(guidance.enabled, false);
   }
   let codex;
-  if (values['codex-profile']) {
+  if (values['codex-profile'] && !values['codex-chat']) {
     await page.getByText('Review text with Codex', { exact: true }).click();
     const form = page.locator('#connections-codex-form');
     const brief = 'The batch contract opens a dependent only after receiving an independently verified signed receipt. ' +
@@ -171,9 +228,10 @@ try {
     codex = returned;
   }
   assert.deepEqual(errors, []);
-  const evidence = { verified: true, browser: browser.version(), platform: process.platform, modelCalls: codex ? 1 : 0,
+  const evidence = { verified: true, browser: browser.version(), platform: process.platform, modelCalls: codexChat?.turns.length ?? (codex ? 1 : 0),
     writes, runId: run.id, result: served[1], viewports, bundleInstalled: true, connectionsOpened: true,
-    ...(guidance ? { guidance } : {}), ...(codex ? { codex, stationPublicKey: op.identity.publicKeyB64 } : {}) };
+    ...(guidance ? { guidance } : {}), ...(codex ? { codex, stationPublicKey: op.identity.publicKeyB64 } : {}),
+    ...(codexChat ? { codexChat } : {}) };
   fs.writeFileSync(path.resolve(values.out), JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   console.log(JSON.stringify(evidence));
 } finally {

@@ -31,4 +31,6 @@ superagent codex-review-status --id WORK_ID --state-dir STATION_STATE
 
 The native ephemeral review uses the connected ChatGPT account. The returned Station-signed record includes the model, execution identity, final text and reported input, cached input and output tokens. A duplicate work ID and brief returns the saved record. Check the original work ID when a review is interrupted. [Codex CLI developer commands](https://developers.openai.com/codex/cli/reference)
 
+After verifying Codex, open **Workspace** and choose **Ask** with a Codex model. A fresh workspace selects the account's default. Each reply uses the message and up to three recent turns from the same conversation. Turn on **Project context** to include excerpts from the selected project. The Station saves the conversation locally and sends the selected text to the signed-in ChatGPT account. Choose **Plan** to prepare a local mission.
+
 Kiro reviews use the separately signed-in Kiro CLI and account budget. [Kiro connections and review commands](environment-kiro.md)
