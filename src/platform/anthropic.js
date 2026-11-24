@@ -130,7 +130,7 @@ export function createAnthropicProvider({ id, model, apiKey = process.env.ANTHRO
     return response;
   }
   return {
-    id, digest, bytes: 0, probe: async () => ({ loaded: true, digest, accelerator: 'remote', verified: false }),
+    id, digest, bytes: 0, provider: 'anthropic', model, probe: async () => ({ loaded: true, digest, accelerator: 'remote', verified: false }),
     async testConnection() {
       let response;
       try { response = await fetchImpl('https://api.anthropic.com/v1/models/' + encodeURIComponent(model), {

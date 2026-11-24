@@ -62,6 +62,7 @@
                 <select name="purpose" id="compose-mode"><option value="plan">Plan</option><option value="ask">Ask</option></select>
               </label>
               <label class="tool-select model-select" id="model-select" hidden><span class="visually-hidden">Model profile</span><select name="model"></select></label>
+              <label class="kiro-chat-limit" id="compose-kiro-limit" hidden>Reserve <input name="kiroLimit" type="number" min="0.01" step="0.01" value="0.50" aria-label="Kiro credit reservation" disabled required></label>
               <label class="tool-select" id="compose-code-file" hidden><span class="visually-hidden">Code file</span><select name="codeFile"><option value="">Attach code file</option></select></label>
               <button class="quiet-button" id="connect-model" type="button" data-dialog="model-settings" hidden>Connect model</button>
               <button class="quiet-button" id="compose-options" type="button" data-dialog="intent-settings">Scope</button>
@@ -181,6 +182,14 @@
         <section class="panel" aria-labelledby="connections-coding-title">
           <h2 id="connections-coding-title">Coding environments</h2>
           <ul class="dot-list" id="connections-coding"></ul>
+          <details id="connections-kiro-reading" hidden>
+            <summary>Record current Kiro usage</summary>
+            <form id="connections-kiro-reading-form" class="stack">
+              <label>Total credits used<input name="used" type="number" min="0" step="0.01" required></label>
+              <p class="muted">Use the current total reported by your Kiro account.</p>
+              <button type="submit" class="secondary">Record usage</button>
+            </form>
+          </details>
           <details id="connections-codex-review" hidden>
             <summary>Review text with Codex</summary>
             <form id="connections-codex-form" class="stack">

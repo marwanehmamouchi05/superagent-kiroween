@@ -6,7 +6,8 @@ import { creatorSpec } from '../creator/profiles.js';
 import { validateCreatorRecipe } from '../creator/recipes.js';
 import { recordDigest } from '../custody.js';
 import { runCodexReview } from '../environment/codex-review.js';
-import { kiroExecutableDigest, savedKiroConnection, verifyKiroConnection } from '../environment/kiro-work.js';
+import { kiroExecutableDigest, kiroReviewStatus, savedKiroConnection, savedKiroReview, verifyKiroConnection } from '../environment/kiro-work.js';
+import { kiroWorkbenchAction } from '../environment/kiro-workbench.js';
 import { procedure } from '../operator-procedures.js';
 import { configuredMission, editOperator, queueRun } from '../operator-store.js';
 import { isId, isSlug, same } from '../platform/contracts.js';
@@ -129,7 +130,19 @@ async function recheckKiro(root, op) {
   return 'Kiro is connected through your Google sign-in. Verified model: ' + model + '. Open Connections to use it for an approved work order.';
 }
 
-export async function consultWorkspaceCodex(root, op, data, { model, project, history, context, code }) {
+async function workspaceKiroReview(root, op, request) {
+  const prior = savedKiroReview(op, request.id);
+  if (prior) {
+    if (prior.payload.briefDigest !== recordDigest([request.model, request.brief]) || prior.payload.creditReservation !== request.limit) {
+      fail('This Kiro message ID belongs to a different approved request.');
+    }
+    return kiroReviewStatus(root, request.id);
+  }
+  const approval = await kiroWorkbenchAction(root, 'kiro-review-preview', request);
+  return kiroWorkbenchAction(root, 'kiro-review-submit', { approval });
+}
+
+export async function consultWorkspaceAssistant(root, op, data, { model, project, history, context, code, engine }) {
   const file = data.codeFile ? code?.capture(data.codeFile) : null;
   if (data.codeFile && !file) fail('Start this Station with an approved development checkout.');
   let reply;
@@ -141,7 +154,7 @@ export async function consultWorkspaceCodex(root, op, data, { model, project, hi
     reply = { message: 'Review and launch this approved Dot.', action: { kind: 'run-dot', id: dotName.toLowerCase() } };
   } else {
     const brief = [
-      'You are Codex in the SuperAgent Environment workspace. Use the Station facts for your environment identity, access and current abilities.',
+      'You are ' + (engine === 'kiro' ? 'Kiro' : 'Codex') + ' in the SuperAgent Environment workspace. Use the Station facts for your environment identity, access and current abilities.',
       'The Station executes typed, operator-approved actions and reports their results. Describe proposed actions as proposals. You receive selected text through this connection.',
       'For ordinary answers and questions, return {"message":"your answer","action":null}. For one clear request, return the same JSON with an action from the following forms.',
       'Run saved Dot: {"kind":"run-dot","id":"approved-id","revision":1}. Run agent: {"kind":"run-agent","id":"agent-id","version":"1.0.0","operation":"run","input":{},"initialState":{}}.',
@@ -155,12 +168,22 @@ export async function consultWorkspaceCodex(root, op, data, { model, project, hi
       history, context, 'Operator message: ' + data.question,
     ].join('\n');
     if (Buffer.byteLength(brief) > 16 * 1024) fail('Shorten the message or turn off project context before sending this file.');
-    const id = 'chat-' + recordDigest([project?.id ?? null, data.chatId ?? null, data.id]).slice(0, 48);
-    const { payload } = await runCodexReview(root, { id, model, brief });
-    if (payload.phase !== 'completed') fail((payload.message ?? 'Codex did not complete this message.') + ' Edit the message to try a new turn.');
-    const { output, ...reportedUsage } = payload.result;
-    usage = reportedUsage;
-    reply = parseReply(output);
+    const key = recordDigest([project?.id ?? null, data.chatId ?? null, data.id]).slice(0, 48);
+    if (engine === 'kiro') {
+      const id = 'chat-kiro-' + key;
+      const { payload } = await workspaceKiroReview(root, op, { id, model, brief, limit: data.kiroCreditLimit });
+      if (payload.phase !== 'completed' || !payload.output.trim()) {
+        fail('Kiro has no completed reply yet. Inspect work order ' + id + ' in Connections.');
+      }
+      usage = { kiroWorkId: id, creditReservation: payload.creditReservation };
+      reply = parseReply(payload.output);
+    } else {
+      const { payload } = await runCodexReview(root, { id: 'chat-' + key, model, brief });
+      if (payload.phase !== 'completed') fail((payload.message ?? 'Codex did not complete this message.') + ' Edit the message to try a new turn.');
+      const { output, ...reportedUsage } = payload.result;
+      usage = reportedUsage;
+      reply = parseReply(output);
+    }
   }
 
   let message = reply.message;
@@ -186,7 +209,7 @@ export async function workspaceChatAction(root, op, action, data, code) {
   const project = await workspaceAction(root, 'project-read', { projectId: data.projectId });
   requireChat(project, data.chatId);
   const turns = project.entries.filter(({ id, links, source }) =>
-    id.startsWith('answer-') && source.ref.startsWith('model:codex:') && links?.includes(data.chatId))
+    id.startsWith('answer-') && source.kind === 'tool' && /^model:(codex|kiro):/.test(source.ref) && links?.includes(data.chatId))
     .map(({ id }) => id.slice('answer-'.length)).filter(isId);
   if (action === 'workspace-chat-actions') {
     return turns.map((id) => readRecord(op, pathFor(op, { ...data, id }))).filter(Boolean).map(view);

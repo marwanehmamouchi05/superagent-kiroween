@@ -5,12 +5,32 @@ const chatIdPattern = /^(chat|session)-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{1
 const noThread = 'earlier';
 const draftFields = ['mode', 'supersedes', 'objective', 'deliverable', 'acceptance', 'constraints', 'assumptions'];
 const isCodexModel = (id) => id.startsWith('codex:');
-const modelLabel = (id) => isCodexModel(id) ? 'Codex · ' + id.slice('codex:'.length) : id;
+const isKiroModel = (id) => id.startsWith('kiro:');
+const supportsCode = (id) => isCodexModel(id) || isKiroModel(id);
+const modelLabel = (id) => isCodexModel(id) ? 'ChatGPT · ' + id.slice('codex:'.length)
+  : isKiroModel(id) ? 'Kiro · ' + id.slice('kiro:'.length) : id;
 
 export function options(select, items, empty) {
   const previous = select.value;
   select.replaceChildren(new Option(empty, ''), ...items.map(([label, value]) => new Option(label, value)));
   if (items.some(([, value]) => value === previous)) select.value = previous;
+}
+
+function groupedModels(select, groups) {
+  const current = select.value;
+  const choices = groups.map(([label, models]) => {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    if (models.length) group.append(...models.map(({ label, value }) => new Option(label, value)));
+    else {
+      const unavailable = new Option('Connect in Connections', '');
+      unavailable.disabled = true;
+      group.append(unavailable);
+    }
+    return group;
+  });
+  select.replaceChildren(new Option('Choose model', ''), ...choices);
+  if ([...select.options].some(({ value, disabled }) => value === current && !disabled)) select.value = current;
 }
 
 function chatEntries(project) {
@@ -362,7 +382,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
   function updateComposer() {
     const asking = composer.elements.purpose.value === 'ask';
     const model = composer.elements.model;
-    const connected = model.options.length > 1;
+    const connected = [...model.options].some(({ value, disabled }) => value && !disabled);
     el('model-select').hidden = !asking || !connected;
     el('connect-model').hidden = !asking || connected;
     el('compose-options').hidden = asking;
@@ -373,11 +393,16 @@ export function wireConversation({ action, button, report, text, enabled, shell,
     submit.setAttribute('aria-label', label);
     submit.title = label;
     const codex = asking && isCodexModel(model.value);
-    el('compose-code-file').hidden = !codex || !development;
-    prompt.placeholder = asking ? (codex ? 'Message Codex…' : 'Message SuperAgent…') : 'Describe a mission…';
-    el('compose-caption').textContent = asking ? (codex ? (composer.elements.codeFile.value
-      ? development?.title + ' · Selected file goes to Codex' : 'Codex via ChatGPT · Saved to this project') : 'Saved to this project')
-      : 'Local planning · Scope is saved on approval';
+    const kiro = asking && isKiroModel(model.value);
+    el('compose-kiro-limit').hidden = !kiro;
+    composer.elements.kiroLimit.disabled = !kiro;
+    el('compose-code-file').hidden = !(codex || kiro) || !development;
+    prompt.placeholder = asking ? (codex ? 'Message Codex…' : kiro ? 'Message Kiro…' : 'Message SuperAgent…') : 'Describe a mission…';
+    const attached = (codex || kiro) && composer.elements.codeFile.value;
+    let caption = 'Local planning · Scope is saved on approval';
+    if (asking) caption = attached ? 'Selected file goes to ' + (kiro ? 'Kiro' : 'Codex')
+      : kiro ? 'Uses Kiro credits · Saved to this project' : codex ? 'Codex via ChatGPT · Saved to this project' : 'Saved to this project';
+    el('compose-caption').textContent = caption;
     el('new-chat').disabled = busy || openingProject || !enabled;
     el('new-project').disabled = busy || openingProject || !enabled;
   }
@@ -496,7 +521,7 @@ export function wireConversation({ action, button, report, text, enabled, shell,
 
   async function submit(event) {
     event.preventDefault();
-    const { request, purpose, model, includeContext, codeFile, mode, supersedes, objective, deliverable,
+    const { request, purpose, model, includeContext, codeFile, kiroLimit, mode, supersedes, objective, deliverable,
       acceptance, constraints, assumptions } = values(composer);
     const question = request.trim();
     if (!question || busy || openingProject || !enabled) return;
@@ -512,11 +537,12 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       pending = { question, model: asking ? modelLabel(model) : 'Local plan', status: asking ? 'Waiting for the model…' : 'Preparing a review…' };
       renderConversation(true);
       if (asking) {
-        const attachment = isCodexModel(model) && codeFile ? { codeFile } : {};
-        const key = JSON.stringify([projectId, chatId, question, model, Boolean(includeContext), attachment]);
+        const attachment = supportsCode(model) && codeFile ? { codeFile } : {};
+        const credit = isKiroModel(model) ? { kiroCreditLimit: Math.round(Number(kiroLimit) * 100) } : {};
+        const key = JSON.stringify([projectId, chatId, question, model, Boolean(includeContext), attachment, credit]);
         if (askRetry?.key !== key) askRetry = { key, id: crypto.randomUUID() };
         const result = await action('workspace-consult', { id: askRetry.id, question, model, chatId,
-          projectId, projectRevision: project.revision, includeContext: Boolean(includeContext), ...attachment }, { quiet: true });
+          projectId, projectRevision: project.revision, includeContext: Boolean(includeContext), ...attachment, ...credit }, { quiet: true });
         if (result) {
           if (result.saved && !result.replayed) displayedAnswers.set(result.saved.id, result);
           if (displayedAnswers.size > 12) displayedAnswers.delete(displayedAnswers.keys().next().value);
@@ -717,18 +743,28 @@ export function wireConversation({ action, button, report, text, enabled, shell,
       }
       updateMissionCards();
     },
-    updateModels(models, codexModels) {
-      const key = JSON.stringify([models, codexModels]);
+    updateModels(models, codexModels, kiroModels) {
+      const key = JSON.stringify([models, codexModels, kiroModels]);
       if (key === modelKey) return;
       const initial = modelKey === undefined;
       modelKey = key;
       const select = composer.elements.model;
-      const codex = codexModels.map(({ id }) => 'codex:' + id);
-      const choices = [...codex, ...models.map(({ id }) => id)];
-      options(select, choices.map((id) => [modelLabel(id), id]), 'Choose model');
-      const preferred = codexModels.find(({ isDefault }) => isDefault);
-      if (!select.value && choices.length) select.value = preferred ? 'codex:' + preferred.id : choices[0];
-      if (initial && codex.length) composer.elements.purpose.value = 'ask';
+      const codex = codexModels.map(({ id }) => ({ value: 'codex:' + id, label: id }));
+      const kiro = kiroModels.map(({ id }) => ({ value: 'kiro:' + id, label: id === 'auto' ? 'Auto' : id }));
+      const entries = (models) => models.map(({ id, model }) => ({ value: id, label: model ?? id }));
+      const local = entries(models.filter(({ provider }) => provider === 'llama'));
+      const api = entries(models.filter(({ provider }) => ['openai', 'anthropic'].includes(provider)));
+      const configured = entries(models.filter(({ provider }) => !['llama', 'openai', 'anthropic'].includes(provider)));
+      const groups = [['ChatGPT', codex], ['Kiro', kiro], ['Local', local]];
+      if (api.length) groups.push(['API', api]);
+      if (configured.length) groups.push(['Configured', configured]);
+      groupedModels(select, groups);
+      const defaultCodex = codexModels.find(({ isDefault }) => isDefault);
+      const defaultKiro = kiroModels.find(({ isDefault }) => isDefault);
+      if (!select.value) select.value = (defaultCodex && 'codex:' + defaultCodex.id) ||
+        codex[0]?.value || (defaultKiro && 'kiro:' + defaultKiro.id) || kiro[0]?.value || local[0]?.value ||
+        api[0]?.value || configured[0]?.value || '';
+      if (initial && (codex.length || kiro.length)) composer.elements.purpose.value = 'ask';
       updateComposer();
     },
   };

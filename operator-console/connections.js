@@ -7,10 +7,12 @@ export function wireConnections({ request, button, report, text, enabled }) {
   const page = document.querySelector('[data-page="connections"]');
   let loading = false;
   let last;
+  let kiroBudget;
   const guideForm = el('connections-guide-form');
   const guideReview = el('connections-guide-review');
   const codexForm = el('connections-codex-form');
   const codexResult = el('connections-codex-result');
+  const usageForm = el('connections-kiro-reading-form');
   const showKiroWorkbench = wireKiroWorkbench({ request, button, report, text, onSettled: refresh });
 
   async function tool(action, model) {
@@ -52,6 +54,12 @@ export function wireConnections({ request, button, report, text, enabled }) {
       ? `${(state.kiro.confirmed / 100).toFixed(2)} credits used in this allocation · ${(state.kiro.headroom / 100).toFixed(2)} available to reserve${state.kiro.fresh ? '' : ' · Reading needs refresh'}`
       : 'Verify the signed-in Kiro CLI with kiro-probe.', 'muted'));
     el('connections-coding').replaceChildren(codex, kiro);
+    kiroBudget = state.kiro;
+    el('connections-kiro-reading').hidden = !kiroBudget;
+    if (kiroBudget) {
+      usageForm.elements.used.min = kiroBudget.observed / 100;
+      usageForm.elements.used.placeholder = (kiroBudget.observed / 100).toFixed(2);
+    }
     showKiroWorkbench(state.kiroConnection, state.kiro, state.guides);
     const plugins = state.plugins.map((plugin) => {
       const row = text('li', '', 'dot-row');
@@ -91,6 +99,21 @@ export function wireConnections({ request, button, report, text, enabled }) {
     } catch { /* Station status is already visible in the workspace header. */ }
     finally { loading = false; }
   }
+
+  usageForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!kiroBudget) return;
+    const submit = event.submitter;
+    submit.disabled = true;
+    try {
+      await request('kiro-budget-update', { type: 'observe', bucket: kiroBudget.bucket,
+        used: Math.round(Number(usageForm.elements.used.value) * 100) });
+      usageForm.reset();
+      report('Kiro usage recorded.');
+      await refresh();
+    } catch (error) { report(error.message, true); }
+    finally { submit.disabled = false; }
+  });
 
   guideForm.addEventListener('submit', async (event) => {
     event.preventDefault();

@@ -151,7 +151,7 @@ export function createModelProvider(config, { environment = process.env, fetchIm
     return tokens;
   };
   return {
-    id, digest, bytes: 0,
+    id, digest, bytes: 0, provider, model,
     async testConnection() {
       const result = await post(local ? '/health' : `/v1/models/${encodeURIComponent(model)}`);
       if (local ? result.status !== 'ok' : result.id !== model) {

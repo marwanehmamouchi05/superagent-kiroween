@@ -97,6 +97,10 @@ function readWork(op, id) {
   return record;
 }
 
+export function savedKiroReview(op, id) {
+  return fs.existsSync(workFile(op, id)) ? readWork(op, id) : null;
+}
+
 export async function kiroReviewStatus(root, id) {
   const op = openOperator(root);
   const record = readWork(op, id);
