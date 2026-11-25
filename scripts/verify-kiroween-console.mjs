@@ -69,6 +69,8 @@ try {
   await grant.waitFor();
   await grant.locator('summary').click();
   await grant.getByText(/Expir/i).first().waitFor();
+  await grant.getByText('Return fields', { exact: true }).waitFor();
+  assert.match(await grant.locator('dl').innerText(), /backupId/);
   await grant.locator('summary').focus();
   await home.waitForResponse((response) => new URL(response.url()).pathname === '/api/state');
   await home.waitForTimeout(300);
@@ -81,6 +83,7 @@ try {
   await story.filter({ hasText: /recove|standby/i }).waitFor({ timeout: 20000 });
   await home.locator('#run-facts').getByText(launched.agentId, { exact: true }).waitFor();
   await home.locator('#portable-progress').getByText(/apollo-r17/).waitFor({ timeout: 20000 });
+  assert.match(await story.innerText(), /Recorded holder\s+Standby/);
   await home.screenshot({ path: path.join(output, 'recovered-mission.png') });
   const saved = home.waitForEvent('download');
   await home.getByRole('button', { name: 'Download signed run record' }).click();
@@ -96,7 +99,7 @@ try {
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(output, 'console-acceptance.json'), JSON.stringify({
     nextActionKeyboard: true, checkpointVisibleOnActiveStation: true, wireVisaReviewed: true, visaFocusRetained: true,
-    originalPassportVisible: true,
+    originalPassportVisible: true, approvedReturnFieldsVisible: true,
     recoveredTimeline: await story.innerText(), verified, narrowViewport: 720, browserErrors: errors,
   }, null, 2) + '\n', { mode: 0o600 });
 } finally {

@@ -52,7 +52,8 @@
         "capability": "shell",
         "match": [
           "node --test --test-concurrency=1 test/operator-visit-cancel.test.js",
-          "node --check src/operator-peer.js"
+          "node --check src/operator-peer.js",
+          "node scripts/verify-kiroween-admission.mjs --out dist/kiro-admission.json"
         ],
         "effect": "allow"
       }

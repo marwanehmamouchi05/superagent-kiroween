@@ -1,7 +1,7 @@
 # Quality work orders
 
 - [x] Q00 Confirm source, archive, contest rubric and Kiro account configuration.
-- [ ] Q01 Verify and fix exact Visa cancellation after retry.
-- [ ] Q02 Review the console with the new owner and mission evidence tasks.
-- [ ] Q03 Strengthen the installed notebook outage proof and replay its receipts.
-- [ ] Q04 Exercise Bridge admission and sign-off with the final package.
+- [x] Q01 Fix exact Visa cancellation after retry and pass the focused tests.
+- [x] Q02 Implement the console guidance and evidence views. Correct lost Visa focus and verify the browser flow.
+- [x] Q03 Strengthen the notebook outage proof and confirm exact draft receipt reuse after a hard stop.
+- [x] Q04 Add the independent admission and browser verification. Record installed Windows and Ubuntu sign-off in `KIROWEEN-QUALITY-AUDIT.md`.
