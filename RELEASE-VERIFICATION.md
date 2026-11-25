@@ -1,3 +1,48 @@
+# SuperAgent 2.0.0 release verification
+
+The standalone extraction is `296e1b5`, based on `f971839`. Commit `13bb03e` makes the provider-outage test portable to one-core hosts. The release archive is `dist/superagent-2.0/superagent-station-2.0.0.tgz`. Its SHA-256 is `1b95fe6be8ee1a3f92fb60fc0c39f141846be9b56e934ca2aa214c5ac8890d4a`. The archive contains the Station console, Creator, Airport, Bridge, Lighthouse, SDK, and the current planning, memory, skills, and batch modules. The extraction carries over these intelligence modules directly from the source baseline.
+
+## Installed checks
+
+Install the archive with `npm install --offline --ignore-scripts --no-audit --no-fund --package-lock=false --prefix PREFIX ARCHIVE`. Run `node --test --test-concurrency=1` from `PREFIX/node_modules/superagent-station`.
+
+| Environment | Result |
+| --- | --- |
+| Windows 11 Pro x64, build 26200, Node.js 24.19.0 | 533 passed, zero failed, one POSIX-only check skipped. |
+| Ubuntu 24.04.5 LTS x64, one vCPU, Node.js 24.19.0 | 534 passed, zero failed or skipped. |
+
+The first Ubuntu run used two test workers on a one-vCPU guest and timed out in the protected-plan case. That case passed in a single-worker rerun. The provider test also originally reserved the only core for the paused model job. The revised fixture gives the independent work a second Station with a distinct approval and one advertised slot on each Station. The initial logs remain in `dist/superagent-2.0/evidence`. A comparison of both installed archives confirmed that the only changed files were the outage fixture and the 2.0 acceptance spec.
+
+The Windows browser opened the standalone Station, downloaded a Creator brief with `compileAgentPlan`, and reviewed and installed a typed program through the signed build. A fresh launch returned 35 on the held-out input, and the run record verified with zero model calls. The browser verified the layout at 720 pixels. The Windows install also completed the interactive product's underlying notebook and restore workflows through their unattended launch commands. Both receipts verified offline.
+
+The isolated upgrade from `1.4.0-preview.16` preserved its Station fingerprint, package approval, project, Passport, and unfinished mission ID. The mission settled under 2.0 and its signed output verified.
+
+## Mixed Windows and Ubuntu
+
+Windows hosted Home, the active Editor, and Lighthouse. Ubuntu 24.04.5 in the SuperAgent-Island VM hosted Library and Standby. Both used the same 2.0.0 package, with authenticated SSH forwards between their loopback endpoints. They shared a physical Windows host.
+
+Windows Editor stopped at the committed turn-2 checkpoint. Ubuntu Standby finished mission `ca12373e-0288-4bf4-96d5-2a3d0548819c` under Passport `40b5b865-fe4b-42ff-8cfc-fccfa288037d`. It reused the signed finding, saved one completed note at revision 2, and reopened it after a restart. The returning Windows Editor was fenced. The final package accepted the original receipt offline on both operating systems. The verifier also rejected an altered copy.
+
+This run stopped a Station service. A test with two independently powered devices remains outstanding.
+
+The sample brief, browser results, test logs, original receipts, and trust files are in `dist/superagent-2.0/evidence`. Follow the [Station guide](docs/workspace-install.md), [Creator guide](docs/creator.md), and [Kiroween restore quickstart](docs/judge-quickstart.md).
+
+## Kiro contribution provenance
+
+The extraction retains Kiro's durable application host and receipt checks from `a741169`, typed mission definitions from `24ab1fc`, bounded planner from `591b401`, and context relevance engine from `165f27b`. Their requirements and acceptance evidence remain under the root `.kiro`. Codex implemented the standalone interface and Creator build briefs and ran the 2.0 verification on the installed archive.
+
+## Kiroween handoff
+
+The primary Resurrection case is the [portable notebook mission](docs/kiroween-resurrection.md). It shows the agent's Passport before the Station stops, the committed application change, the standby resuming the same mission, and the verified result. Use the [SQLite restore drill](docs/judge-quickstart.md) to show a second workload with a narrower Visa, an older verified backup, and signed recovery instructions. Use the [Creator guide](docs/creator.md) to show how an author chooses the intelligence for another task.
+
+| Submission material | Local handoff |
+| --- | --- |
+| Functional test build | The standalone archive and checksum in `dist/superagent-2.0`, with the install guide and sample commands. |
+| Source and Kiro write-up | The `codex/superagent-2.0` branch, its root `.kiro` specifications, and the contribution commits above. |
+| Proof of execution | The output records and separate trust files under `dist/superagent-2.0/evidence`. |
+
+Devpost requires a public GitHub repository with a visible open-source license and root `.kiro`, a functional testing URL, a description and Kiro write-up, and a public YouTube demonstration under three minutes. The repository, license, public test-build URL, and final video are publication items. [Official Kiroween rules](https://kiroween.devpost.com/rules)
+
 # SuperAgent 1.0.0 release verification
 
 The release worktree is `kiro-v1-release` on `codex/superagent-1.0`, based on `037ff6a`. All pre-existing worktrees were preserved. The tested archive is `dist/superagent-station-1.0.0.tgz`, with 220 entries and SHA-256 `ad4bfccf18b8b52e86574aa6e348b08a824602ea0fec611b7ebd0bfe56a0b2fa`.
