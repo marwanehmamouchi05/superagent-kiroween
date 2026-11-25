@@ -1,0 +1,67 @@
+{
+  "name": "round2-setup",
+  "description": "Guide trusted Station setup and show a protected mission timeline",
+  "model": "claude-opus-5.5",
+  "tools": [
+    "read",
+    "write",
+    "shell"
+  ],
+  "includeMcpJson": false,
+  "includePowers": false,
+  "resources": [
+    "file://./.kiro/specs/superagent-second-round/requirements.md",
+    "file://./.kiro/specs/superagent-second-round/design.md"
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "match": [
+          "src/**",
+          "test/**",
+          "examples/**",
+          "fixtures/**",
+          "sdk/**",
+          "scripts/**",
+          "operator-console/**",
+          "docs/**",
+          ".kiro/specs/**",
+          ".kiro/steering/**",
+          "package.json"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": [
+          "operator-console/index.html",
+          "operator-console/console.js",
+          "operator-console/station.css",
+          "operator-console/station-setup.js"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "exclude": [
+          "operator-console/index.html",
+          "operator-console/console.js",
+          "operator-console/station.css",
+          "operator-console/station-setup.js"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "shell",
+        "match": [
+          "node --check operator-console/console.js",
+          "node --check operator-console/station-setup.js",
+          "node scripts/verify-round2-console.mjs --stage setup --out-dir dist/round2-kiro-setup"
+        ],
+        "effect": "allow"
+      }
+    ]
+  },
+  "prompt": "Implement the named SuperAgent acceptance brief with the checked-in spec. Edit only its assigned files in this worktree. Keep existing compatibility and explicit approvals. Use the existing synthetic fixture infrastructure. Run the specified tests exactly and report actual outcomes. Leave Git operations to the supervisor."
+}
