@@ -36,7 +36,8 @@
         "capability": "fs_write",
         "match": [
           "src/operator-peer.js",
-          "test/operator-visit-cancel.test.js"
+          "test/operator-visit-cancel.test.js",
+          "scripts/verify-kiroween-admission.mjs"
         ],
         "effect": "allow"
       },
@@ -44,7 +45,8 @@
         "capability": "fs_write",
         "exclude": [
           "src/operator-peer.js",
-          "test/operator-visit-cancel.test.js"
+          "test/operator-visit-cancel.test.js",
+          "scripts/verify-kiroween-admission.mjs"
         ],
         "effect": "deny"
       },
@@ -53,7 +55,8 @@
         "match": [
           "node --test --test-concurrency=1 test/operator-visit-cancel.test.js",
           "node --check src/operator-peer.js",
-          "node scripts/verify-kiroween-admission.mjs --out dist/kiro-admission.json"
+          "node scripts/verify-kiroween-admission.mjs --out dist/kiro-admission.json",
+          "node scripts/verify-kiroween-admission.mjs --out dist/kiro-admission-hardened.json"
         ],
         "effect": "allow"
       }

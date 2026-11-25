@@ -13,6 +13,38 @@ import { requestOperator } from '../src/operator-peer.js';
 import { advanceOperatorRun } from '../src/operator-run.js';
 import { openSlot } from '../src/operator-store.js';
 import { publicKeyFromWire } from '../src/station.js';
+import { readRecord } from '../src/travel.js';
+
+// Resolve the receiving slot from the Station-signed address registered under the
+// Visa's one-time receiver encryption key, then prove the slot holds this Visa.
+function receivingSlot(receiver, visa, folder) {
+  const recipient = keyFingerprint(publicKeyFromWire(visa.payload.receiverEncryptionKey, 'x25519'));
+  const address = readRecord(path.join(receiver.storage, 'addresses', recipient + '.json'));
+  assert.ok(receiver.identity.verifies(address), 'The receiving address record must carry the Station signature.');
+  assert.equal(address.payload.kind, 'visits');
+  const slot = openSlot(receiver, 'visits', address.payload.id, folder);
+  return { slotId: address.payload.id, slot };
+}
+
+function signedOffer(receiver, slot) {
+  assert.ok(slot.has('offer.json'), 'The receiving slot must hold its signed offer.');
+  return verifySignedRecord(slot.readEnvelope('offer.json', 'VISA', 'offer'), receiver.identity.publicKey);
+}
+
+function findingsFor(origin, permit) {
+  const { findings } = origin.requireCheckpoint(origin.loadPassport()).capability;
+  return findings.filter(({ payload }) => payload.permit === permit).length;
+}
+
+function senderSuspended(origin) {
+  try {
+    origin.executionGrant(origin.loadPassport());
+    return false;
+  } catch (error) {
+    if (error.code === 'DEPARTED') return true;
+    throw error;
+  }
+}
 
 const { values } = parseArgs({ options: {
   out: { type: 'string' }, refusal: { type: 'string' }, pin: { type: 'string' }, transfer: { type: 'string' },
@@ -84,33 +116,55 @@ async function exercise() {
     const origin = openSlot(owner, 'runs', rejected.id, rejected.folder);
     const { pending: { visa } } = origin.requireCheckpoint(origin.loadPassport()).capability;
     const permit = recordDigest(visa);
-    const slotId = recordDigest([visa.payload.capability, visa.payload.head]);
-    const reserved = openSlot(receiver, 'visits', slotId, folder);
+    const { slotId, slot: reserved } = receivingSlot(receiver, visa, folder);
+    const reservedOffer = signedOffer(receiver, reserved);
+    assert.equal(reservedOffer.type, 'offer');
+    assert.equal(recordDigest(reservedOffer.visa), permit);
     assert.equal(visa.payload.capability.missionId, rejected.id);
     assert.equal(visa.payload.senderPublicKey, owner.identity.publicKeyB64);
+    const findingsBefore = findingsFor(origin, permit);
+    assert.equal(findingsBefore, 0);
+    let revokedBeforeDelivery;
+    let suspendedBeforeDelivery;
     let rejection;
     await assert.rejects(departOverBridge(origin, {
       endpoint: archivePeer.endpoint, pin: receiver.pin, visaRecord: visa,
-      onPrepared: () => archiveAction('unpair', { pin: owner.pin }),
+      onPrepared: async () => {
+        await archiveAction('unpair', { pin: owner.pin });
+        revokedBeforeDelivery = !receiver.config().peers.some(({ pin }) => pin === owner.pin);
+        suspendedBeforeDelivery = Boolean(origin.departure());
+      },
     }), (error) => {
       rejection = error.signedRejection;
       return error.code === 'TRUST' && Boolean(rejection);
     });
+    assert.equal(revokedBeforeDelivery, true);
+    assert.equal(suspendedBeforeDelivery, true);
     const transferId = recordDigest(origin.departure().payload.sealed);
     const code = verifyRefusal(rejection, receiver.identity.publicKey, receiver.pin, transferId);
-    assert.equal(reserved.has('arrival.json'), false);
-    assert.equal(reserved.has('operator-stage.json'), false);
-    assert.throws(() => origin.executionGrant(origin.loadPassport()), { code: 'DEPARTED' });
+    const arrivalAfterRefusal = reserved.has('arrival.json') || reserved.has('operator-stage.json');
+    assert.equal(arrivalAfterRefusal, false);
+    assert.equal(signedOffer(receiver, reserved).type, 'offer');
+    const suspendedAfterRefusal = senderSuspended(origin);
+    assert.equal(suspendedAfterRefusal, true);
+    const findingsAfterRefusal = findingsFor(origin, permit);
+    assert.equal(findingsAfterRefusal, 0);
     assert.equal((await resolveBridgeVisit(origin, {})).status, 'pending');
 
     await pairOwner();
     await requestOperator(owner, archivePeer, 'cancel-visit', { visa });
+    const closedOffer = signedOffer(receiver, reserved);
+    assert.equal(closedOffer.type, 'closed-offer');
+    assert.equal(verifySignedRecord(closedOffer.closure, receiver.identity.publicKey).visaId, permit);
     const resolution = await resolveBridgeVisit(origin, {});
     assert.equal(resolution.status, 'reclaimed');
     assert.equal(resolution.missionId, rejected.id);
     assert.equal(resolution.agentId, rejected.agentId);
     assert.equal(resolution.visaId, permit);
-    assert.equal(reserved.has('arrival.json'), false);
+    const arrivalAfterReconcile = reserved.has('arrival.json') || reserved.has('operator-stage.json');
+    assert.equal(arrivalAfterReconcile, false);
+    const findingsAfterReconcile = findingsFor(origin, permit);
+    assert.equal(findingsAfterReconcile, 0);
     await archive.close();
     archive = undefined;
     const verified = verifyRun(allowedRecord, trust);
@@ -122,8 +176,12 @@ async function exercise() {
       authorized: { verified, visa: completed.visas[0], record: allowedRecord, trust },
       refused: { code, missionId: rejected.id, passport: rejected.agentId, permit, transferId,
         signer: receiver.pin, signerKey: receiver.identity.publicKeyB64, signedRejection: rejection,
-        approvedOwnerRevokedBeforeDelivery: true, arrivalCommitted: false,
-        sourceFencedUntilReconciled: true, resolution } };
+        approvedOwnerRevokedBeforeDelivery: revokedBeforeDelivery,
+        arrivalCommitted: arrivalAfterRefusal || arrivalAfterReconcile,
+        sourceFencedUntilReconciled: suspendedBeforeDelivery && suspendedAfterRefusal, resolution,
+        measurements: { slotId, offerBeforeDelivery: reservedOffer.type, offerAfterReconcile: closedOffer.type,
+          revokedBeforeDelivery, suspendedBeforeDelivery, suspendedAfterRefusal, arrivalAfterRefusal, arrivalAfterReconcile,
+          findingsBefore, findingsAfterRefusal, findingsAfterReconcile } } };
   } finally {
     await Promise.all([home?.close(), archive?.close()]);
     if (path.dirname(root) === parent && path.basename(root).startsWith('superagent-admission-check-')) {
