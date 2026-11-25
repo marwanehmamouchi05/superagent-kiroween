@@ -56,17 +56,10 @@
         "capability": "shell",
         "match": [
           "node --check operator-console/console.js",
-          "node --check operator-console/platform.js"
+          "node --check operator-console/platform.js",
+          "node scripts/verify-kiroween-console.mjs --out-dir dist/kiro-console-review"
         ],
         "effect": "allow"
-      },
-      {
-        "capability": "shell",
-        "exclude": [
-          "node --check operator-console/console.js",
-          "node --check operator-console/platform.js"
-        ],
-        "effect": "deny"
       }
     ]
   },

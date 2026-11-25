@@ -1,6 +1,6 @@
 {
   "name": "superagent-station",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Standalone Station, Creator, and SDK for portable SuperAgents with signed approvals and recovery",
   "type": "module",

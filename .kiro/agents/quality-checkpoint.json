@@ -53,14 +53,6 @@
           "node scripts/platform-demo.mjs --automatic --out-dir dist/kiro-checkpoint"
         ],
         "effect": "allow"
-      },
-      {
-        "capability": "shell",
-        "exclude": [
-          "node --check scripts/platform-demo.mjs",
-          "node scripts/platform-demo.mjs --automatic --out-dir dist/kiro-checkpoint"
-        ],
-        "effect": "deny"
       }
     ]
   },

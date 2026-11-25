@@ -55,14 +55,6 @@
           "node --check src/operator-peer.js"
         ],
         "effect": "allow"
-      },
-      {
-        "capability": "shell",
-        "exclude": [
-          "node --test --test-concurrency=1 test/operator-visit-cancel.test.js",
-          "node --check src/operator-peer.js"
-        ],
-        "effect": "deny"
       }
     ]
   },

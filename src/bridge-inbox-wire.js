@@ -196,7 +196,10 @@ export async function connectBridge(endpoint, receiverKey) {
     }
     if (payload.type === 'bridge-rejection') {
       const code = typeof payload.code === 'string' && CODE_RE.test(payload.code) ? payload.code : 'TRANSFER';
-      throw new StationError(code, 'the Bridge rejected the transfer');
+      const message = code === 'TRUST'
+        ? 'The destination rejected the transfer under its trust policy. Check the peer pairing and owner approval.'
+        : 'the Bridge rejected the transfer';
+      throw Object.assign(new StationError(code, message), { signedRejection: envelope });
     }
     const receiptType = direction === 'resolve' ? 'bridge-resolution' : 'bridge-receipt';
     if (

@@ -3,7 +3,7 @@
 SuperAgent uses Node.js 24 or later. The 2.0 archive contains the Station console, Creator, the headless Airport, Lighthouse, and the SDK. Its controller sandbox is bundled for offline installation.
 
 ```sh
-npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-release ./superagent-station-2.0.0.tgz
+npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-release ./superagent-station-2.0.1.tgz
 ```
 
 Use the launchers in `superagent-release/node_modules/.bin` or invoke the installed files with Node. PowerShell can invoke `superagent.cmd` and `superagent-airport.cmd` from that directory.

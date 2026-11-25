@@ -73,7 +73,8 @@ test('standalone console builds a custom agent, runs it model-free, and retains 
   assert.match(page, /id="creator-advice"/);
   assert.doesNotMatch(page, /conversation-composer/);
   assert.equal((await fetch(new URL('/conversation.js', link), { headers: { authorization } })).status, 404);
-  assert.equal((await fetch(new URL('/api/state', link), { headers: { authorization } }).then((value) => value.json())).release, '2.0.0');
+  const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal((await fetch(new URL('/api/state', link), { headers: { authorization } }).then((value) => value.json())).release, version);
   const advice = await request('creator-advise', { goal });
   assert.equal(advice.sdk, 'compileCreatorRecipe');
   assert.equal(calls, 0);

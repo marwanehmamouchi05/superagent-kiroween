@@ -37,6 +37,8 @@ for (const required of [
   'examples/project-notebook/app.mjs', 'examples/reference-library/library.mjs', 'docs/platform-sdk.md',
   'src/platform/durable-application-host.js', 'src/lighthouse-store.js', 'scripts/quorum-rehearsal.mjs',
   'docs/platform-1.0.md', 'docs/kiroween-resurrection.md', '.kiro/specs/superagent-1.0/requirements.md',
+  'scripts/verify-kiroween-admission.mjs', 'scripts/verify-kiroween-console.mjs', 'docs/kiroween-quality.md',
+  'test/operator-visit-cancel.test.js', '.kiro/specs/superagent-kiroween-quality/requirements.md',
   'docs/operator-guide.md', 'docs/judge-quickstart.md', 'docs/release-notes.md',
   '.kiro/specs/superagent-operator-release/requirements.md',
 ]) {

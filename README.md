@@ -2,6 +2,8 @@
 
 Start with the [standalone Station guide](docs/workspace-install.md). It covers installation, the Station console, Creator, a headless Airport, and pairing through the Bridge. The [Kiroween Resurrection quickstart](docs/kiroween-resurrection.md) uses this runtime.
 
+The [quality verification guide](docs/kiroween-quality.md) reproduces a hard-stop recovery, an Airport admission refusal, the database restore and the browser acceptance checks.
+
 The [goal planning guide](docs/goal-planning.md) covers signed action models, adaptive execution, and saved goal previews.
 
 A SuperAgent carries its approved executable controller, Passport, mission checkpoint, completed work, and signed custody history between Stations. The source saves its departure before releasing the capsule. The destination independently admits the capsule, then executes the transferred controller under its own Visa. A resident uses a separate standing Residence and Governor grant.

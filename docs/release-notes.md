@@ -1,4 +1,8 @@
-# SuperAgent 2.0.0
+# SuperAgent 2.0.1
+
+The Station guides an owner to Creator, an active mission, or a signed result. Mission history displays the change in authority, checkpoint progress and the approved Visa scope. The Airport closes a retried visit under its exact Visa. The notebook exercise records hard termination of the active process and verifies that the original draft receipt survives takeover. [Verification commands](kiroween-quality.md)
+
+## SuperAgent 2.0.0
 
 The standalone Station console includes Creator, agent packages and approvals, protected missions, saved work, project evidence, and trusted Stations. Creator exports task-specific build briefs for developers and models. The current runtime supplies bounded and hierarchical planning, reusable signed skills, typed programs, application recovery, and resource-aware batches. [Install and use the Station](workspace-install.md) · [Creator guide](creator.md)
 
