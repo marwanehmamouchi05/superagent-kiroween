@@ -1,4 +1,10 @@
-# SuperAgent 2.0.1
+# SuperAgent 2.0.2
+
+The Station console guides owners through pairing with an independently confirmed fingerprint, approving exact backup and library scopes, and configuring standby recovery. Activity shows the last recorded holder, intended destination, the signed chain of authority, and why a returning Station is fenced. Verify a saved record against the Station's pinned trust and download the signed record for offline review.
+
+Creator includes a structured typed recipe and examples. The portable agent launcher renders the fields of supported primitive input schemas and keeps the advanced JSON entry available. Existing Station state can be reopened with the same paths and fingerprints. [Upgrade and verification](kiroween-second-round.md)
+
+## SuperAgent 2.0.1
 
 The Station guides an owner to Creator, an active mission, or a signed result. Mission history displays the change in authority, checkpoint progress and the approved Visa scope. The Airport closes a retried visit under its exact Visa. The notebook exercise records hard termination of the active process and verifies that the original draft receipt survives takeover. [Verification commands](kiroween-quality.md)
 

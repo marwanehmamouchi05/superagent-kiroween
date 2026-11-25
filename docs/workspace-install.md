@@ -3,7 +3,7 @@
 SuperAgent uses Node.js 24 or later. The 2.0 archive contains the Station console, Creator, the headless Airport, Lighthouse, and the SDK. Its controller sandbox is bundled for offline installation.
 
 ```sh
-npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-release ./superagent-station-2.0.1.tgz
+npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-release ./superagent-station-2.0.2.tgz
 ```
 
 Use the launchers in `superagent-release/node_modules/.bin` or invoke the installed files with Node. PowerShell can invoke `superagent.cmd` and `superagent-airport.cmd` from that directory.
@@ -16,6 +16,8 @@ superagent serve --state-dir /absolute/private/station-state --port 0
 ```
 
 Open the private console link from `operator-link.txt` inside the state directory. The console listens on loopback. Keep the link private. The Station process runs missions independently of the browser tab. Its state directory should live outside source checkouts and outside folders approved for agent access.
+
+Open **Stations** to download your identity file, import peers, and confirm their fingerprints through a separate channel. Approve the catalog, archive, and library scopes on the Stations that host their data. Pair the Lighthouse and standby first, authorize the owner on the standby, then select both in the origin Station’s recovery policy. [Guided restore verification](kiroween-second-round.md)
 
 **Overview** shows Station identity, capacity, peers, and active missions. Use **Creator** to generate a build brief from a goal. Use **Projects** to record decisions and retrieve current evidence. From **Activity**, save the permitted fields from a verified signed finding to its project.
 
