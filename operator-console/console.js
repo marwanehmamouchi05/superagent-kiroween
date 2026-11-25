@@ -321,6 +321,161 @@ function renderRun(run) {
   signedDetails('visas', run.visas ?? [], (visa) => visaDetails(visa, run));
   const records = signedDetails('findings', run.findings ?? [], findingDetails);
   if (!records) element('findings').append(text('p', 'Findings appear after an approved visit returns.', 'muted'));
+  renderOutcome(run);
+}
+
+const verifications = new Map();
+const verifyKey = (run) => [run.id, run.state, run.findings?.length ?? 0, run.custody?.length ?? 0, run.downloadable].join(':');
+const settledStates = ['verified', 'completed', 'unverified', 'cancelled'];
+
+function stationOf(run, wire) {
+  const pin = run.visaStations?.[wire];
+  return pin ? label(pin) : 'an unpaired Station';
+}
+
+// Plain wording for recorded attempt statuses. Codes stay in expandable details.
+const attemptText = {
+  offline: 'Station was offline', declined: 'Station declined', returned: 'Returned a signed finding',
+  'no-finding': 'Returned without a finding', reclaimed: 'Visit closed and reclaimed', superseded: 'Superseded after recovery',
+};
+const outcomeText = { verified: 'Verified restore', completed: 'Completed', unverified: 'Finished without a verified result', cancelled: 'Cancelled' };
+const stepText = { complete: 'Completed', skipped: 'Skipped', running: 'Running', pending: 'Not started', blocked: 'Blocked', cancelled: 'Cancelled' };
+
+function details(summary, value) {
+  const pane = document.createElement('details');
+  pane.append(text('summary', summary), text('pre', typeof value === 'string' ? value : JSON.stringify(value, null, 2)));
+  return pane;
+}
+
+// Name a custody recipient from fields in the record: Visa receivers, then the Passport's standby.
+function custodyTarget(run, wire) {
+  if (run.visaStations?.[wire]) return label(run.visaStations[wire]);
+  if (wire && wire === run.passport?.payload?.recovery?.standby?.payload?.receiver) return 'the approved standby Station';
+  return 'a Station named only by key in this record';
+}
+
+// Custody hops carry an index but no time, so they are listed in signed order without times.
+function custodyEvents(run) {
+  return (run.custody ?? []).map(({ payload }) => payload?.type === 'custody-recovery'
+    ? 'Hop ' + payload.index + ': the Lighthouse moved authority to ' + custodyTarget(run, payload.to) + ' (authority epoch ' + payload.epoch + ')'
+    : 'Hop ' + payload?.index + ': signed handoff to ' + custodyTarget(run, payload?.to));
+}
+
+function timedEvents(run) {
+  const events = [];
+  if (run.createdAt) events.push([run.createdAt, 'Mission queued on ' + snapshot.identity.label]);
+  if (run.stage?.committedAt) events.push([run.stage.committedAt, 'Destination saved its checkpoint']);
+  for (const { payload } of run.findings ?? []) {
+    events.push([payload.completedAt, 'Signed finding completed by ' + stationOf(run, payload.station)]);
+  }
+  return events.filter(([time]) => Number.isFinite(Date.parse(time))).sort(([a], [b]) => Date.parse(a) - Date.parse(b));
+}
+
+function timelineGroup(title, items, note) {
+  const group = text('li', '', 'timeline-group');
+  group.append(text('strong', title));
+  if (note) group.append(text('p', note, 'muted'));
+  const list = document.createElement('ol');
+  list.append(...items.map((item) => item instanceof Node ? item : text('li', item)));
+  group.append(list);
+  return group;
+}
+
+function renderTimeline(run) {
+  const groups = [];
+  const timed = timedEvents(run);
+  if (timed.length) {
+    groups.push(timelineGroup('Timed events', timed.map(([time, copy]) => {
+      const row = text('li', '');
+      const stamp = text('time', when(time));
+      stamp.dateTime = time;
+      row.append(stamp, text('span', ' · ' + copy));
+      return row;
+    }), 'Ordered by the times saved in signed records.'));
+  }
+  const custody = custodyEvents(run);
+  if (custody.length) groups.push(timelineGroup('Authority chain', custody, 'Signed hop order. Hops carry no time.'));
+  const attempts = (run.attempts ?? []).map((step) => {
+    const row = text('li', [step.step, label(step.pin) + ' for ' + step.target, attemptText[step.status] ?? 'Recorded'].filter(Boolean).join(' · '));
+    row.append(details('Recorded code', step.code));
+    return row;
+  });
+  if (run.pending) attempts.push(text('li', 'Current Visa: ' + label(run.pending.pin) + ' for ' + run.pending.target + ' (not yet settled)'));
+  if (attempts.length) groups.push(timelineGroup('Visit attempts', attempts, 'Recorded order. Attempts carry no time.'));
+  const routes = (run.platform?.routes ?? []).map(({ payload }) =>
+    [payload.event, payload.detail?.target ? label(payload.detail.target) : ''].filter(Boolean).join(' · '));
+  if (routes.length) groups.push(timelineGroup('Agent route', routes, 'Recorded order.'));
+  element('run-timeline').replaceChildren(...groups);
+  if (!groups.length) element('run-timeline').append(text('li', 'No events recorded yet.', 'muted'));
+}
+
+function verifiedFacts(result) {
+  const recoveries = Number.isInteger(result.recoveryHops) ? result.recoveryHops : 0;
+  const rows = [
+    ['Mission', result.missionId ?? result.id],
+    ['Passport', result.agentId],
+    ['Result', outcomeText[result.outcome] ?? 'Recorded outcome'],
+    ['Lighthouse recoveries', recoveries === 0 ? 'None' : recoveries === 1 ? 'Once' : recoveries + ' times'],
+    ['Authority attestation', result.attested ? 'Lighthouse attestation included' : 'No Lighthouse attestation'],
+  ];
+  if (result.kind === 'agent') {
+    rows.push(['Operation', result.operation], ['Committed turns', String(result.turns ?? 0)]);
+  } else if (Array.isArray(result.steps)) {
+    rows.push(['Permitted steps', result.steps.map(({ id, state }) => id + ': ' + (stepText[state] ?? 'Recorded')).join(' · ') || 'None']);
+  }
+  const facts = document.createElement('dl');
+  for (const [key, value] of rows) facts.append(text('dt', key), text('dd', value ?? '—'));
+  return facts;
+}
+
+function renderOutcome(run) {
+  renderTimeline(run);
+  const done = run.steps?.filter(({ state }) => ['complete', 'skipped'].includes(state)) ?? [];
+  const last = run.attempts?.at(-1);
+  const rows = [
+    ['Result', run.cancellation ? 'Cancellation requested' : stageText[run.state] ?? 'Recorded'],
+    ['Last recorded holder', run.holder ? label(run.holder) : 'No signed custody recorded'],
+    ['Intended destination', run.pending ? label(run.pending.pin) + ' for ' + run.pending.target + ' (Visa active)'
+      : last ? label(last.pin) + ' for ' + last.target + ' · ' + (attemptText[last.status] ?? 'Recorded') : 'None recorded'],
+    ['Completed steps', run.platform ? run.platform.turn + (run.platform.turn === 1 ? ' committed turn' : ' committed turns')
+      : run.steps?.length ? done.map(({ id }) => id).join(', ') || 'None yet' : (run.findings?.length ?? 0) + ' signed findings'],
+  ];
+  if (run.error) {
+    rows.push(['Recoverable failure', run.error.message + (run.state === 'paused' && !run.damaged ? ' Retry is available.' : '')]);
+  }
+  const check = verifications.get(run.id);
+  if (check && check.key !== verifyKey(run)) verifications.delete(run.id);
+  const current = verifications.get(run.id);
+  rows.push(['Signature check', current?.status === 'verified' ? 'Verified against this Station\'s pinned identities'
+    : current?.status === 'pending' ? 'Checking' : current ? 'Not verified' : 'Not checked in this console']);
+  element('run-outcome').replaceChildren(...rows.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
+  const control = element('verify-mission-result');
+  control.hidden = !run.downloadable;
+  control.disabled = current?.status === 'pending';
+  const region = element('verify-mission-status');
+  const machine = [];
+  if (run.error) machine.push(details('Recorded failure code', run.error.code));
+  if (!current) return region.replaceChildren(...machine);
+  if (current.status === 'pending') return region.replaceChildren(text('p', 'Checking the signed run record.'));
+  if (current.status !== 'verified') {
+    return region.replaceChildren(text('p', 'Not verified. ' + (current.message || 'The signature did not validate against a pinned identity.'), 'failure'), ...machine);
+  }
+  region.replaceChildren(text('p', 'Signature verified', 'verified-badge'), verifiedFacts(current.result),
+    details('Verification facts (machine values)', current.result), ...machine);
+}
+
+async function verifyMission() {
+  const run = currentRun();
+  if (!run?.downloadable) return;
+  const key = verifyKey(run);
+  verifications.set(run.id, { key, status: 'pending' });
+  renderOutcome(run);
+  const result = await action('verify-result', { id: run.id }, { quiet: true });
+  const message = result ? 'The Station did not confirm the signed record.' : element('notice').textContent;
+  const passed = result?.verified === true;
+  verifications.set(run.id, passed ? { key, status: 'verified', result } : { key, status: 'failed', message, result });
+  const shown = currentRun();
+  if (shown) renderOutcome(shown);
 }
 
 function render(state) {
@@ -402,14 +557,28 @@ function renderState(state) {
   });
   if (!state.runs.length) element('runs').append(text('p', 'Launch a mission to begin a run history.', 'muted'));
   renderRun(currentRun());
+  updateSetup(state);
   renderLiveWork(state);
   setList('visits', state.visits, (visit) => {
     const card = document.createElement('article');
     card.className = 'visit';
-    card.append(text('strong', visit.capability.id + ' · ' + visit.state),
-      text('p', 'Mission ' + visit.capability.missionId, 'muted'));
-    if (visit.stage) card.append(text('p', 'Checkpoint saved at ' + visit.stage.committedAt));
-    if (visit.error) card.append(text('p', visit.error.code, 'failure'));
+    const fenced = visit.state === 'fenced';
+    const visitState = { fenced: 'Fenced', returned: 'Returned', checkpointed: 'Checkpoint saved', reserved: 'Reserved' }[visit.state] ?? 'Recorded';
+    card.dataset.state = visit.state;
+    const badge = text('span', visitState, 'visit-status');
+    badge.setAttribute('role', 'status');
+    badge.setAttribute('aria-label', 'Visit status: ' + visitState);
+    const heading = text('strong', visit.capability.id + ' · ');
+    heading.append(badge);
+    card.append(heading, text('p', 'Mission ' + visit.capability.missionId, 'muted'));
+    if (visit.stage) card.append(text('p', 'Checkpoint saved at ' + when(visit.stage.committedAt)));
+    if (fenced) {
+      card.append(text('p', 'The Lighthouse moved authority for this mission to another Station' +
+        (visit.error?.at ? ' (recorded ' + when(visit.error.at) + ')' : '') +
+        '. This Station is retired from the visit and cannot continue it.', 'visit-fenced'));
+    } else if (visit.error) {
+      card.append(text('p', visit.error.message ?? 'The visit stopped with a recorded error.', 'failure'), details('Recorded error code', visit.error.code));
+    }
     if (visit.retirement) {
       const receipt = document.createElement('details');
       receipt.append(text('summary', 'Signed retirement'), text('pre', JSON.stringify(visit.retirement, null, 2)));
@@ -490,6 +659,7 @@ element('overview-next-action').addEventListener('click', () => {
     document.querySelector(`[data-page="${nextStep.view}"] h2`)?.focus();
   }
 });
+element('verify-mission-result').addEventListener('click', () => { void verifyMission(); });
 element('download-record').addEventListener('click', async () => {
   const run = currentRun();
   if (!run?.downloadable) return;
@@ -579,6 +749,12 @@ modelSettings.addEventListener('submit', async (event) => {
   if (await action(remember ? 'model-save' : 'model-connect', connection)) element('model-settings').close();
 });
 showModelFields();
+// Load guided setup separately so the advanced console keeps working if it is unavailable.
+let updateSetup = () => {};
+import('./station-setup.js').then(({ wireStationSetup }) => {
+  updateSetup = wireStationSetup({ action, text });
+  if (snapshot) updateSetup(snapshot);
+}).catch(() => { element('guided-setup-unavailable').hidden = false; });
 let pollTimer;
 let pollEpoch = 0;
 async function poll() {

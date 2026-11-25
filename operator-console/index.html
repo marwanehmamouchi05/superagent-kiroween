@@ -478,8 +478,104 @@
         </section>
       </section>
       <section class="page page-columns" data-page="airport" hidden>
+        <section class="panel guided-setup" id="guided-setup" aria-labelledby="guided-setup-title">
+          <h2 id="guided-setup-title">Guided Station setup</h2>
+          <p class="muted">Pair a Station, grant narrow access, then choose how protected missions recover. The Station checks every step again.</p>
+          <ol class="guided-progress" aria-label="Setup progress">
+            <li id="guided-step-pair" data-done="false">Pair a Station <span class="guided-state">To do</span></li>
+            <li id="guided-step-approval" data-done="false">Approve a capability <span class="guided-state">To do</span></li>
+            <li id="guided-step-standby" data-done="false">Trust a standby owner <span class="guided-state">To do</span></li>
+            <li id="guided-step-recovery" data-done="false">Choose standby and Lighthouse <span class="guided-state">To do</span></li>
+          </ol>
+          <p id="guided-setup-unavailable" class="failure" role="status" hidden>Guided setup could not load. Use the advanced forms.</p>
+
+          <section class="guided-step" aria-labelledby="guided-identity-title">
+            <h3 id="guided-identity-title">1. Share this Station's identity</h3>
+            <dl class="guided-facts">
+              <dt>Station name</dt><dd id="guided-identity-name">—</dd>
+              <dt>Fingerprint</dt><dd id="guided-identity-pin" class="fingerprint">—</dd>
+              <dt>Bridge endpoint</dt><dd id="guided-identity-endpoint">—</dd>
+            </dl>
+            <p class="muted">Send the file to the peer owner. Read the fingerprint to them by phone or in person so they can confirm it independently.</p>
+            <button type="button" id="guided-identity-download" class="secondary">Download identity file</button>
+            <p id="guided-identity-status" class="guided-status" role="status" aria-live="polite"></p>
+          </section>
+
+          <section class="guided-step" aria-labelledby="guided-pair-title">
+            <h3 id="guided-pair-title">2. Pair a peer Station</h3>
+            <form id="guided-pair" class="stack" novalidate>
+              <label>Peer identity file<input id="guided-peer-file" name="peerFile" type="file" accept=".json,application/json" required></label>
+              <dl id="guided-peer-preview" class="guided-facts" aria-label="Identity file contents" hidden></dl>
+              <label>Fingerprint confirmed with the peer owner<input id="guided-peer-pin" name="pin" maxlength="100" autocomplete="off" spellcheck="false" required aria-describedby="guided-peer-pin-help"></label>
+              <p id="guided-peer-pin-help" class="muted">Type the value the owner reads to you. Do not copy it from the file.</p>
+              <button type="submit" id="guided-pair-submit">Pair Station</button>
+              <p id="guided-pair-status" class="guided-status" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+
+          <section class="guided-step" aria-labelledby="guided-approval-title">
+            <h3 id="guided-approval-title">3. Approve narrow access</h3>
+            <form id="guided-approval" class="stack" novalidate>
+              <label>Capability<select name="id">
+                <option value="library.search.v1">Library · search an approved folder</option>
+                <option value="backup.catalog.v1">Catalog · list ranked backup copies</option>
+                <option value="backup.restore.sqlite.v1">Archive · verify a SQLite restore</option>
+              </select></label>
+              <label>Approved folder (absolute path)<input name="folder" maxlength="1024" autocomplete="off" spellcheck="false" required></label>
+              <fieldset><legend>Owners allowed to use it</legend><div id="guided-owners" class="guided-checks"></div></fieldset>
+              <fieldset data-capability="library.search.v1" class="guided-capability"><legend>Library</legend>
+                <p class="muted">Owners may search text files inside the approved folder only.</p>
+              </fieldset>
+              <fieldset data-capability="backup.catalog.v1" class="guided-capability" hidden disabled><legend>Catalog</legend>
+                <label>Project ID<input name="project" maxlength="64" autocomplete="off"></label>
+                <p class="muted">List copies from most to least preferred.</p>
+                <div id="guided-catalog-backups" class="guided-rows"></div>
+                <button type="button" id="guided-add-backup" class="secondary" data-add>Add ranked copy</button>
+              </fieldset>
+              <fieldset data-capability="backup.restore.sqlite.v1" class="guided-capability" hidden disabled><legend>Archive</legend>
+                <label>Project ID<input name="project" maxlength="64" autocomplete="off"></label>
+                <div id="guided-archive-files" class="guided-rows"></div>
+                <button type="button" id="guided-add-archive" class="secondary" data-add>Add archive file</button>
+                <label>Private staging folder (absolute path inside the approved folder)<input name="staging" maxlength="1024" autocomplete="off" spellcheck="false"></label>
+                <fieldset><legend>Catalog Stations</legend><div id="guided-catalogs" class="guided-checks"></div></fieldset>
+                <div class="form-row">
+                  <label>Probe ID<input name="probeId" maxlength="64" autocomplete="off"></label>
+                  <label>Expected probe value<input name="probeValue" maxlength="96" autocomplete="off"></label>
+                </div>
+                <label>Report scope<select name="report"><option value="checks">Checks only</option><option value="record">Checks and probe record</option></select></label>
+              </fieldset>
+              <p id="guided-approval-scope" class="guided-scope" aria-live="polite"></p>
+              <button type="submit">Save approval</button>
+              <p id="guided-approval-status" class="guided-status" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+
+          <section class="guided-step" aria-labelledby="guided-standby-title">
+            <h3 id="guided-standby-title">4. Act as standby for a paired owner</h3>
+            <form id="guided-standby-allow" class="stack" novalidate>
+              <label>Paired owner<select name="owner" required><option value="">Choose a paired owner</option></select></label>
+              <button type="submit" class="secondary">Trust owner for standby</button>
+              <p id="guided-standby-status" class="guided-status" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+
+          <section class="guided-step" aria-labelledby="guided-recovery-title">
+            <h3 id="guided-recovery-title">5. Protect missions from this Station</h3>
+            <p id="guided-recovery-current" class="muted"></p>
+            <form id="guided-recovery" class="stack" novalidate>
+              <div class="form-row">
+                <label>Standby Station<select name="standby" required><option value="">Choose a standby Station</option></select></label>
+                <label>Lighthouse Station<select name="lighthouse" required><option value="">Choose a Lighthouse Station</option></select></label>
+              </div>
+              <label>Lease in seconds<input name="leaseSeconds" type="number" min="2" max="120" step="1" value="30" required></label>
+              <button type="submit" class="secondary">Save recovery policy</button>
+              <p id="guided-recovery-status" class="guided-status" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+        </section>
         <section class="panel" aria-labelledby="setup-title">
           <h2 id="setup-title">Station setup</h2>
+          <p class="muted">Advanced JSON forms.</p>
           <details>
             <summary>Identity and paired peers</summary>
             <pre id="identity"></pre>
@@ -522,6 +618,14 @@
             <dl id="run-story" class="mission-story" aria-label="Mission status"></dl>
             <dl id="run-facts"></dl>
             <p id="run-error"></p>
+            <section class="mission-outcome" aria-labelledby="run-outcome-title">
+              <h3 id="run-outcome-title">Outcome</h3>
+              <dl id="run-outcome"></dl>
+              <button id="verify-mission-result" type="button" class="secondary" hidden>Verify signed result</button>
+              <div id="verify-mission-status" class="verification-status" role="status" aria-live="polite"></div>
+            </section>
+            <h3>Timeline</h3>
+            <ol id="run-timeline" class="items mission-timeline"></ol>
             <div class="actions">
               <button id="retry" type="button" class="secondary">Retry paused run</button>
               <button id="cancel" type="button" class="secondary">Cancel run</button>
