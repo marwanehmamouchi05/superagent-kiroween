@@ -1,0 +1,3 @@
+# Round 2 durable LangGraph baseline. Install into the venv named by SUPERAGENT_BENCH_PYTHON.
+langgraph==1.0.10
+langgraph-checkpoint-sqlite==3.0.3
