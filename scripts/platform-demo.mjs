@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -37,13 +37,32 @@ function processFor(file, args) {
   let exited;
   createInterface({ input: proc.stdout }).on('line', (line) => lines.push(line));
   proc.stderr.on('data', (part) => { errors = (errors + part).slice(-3000); });
-  const closed = once(proc, 'exit').then(([code, signal]) => { exited = { code, signal }; return exited; });
+  const closed = once(proc, 'exit').then(([code, signal]) => {
+    exited = { code, signal, at: new Date().toISOString() };
+    return exited;
+  });
   return {
     ready: (match) => waitFor(() => {
       if (exited) throw new Error('Station exited at startup. ' + errors);
       return lines.find(match);
     }, 'the Station listener', 12),
     async stop() { if (!exited) proc.kill(); return closed; },
+    // Non-graceful termination: SIGKILL on POSIX, TerminateProcess on Windows.
+    // Waits for the actual exit event and reports what Node observed.
+    async kill(seconds = 15) {
+      if (exited) throw new Error('The child process had already exited.');
+      const pid = proc.pid;
+      const requestedAt = new Date().toISOString();
+      const started = performance.now();
+      const delivered = proc.kill('SIGKILL');
+      const timer = new AbortController();
+      const observed = await Promise.race([closed, delay(seconds * 1000, null, { signal: timer.signal }).catch(() => null)]);
+      timer.abort();
+      if (!observed) throw new Error('The child process did not exit after SIGKILL.');
+      return { requested: { signal: 'SIGKILL', method: 'ChildProcess.kill', pid, requestedAt, delivered },
+        observed: { code: observed.code, signal: observed.signal, exitedAt: observed.at,
+          waitedMs: Math.round(performance.now() - started) } };
+    },
   };
 }
 
@@ -155,6 +174,7 @@ export async function runPlatformDemo({ output = console.log, pause, directory, 
     output(`Mission ${run.id} · Passport ${run.agentId}`);
     let checkpoint = null;
     let fenced = null;
+    let crash = null;
     if (outage) {
       checkpoint = await waitFor(() => {
         const view = sample.find(sample.home, run.id);
@@ -166,15 +186,31 @@ export async function runPlatformDemo({ output = console.log, pause, directory, 
       const before = await sample.appState(sample.editor);
       assert.equal(before.notebook.data.notes[0].status, 'draft');
       assert.equal(before.notebook.revision, 1);
+      assert.equal(before.notebook.receipts.length, 1);
+      const draftReceipt = structuredClone(before.notebook.receipts[0]);
+      assert.equal(draftReceipt.command, 'start-note');
+      assert.equal(draftReceipt.actor.agentId, run.agentId);
+      const holderView = sample.find(sample.home, run.id);
       output('Editor saved a native draft and signed worker finding at ' + checkpoint.stage.committedAt + '.');
       await pause?.('Press Enter to stop the active Editor. ');
-      await sample.editor.process.stop();
+      const termination = await sample.editor.process.kill();
+      assert.equal(termination.requested.delivered, true, 'SIGKILL was not delivered to the Editor.');
+      const { code, signal } = termination.observed;
+      assert.ok(signal === 'SIGKILL' || (process.platform === 'win32' && signal === null && Number.isInteger(code) && code !== 0),
+        `The Editor did not exit from SIGKILL (code ${code}, signal ${signal}).`);
+      assert.equal(holderView?.holder, sample.editor.peer.pin, 'The Editor was not the active holder at termination.');
+      output(`Editor process ${termination.requested.pid} terminated (code ${termination.observed.code}, signal ${termination.observed.signal}).`);
+      crash = { requested: termination.requested, observed: termination.observed, platform: process.platform,
+        missionId: run.id, agentId: run.agentId, visitId: checkpoint.id, committedStage: checkpoint.stage,
+        holderAtTermination: holderView.holder, notebookRevision: before.notebook.revision,
+        draftReceipt, draftNote: structuredClone(before.notebook.data.notes[0]) };
       const takeover = await waitFor(() => {
         const view = sample.find(sample.standby, run.id);
         if (view?.state === 'paused') throw new Error(view.error.code + ' ' + view.error.message);
         return view?.recovered && view;
       }, 'Lighthouse takeover');
       assert.ok(takeover);
+      assert.equal(takeover.agentId, run.agentId);
       await sample.restart(sample.editor);
       fenced = await waitFor(() => sample.visits(sample.editor).find(({ id, state }) => id === checkpoint.id && state === 'fenced'), 'the former holder to be fenced');
       output('Standby took custody. The restarted Editor was fenced.');
@@ -194,9 +230,32 @@ export async function runPlatformDemo({ output = console.log, pause, directory, 
     assert.equal(reopened.notebook.data.notes.length, 1);
     assert.equal(reopened.notebook.data.notes[0].status, 'ready');
     assert.equal(reopened.notebook.receipts[0].actor.agentId, run.agentId);
+    const receipts = reopened.notebook.receipts;
+    assert.equal(receipts.length, 2);
+    assert.deepEqual(receipts.map(({ command }) => command), ['start-note', 'save-note']);
+    assert.equal(new Set(receipts.map(({ key }) => key)).size, 2);
+    assert.deepEqual(reopened.notebook.events.map(({ revision }) => revision), [1, 2]);
+    assert.ok(receipts.every(({ actor }) => actor.agentId === run.agentId));
+    assert.equal(verified.missionId, run.id);
+    assert.equal(verified.metrics.modelCalls, 0);
+    assert.equal(record.payload.run.journal.filter(({ work }) => work).length, 1);
+    if (crash) {
+      assert.deepEqual(receipts[0], crash.draftReceipt);
+      assert.equal(fenced.id, crash.visitId);
+    }
     const traffic = await Promise.all(sample.nodes.map(async (node) => ({ label: node.peer.label, ...((await sample.appState(node)).metrics) })));
     const evidence = { platform: process.platform, node: process.version, topology: [...sample.nodes.map(({ peer }) => peer), sample.lighthouse],
       verified, checkpoint, fenced, elapsedMs: Math.round(performance.now() - start), traffic, reopenedProjectRevision: reopened.notebook.revision };
+    const runText = JSON.stringify(record, null, 2) + '\n';
+    evidence.nativeReceipts = { host: projectHost.peer.label, revision: reopened.notebook.revision,
+      receipts: receipts.map(({ key, command, inputDigest }) => ({ key, command, inputDigest })),
+      readyNotes: reopened.notebook.data.notes.filter(({ status }) => status === 'ready').length,
+      workerFindings: record.payload.run.journal.filter(({ work }) => work).length, modelCalls: verified.metrics.modelCalls };
+    if (crash) {
+      evidence.termination = { ...crash, draftReceiptPreserved: true, recoveredBy: sample.standby.peer.label,
+        fencedVisit: fenced.id, fencedState: fenced.state,
+        runRecord: { file: `run-${run.id}.json`, sha256: createHash('sha256').update(runText).digest('hex') } };
+    }
     if (outage) {
       await sample.restart(projectHost);
       const afterRestart = await sample.appState(projectHost);
@@ -206,7 +265,7 @@ export async function runPlatformDemo({ output = console.log, pause, directory, 
     }
     if (directory) {
       fs.mkdirSync(directory, { recursive: true });
-      fs.writeFileSync(path.join(directory, `run-${run.id}.json`), JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
+      fs.writeFileSync(path.join(directory, `run-${run.id}.json`), runText, { mode: 0o600 });
       fs.writeFileSync(path.join(directory, `trust-${run.id}.json`), JSON.stringify(sample.trust, null, 2) + '\n', { mode: 0o600 });
       fs.writeFileSync(path.join(directory, `evidence-${run.id}.json`), JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
       fs.copyFileSync(sample.agent.file, path.join(directory, 'notebook-agent.json'));
