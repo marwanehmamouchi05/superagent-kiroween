@@ -13,6 +13,7 @@ import { STEP_OUTPUTS } from './mission-definition.js';
 import { listMissionPlans } from './mission-plans.js';
 import { assistantProcedure, findAssistant, procedure } from './operator-procedures.js';
 import { advanceCapabilityVisit, handleOperatorExchange, receiveOperatorCapsule } from './operator-peer.js';
+import { verifyMissionRecord } from './run-record.js';
 import { advanceOperatorRun, operatorHistory, operatorVisits, previewOperatorPlan, readOperatorRunRecord } from './operator-run.js';
 import {
   airportStatus, configureOperator, dueRuns, editOperator, openOperator, openSlot, peerRecord, queueAssistantRun, queueRun, readSlot, saveSlot, slotIds, slotPath,
@@ -88,6 +89,7 @@ export async function operatorAction(root, action, data = {}, options = {}) {
   }
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
   if (action === 'goal-preview') return previewAgentGoal(root, data);
+  if (action === 'verify-result') return verifyLocalResult(openOperator(root), data);
   if (action === 'procedure-preview') {
     const op = openOperator(root);
     return previewProcedure(op, procedure(op.config(), data.id, data.revision));
@@ -115,6 +117,34 @@ export async function operatorAction(root, action, data = {}, options = {}) {
     if (station.has('operator-error.json')) fs.unlinkSync(station.file('operator-error.json'));
     return { id, status: action === 'cancel' ? 'cancellation-requested' : 'queued' };
   }, { waitMs: 2500 });
+}
+
+// Trust comes only from this Station's signed profile: its own key, paired Stations, and the configured Lighthouse.
+export function localResultTrust(op) {
+  const { peers, recovery } = op.config();
+  const lighthouse = recovery?.lighthouse;
+  return {
+    stations: [...new Set([op.pin, ...peers.map(({ pin }) => pin).filter((pin) => pin !== lighthouse)])],
+    lighthouses: lighthouse && peers.some(({ pin }) => pin === lighthouse) ? [lighthouse] : [],
+  };
+}
+
+export function verifyLocalResult(op, data) {
+  if (!keysAre(data, ['id']) || typeof data.id !== 'string') {
+    throw new StationError('TRUST', 'Verify a saved run by ID only. This Station uses its own pinned identities.');
+  }
+  const record = readOperatorRunRecord(op, data.id);
+  const checked = verifyMissionRecord(record, localResultTrust(op));
+  if (checked?.verified !== true) throw new StationError('RUN_RECORD', 'The signed record did not verify.');
+  const run = record.payload.run;
+  const summary = { verified: true, id: data.id, missionId: checked.missionId, agentId: checked.agentId, outcome: checked.outcome,
+    recoveryHops: checked.recoveryHops, attested: record.payload.authority !== null };
+  if (record.payload.type === 'operator-platform-run') {
+    return { ...summary, kind: 'agent', package: checked.package, operation: run.request.operation, turns: checked.turns,
+      output: run.result?.output ?? null };
+  }
+  return { ...summary, kind: 'plan', planId: checked.planId, revision: checked.revision, findings: checked.findings,
+    steps: run.decisions.map(({ id, state, outputs }) => ({ id, state, outputs })) };
 }
 
 export async function previewAgentGoal(root, { text, candidates } = {}, { model, budget } = {}) {
@@ -218,7 +248,7 @@ const consoleFiles = new Map([
   ['/', ['index.html', 'text/html']],
   ...['console', 'station'].map((name) => ['/' + name + '.css', [name + '.css', 'text/css']]),
   ...['console', 'mission-builder', 'platform', 'station-tools', 'batch', 'creator', 'automation',
-    'connections', 'kiro-workbench', 'library', 'shell'].map((name) => ['/' + name + '.js', [name + '.js', 'text/javascript']]),
+    'connections', 'kiro-workbench', 'library', 'shell', 'station-setup'].map((name) => ['/' + name + '.js', [name + '.js', 'text/javascript']]),
 ]);
 const releaseVersion = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 

@@ -54,21 +54,66 @@ export function wireCreator({ action, button, report, text, onInstall }) {
     }
   });
 
-  el('creator-example').addEventListener('click', () => {
-    const integer = { type: 'integer', min: 0, max: 1000 };
-    const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
+  const integer = { type: 'integer', min: 0, max: 1000 };
+  const totalSchema = { type: 'integer', min: 0, max: 1000000 };
+  const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
+  function useShiftHours(cases) {
     const fields = {
       goal: 'Calculate total hours for a schedule from days and hours per day.',
       id: 'shift-hours', title: 'Shift Hours', kind: 'program', profile: 'quickjs-program-v1', model: '', skill: '',
       recipe: JSON.stringify({ kind: 'program', source: 'function compute({days, hours}) { return {total: days * hours}; }',
         input: object({ days: integer, hours: integer }),
-        output: object({ total: { type: 'integer', min: 0, max: 1000000 } }) }, null, 2),
-      cases: JSON.stringify([{ input: { days: 3, hours: 8 }, expected: { total: 24 } },
-        { input: { days: 0, hours: 5 }, expected: { total: 0 } }], null, 2),
+        output: object({ total: totalSchema }) }, null, 2),
+      cases: JSON.stringify(cases, null, 2),
     };
     for (const [key, value] of Object.entries(fields)) form.elements[key].value = value;
     form.dispatchEvent(new Event('input'));
-  });
+  }
+  el('creator-example').addEventListener('click', () => useShiftHours([
+    { input: { days: 3, hours: 8 }, expected: { total: 24 } },
+    { input: { days: 0, hours: 5 }, expected: { total: 0 } },
+  ]));
+
+  // Structured path for the built-in typed recipe. The operator types each example and its expected total;
+  // the Creator workbench checks them independently. Custom recipes stay in the JSON fields.
+  const guided = document.createElement('fieldset');
+  guided.id = 'creator-guided';
+  const legend = document.createElement('legend');
+  legend.textContent = 'Built-in typed recipe · Shift Hours';
+  const rows = [[3, 8, 24], [0, 5, 0]].map((defaults, index) => ['days', 'hours', 'total'].map((name, column) => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    const range = name === 'total' ? totalSchema : integer;
+    Object.assign(input, { type: 'number', step: '1', min: String(range.min), max: String(range.max),
+      value: String(defaults[column]) });
+    input.setAttribute('aria-required', 'true');
+    // Detach from the builder form so these example fields never block its regular JSON recipe submission.
+    input.setAttribute('form', 'creator-guided-standalone');
+    input.dataset.field = name;
+    label.append('Example ' + (index + 1) + ' ' + (name === 'total' ? 'expected total' : name), input);
+    return input;
+  }));
+  const apply = button('Fill builder with these examples', () => {
+    const cases = [];
+    for (const controls of rows) {
+      const bad = controls.find((input) => !input.checkValidity() || !Number.isSafeInteger(Number(input.value)) || input.value === '');
+      if (bad) {
+        bad.focus();
+        return report('Enter whole numbers within range for every example field.', true);
+      }
+      const [days, hours, total] = controls.map((input) => Number(input.value));
+      cases.push({ input: { days, hours }, expected: { total } });
+    }
+    useShiftHours(cases);
+    report('Shift Hours recipe and examples filled in. Preview the build to check them.');
+  }, 'secondary');
+  apply.type = 'button';
+  guided.append(legend, ...rows.map((controls) => {
+    const row = document.createElement('p');
+    row.append(...controls.map((input) => input.parentElement));
+    return row;
+  }), apply);
+  el('creator-example').after(guided);
 
   const draft = el('creator-draft');
   draft.addEventListener('click', async () => {
