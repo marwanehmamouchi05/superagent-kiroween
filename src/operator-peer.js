@@ -171,18 +171,40 @@ function approveStandby(op, { config, pin, body }) {
   });
 }
 
+// Find the slot that issued this Visa. Each reservation registers a Station-signed
+// address under the Visa's one-time receiver key, which also covers retried slots.
+// Slots without an address record use the original allocator's ID.
+function visitSlotFor(op, visa) {
+  const recipient = keyFingerprint(publicKeyFromWire(visa.receiverEncryptionKey, 'x25519'));
+  const file = addressFile(op, recipient);
+  if (!fs.existsSync(file)) return recordDigest([visa.capability, visa.head]);
+  const address = readRecord(file);
+  if (!op.identity.verifies(address) || address.payload.kind !== 'visits' || !matches(SHA256, address.payload.id)) {
+    throw new StationError('TRUST', 'The Visa does not name a reserved visit at this Station.');
+  }
+  return address.payload.id;
+}
+
 function cancelVisit(op, { body, config, pin }) {
   const record = body.data.visa;
   const visa = requireVisa(record, op.identity.publicKey, { allowExpired: true });
   if (!visa.capability || visa.senderPublicKey !== body.caller) {
     throw new StationError('TRUST', 'The Visa does not authorize this cancellation.');
   }
-  const id = recordDigest([visa.capability, visa.head]);
+  const id = visitSlotFor(op, visa);
   return withStationLock(slotPath(op, 'visits', id), () => {
     const stub = openSlot(op, 'visits', id, config.folder);
+    if (!stub.has('operator-visit.json') || !stub.has('offer.json')) {
+      throw new StationError('TRUST', 'The Visa does not name a reserved visit at this Station.');
+    }
     const meta = readSlot(stub, 'operator-visit');
     if (meta.sender !== pin) throw new StationError('TRUST', 'This visit belongs to another paired sender.');
     const station = openSlot(op, 'visits', id, meta.folder);
+    const offer = verifySignedRecord(station.readEnvelope('offer.json', 'VISA', 'offer'), op.identity.publicKey);
+    if (!['offer', 'closed-offer'].includes(offer.type) || recordDigest(offer.visa) !== recordDigest(record) ||
+        canonical(meta.capability) !== canonical(visa.capability)) {
+      throw new StationError('TRUST', 'The Visa does not match the reserved visit.');
+    }
     if (station.departure() || station.has('retired.json')) return { status: 'settled' };
     if (station.visit()) station.setAdmission('unsafe');
     else closeVisa(station);
