@@ -1,0 +1,70 @@
+{
+  "name": "quality-visa",
+  "description": "Review and repair exact Visa cancellation",
+  "model": "claude-opus-5.5",
+  "tools": [
+    "read",
+    "write",
+    "shell"
+  ],
+  "includeMcpJson": false,
+  "includePowers": false,
+  "resources": [
+    "file://./.kiro/specs/superagent-kiroween-quality/requirements.md",
+    "file://./.kiro/specs/superagent-kiroween-quality/design.md"
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "match": [
+          "src/**",
+          "test/**",
+          "examples/**",
+          "fixtures/**",
+          "sdk/**",
+          "scripts/**",
+          "operator-console/**",
+          "docs/**",
+          ".kiro/specs/**",
+          ".kiro/steering/**",
+          "package.json"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": [
+          "src/operator-peer.js",
+          "test/operator-visit-cancel.test.js"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "exclude": [
+          "src/operator-peer.js",
+          "test/operator-visit-cancel.test.js"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "shell",
+        "match": [
+          "node --test --test-concurrency=1 test/operator-visit-cancel.test.js",
+          "node --check src/operator-peer.js"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "shell",
+        "exclude": [
+          "node --test --test-concurrency=1 test/operator-visit-cancel.test.js",
+          "node --check src/operator-peer.js"
+        ],
+        "effect": "deny"
+      }
+    ]
+  },
+  "prompt": "Implement the named SuperAgent quality work order using the checked-in spec. Edit only your assigned files in the current worktree. Use synthetic data and defensive protocol tests. Review the existing behavior before changing it, keep existing compatibility, run your focused allowed checks, and summarize the exact result, open issues and measurements. Leave Git operations to the supervisor."
+}

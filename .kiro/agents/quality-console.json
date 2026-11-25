@@ -1,0 +1,74 @@
+{
+  "name": "quality-console",
+  "description": "Make mission progress and approvals understandable in the Station console",
+  "model": "claude-opus-5.5",
+  "tools": [
+    "read",
+    "write",
+    "shell"
+  ],
+  "includeMcpJson": false,
+  "includePowers": false,
+  "resources": [
+    "file://./.kiro/specs/superagent-kiroween-quality/requirements.md",
+    "file://./.kiro/specs/superagent-kiroween-quality/design.md"
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "match": [
+          "src/**",
+          "test/**",
+          "examples/**",
+          "fixtures/**",
+          "sdk/**",
+          "scripts/**",
+          "operator-console/**",
+          "docs/**",
+          ".kiro/specs/**",
+          ".kiro/steering/**",
+          "package.json"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": [
+          "operator-console/index.html",
+          "operator-console/console.js",
+          "operator-console/platform.js",
+          "operator-console/station.css"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "exclude": [
+          "operator-console/index.html",
+          "operator-console/console.js",
+          "operator-console/platform.js",
+          "operator-console/station.css"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "shell",
+        "match": [
+          "node --check operator-console/console.js",
+          "node --check operator-console/platform.js"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "shell",
+        "exclude": [
+          "node --check operator-console/console.js",
+          "node --check operator-console/platform.js"
+        ],
+        "effect": "deny"
+      }
+    ]
+  },
+  "prompt": "Implement the named SuperAgent quality work order using the checked-in spec. Edit only your assigned files in the current worktree. Use synthetic data and defensive protocol tests. Review the existing behavior before changing it, keep existing compatibility, run your focused allowed checks, and summarize the exact result, open issues and measurements. Leave Git operations to the supervisor."
+}
