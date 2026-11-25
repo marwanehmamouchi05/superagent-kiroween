@@ -70,6 +70,12 @@
 .evidence-origin { display: block; margin-top: .25rem; font-size: .76rem; }
 .station-recent [data-state="completed"] { color: var(--good); }
 .station-recent [data-state="paused"] { color: var(--warning); }
+.next-step { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; border-color: #426257; }
+.next-step h2 { margin-bottom: .2rem; }
+.next-step button { flex: none; }
+.mission-story { margin: .55rem 0; }
+.mission-story dd { color: var(--ink); }
+.visa-record dl { margin: .35rem 0; }
 
 @media (max-width: 64rem) {
   .overview-columns { grid-template-columns: minmax(0, 1fr); }
@@ -80,6 +86,7 @@
   .station-shell .station-intro { align-items: flex-start; flex-direction: column; }
   .station-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .creator-advisor { grid-template-columns: minmax(0, 1fr); }
+  .next-step { flex-direction: column; align-items: flex-start; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .work-item[data-state="routing"] .work-dot, .work-item[data-state="visiting"] .work-dot { animation: signal 2s ease-in-out infinite; }

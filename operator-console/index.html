@@ -48,6 +48,13 @@
             <button type="button" data-view="missions">Launch a mission</button>
           </div>
         </div>
+        <section class="panel next-step" id="overview-next" aria-labelledby="overview-next-title" hidden>
+          <div>
+            <h2 id="overview-next-title">Next step</h2>
+            <p id="overview-next-text"></p>
+          </div>
+          <button type="button" id="overview-next-action"></button>
+        </section>
         <dl class="station-metrics" aria-label="Station activity">
           <div><dt>Installed agents</dt><dd id="overview-agents">—</dd></div>
           <div><dt>Running missions</dt><dd id="overview-runs">—</dd></div>
@@ -512,6 +519,7 @@
           <div id="runs"></div>
           <article id="run" hidden>
             <h3 id="run-heading"></h3>
+            <dl id="run-story" class="mission-story" aria-label="Mission status"></dl>
             <dl id="run-facts"></dl>
             <p id="run-error"></p>
             <div class="actions">
@@ -541,6 +549,7 @@
         <div id="inspection-run" hidden>
           <div class="inspector-section"><h3 id="inspection-title">Mission</h3><p class="inspector-value" id="inspection-state"></p>
             <dl id="inspection-facts"></dl><p class="failure" id="inspection-error"></p></div>
+          <div class="inspector-section"><h3>Progress and authority</h3><dl id="inspection-story" class="mission-story"></dl></div>
           <div class="inspector-section"><h3>Route</h3><ol id="inspection-route" class="items"></ol></div>
           <div class="inspector-section"><h3>Signed records</h3><div id="inspection-records"><p class="muted" id="inspection-no-records">No signed findings yet.</p><div id="inspection-visas"></div><div id="inspection-findings"></div></div>
             <button class="quiet-button" type="button" data-view="activity">Review mission history <span aria-hidden="true">↗</span></button></div>

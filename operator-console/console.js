@@ -133,6 +133,7 @@ function renderLiveWork(state) {
       render(snapshot);
       shell.inspect();
     }, 'quiet-button');
+    view.dataset.focusKey = 'live-' + job.id;
     row.append(text('span', '', 'work-dot'), details, view);
     return row;
   });
@@ -144,28 +145,102 @@ function currentRun() {
 
 function signedDetails(id, values, render) {
   const wrapper = element(id);
-  const open = new Set([...wrapper.querySelectorAll('details[open]')].map(({ dataset }) => dataset.signature));
+  const existing = new Map([...wrapper.querySelectorAll(':scope > details[data-signature]')].map((node) => [node.dataset.signature, node]));
   const records = values.map((record) => {
-    const details = render(record);
-    details.dataset.signature = record.signature;
-    details.open = open.has(record.signature);
-    return details;
+    const fresh = render(record);
+    const kept = existing.get(record.signature);
+    if (!kept) {
+      fresh.dataset.signature = record.signature;
+      return fresh;
+    }
+    // Keep the same element so focus and the owner's open or closed choice survive a refresh.
+    const summary = kept.querySelector(':scope > summary');
+    const next = fresh.querySelector(':scope > summary');
+    if (summary && next && summary.textContent !== next.textContent) summary.textContent = next.textContent;
+    const body = [...fresh.childNodes].filter((node) => node !== next);
+    const current = [...kept.childNodes].filter((node) => node !== summary);
+    if (body.map((node) => node.outerHTML ?? node.textContent).join('') !== current.map((node) => node.outerHTML ?? node.textContent).join('')) {
+      for (const node of current) node.remove();
+      kept.append(...body);
+    }
+    kept.className = fresh.className;
+    return kept;
   });
-  wrapper.replaceChildren(...records);
+  const children = [...wrapper.children];
+  if (children.length !== records.length || children.some((node, index) => node !== records[index])) wrapper.replaceChildren(...records);
   return records.length;
+}
+
+function when(iso) {
+  const time = Date.parse(iso);
+  return Number.isFinite(time) ? new Date(time).toLocaleString() : '';
 }
 
 function visaDetails(visa, run) {
   const pane = document.createElement('details');
+  pane.className = 'visa-record';
   const terms = visa.payload.capability;
   const requested = run.planVersion?.definition.steps.find(({ id }) => id === terms.plan?.step)?.input.report ?? run.mission?.input.report;
   const narrowed = requested === 'record' && terms.input.report === 'checks';
   const pin = run.visaStations?.[visa.payload.receiverPublicKey];
-  const receiver = pin && label(pin);
-  pane.append(text('summary', ['Signed Visa', receiver, terms.id, terms.input.backupId,
-    narrowed ? 'Narrowed to checks only' : terms.input.report].filter(Boolean).join(' · ')), text('pre', JSON.stringify(visa, null, 2)));
+  const receiver = pin ? label(pin) : 'Unverified destination';
+  const agent = terms.id === 'agent.run.v1';
+  const operation = agent ? terms.input.operation : terms.id;
+  const expires = Date.parse(visa.payload.expiresAt);
+  const expiry = (Number.isFinite(expires) && expires <= Date.now() ? 'Expired ' : 'Expires ') + when(visa.payload.expiresAt);
+  const scope = agent ? ['Project ' + terms.input.project, terms.input.commands.length ? 'Commands ' + terms.input.commands.join(', ') : 'No commands',
+    terms.input.model ? 'Model ' + terms.input.model : 'No model']
+    : [terms.input.backupId, narrowed ? 'Narrowed to checks only' : terms.input.report].filter(Boolean);
+  const returns = agent && Array.isArray(terms.input.returns)
+    ? (terms.input.returns.length ? terms.input.returns.join(', ') : 'None') : null;
+  pane.append(text('summary', ['Visa for ' + receiver, operation, expiry].join(' · ')));
+  const facts = document.createElement('dl');
+  for (const [key, value] of [['Destination', receiver], ['Allowed operation', operation], ['Expiry', expiry], ['Scope', scope.join(' · ')],
+    ...(returns ? [['Return fields', returns]] : [])]) {
+    facts.append(text('dt', key), text('dd', value));
+  }
+  pane.append(facts, text('pre', JSON.stringify(visa, null, 2)));
   return pane;
 }
+
+const stageText = {
+  queued: 'Queued on this Station', routing: 'Running on this Station', visiting: 'Visiting another Station',
+  'waiting-station': 'Waiting for a destination Station', 'waiting-authority': 'Waiting for Lighthouse authority',
+  paused: 'Paused', completed: 'Completed', verified: 'Verified', unverified: 'Finished without verification',
+  cancelled: 'Cancelled', 'standby-approved': 'Standby approved',
+};
+
+function missionStory(run) {
+  const rows = [['Stage', run.cancellation ? 'Cancellation requested' : stageText[run.state] ?? run.state.replaceAll('-', ' ')]];
+  const finished = ['verified', 'completed', 'unverified', 'cancelled'].includes(run.state);
+  if (run.holder && finished) rows.push(['Authority', 'Recorded holder ' + label(run.holder)]);
+  else if (run.holder) rows.push(['Authority', run.holder === snapshot.identity.pin ? 'Held by this Station' : 'Held by ' + label(run.holder) + '; this copy is suspended']);
+  else if (run.state === 'visiting') rows.push(['Authority', 'Awaiting signed custody from the destination']);
+  const hops = run.custody ?? [];
+  if (hops.length) rows.push(['Custody', hops.length + (hops.length === 1 ? ' signed handoff' : ' signed handoffs')]);
+  const recovery = hops.find(({ payload }) => payload?.type === 'custody-recovery');
+  if (recovery) rows.push(['Recovery', 'Lighthouse transferred authority at epoch ' + recovery.payload.epoch]);
+  else if (run.recovered) rows.push(['Recovery', 'Standby copy of this mission']);
+  if (run.platform) rows.push(['Progress', run.platform.turn + (run.platform.turn === 1 ? ' turn committed' : ' turns committed')]);
+  else if (run.steps?.length) rows.push(['Progress', run.steps.filter(({ state }) => ['complete', 'skipped'].includes(state)).length + ' of ' + run.steps.length + ' steps']);
+  if (run.stage?.committedAt) rows.push(['Checkpoint', 'Saved ' + when(run.stage.committedAt)]);
+  if (run.pending) rows.push(['Active Visa', 'Expires ' + when(run.pending.visa.payload.expiresAt)]);
+  return rows;
+}
+
+function nextAction(state) {
+  const agents = state.packages.filter(({ manifest }) => manifest.role === 'agent');
+  const attention = state.runs.find((run) => run.state === 'paused' || run.state.startsWith('waiting'));
+  if (attention) return { copy: 'A mission needs attention: ' + (stageText[attention.state] ?? attention.state).toLowerCase() + '.', label: 'Open mission', run: attention.id };
+  const live = activeRuns(state)[0];
+  if (live) return { copy: 'A mission is in progress. Follow its authority and route.', label: 'Open mission', run: live.id };
+  if (!agents.length) return { copy: 'Build and install a signed agent package to begin.', label: 'Open Creator', view: 'creator' };
+  if (!state.runs.length) return { copy: 'Launch an installed agent under its approved scope.', label: 'Launch an agent', view: 'library' };
+  const done = state.runs.find((run) => run.downloadable);
+  if (done) return { copy: 'Review signed evidence and download the run record.', label: 'Review result', run: done.id };
+  return { copy: 'Launch another approved agent.', label: 'Launch an agent', view: 'library' };
+}
+let nextStep;
 
 function findingDetails(receipt) {
   const pane = document.createElement('details');
@@ -190,6 +265,8 @@ function renderInspector(run, title, state, error) {
   const facts = [['Holder', label(run.holder)], ['Mission', run.id], ['Passport', run.agentId]].filter(([, value]) => value);
   element('inspection-facts').replaceChildren(...facts.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   element('inspection-error').textContent = error;
+  const story = missionStory(run);
+  element('inspection-story').replaceChildren(...story.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   const portableRoute = (run.platform?.routes ?? []).map(({ payload }) =>
     [payload.event, payload.detail.target ? label(payload.detail.target) : '', payload.detail.reason ?? payload.detail.code]);
   const route = (portableRoute.length ? portableRoute : (run.attempts ?? []).map((step) =>
@@ -221,6 +298,7 @@ function renderRun(run) {
   if (run.workspace?.skill) pairs.push(['Skill revision', run.workspace.skill + ' ' + run.workspace.revision]);
   if (run.pending) pairs.push(['Active Visa', run.pending.visa.payload.capability.id], ['Approved target', run.pending.target]);
   element('run-facts').replaceChildren(...pairs.flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
+  element('run-story').replaceChildren(...missionStory(run).flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   element('run-error').textContent = run.error ? run.error.code + '. ' + run.error.message : '';
   renderInspector(run, element('run-heading').textContent, pairs[0][1], element('run-error').textContent);
   element('retry').hidden = run.damaged || run.state !== 'paused';
@@ -246,7 +324,17 @@ function renderRun(run) {
 }
 
 function render(state) {
+  const focused = document.activeElement?.dataset?.focusKey;
+  renderState(state);
+  if (focused && document.activeElement === document.body) document.querySelector(`[data-focus-key="${CSS.escape(focused)}"]`)?.focus();
+}
+
+function renderState(state) {
   snapshot = state;
+  nextStep = nextAction(state);
+  element('overview-next').hidden = false;
+  element('overview-next-text').textContent = nextStep.copy;
+  element('overview-next-action').textContent = nextStep.label;
   updateBuilder(state.plans, state.stepOutputs);
   batchConsole.update(state);
   updatePlatform(state);
@@ -273,11 +361,12 @@ function render(state) {
     status.dataset.state = run.state;
     const title = run.planVersion?.definition.name ?? run.mission?.input?.ref?.id ?? run.mission?.kind ?? 'Mission';
     copy.append(text('strong', title), text('p', run.id, 'work-passport'));
-    row.append(copy, status, button('Inspect', () => {
+    row.append(copy, status, Object.assign(button('Inspect', () => {
       selected = run.id;
       render(snapshot);
       shell.show('activity');
-    }, 'quiet-button'));
+    }, 'quiet-button'), { title: 'Inspect ' + title }));
+    row.lastChild.dataset.focusKey = 'recent-' + run.id;
     return row;
   });
   element('identity').textContent = JSON.stringify(state.identity, null, 2);
@@ -308,6 +397,7 @@ function render(state) {
       render(snapshot);
     }, 'run-choice');
     if (selected === run.id) control.setAttribute('aria-current', 'true');
+    control.dataset.focusKey = 'run-' + run.id;
     return control;
   });
   if (!state.runs.length) element('runs').append(text('p', 'Launch a mission to begin a run history.', 'muted'));
@@ -386,6 +476,20 @@ for (const command of ['retry', 'cancel']) {
     if (run) void action(command, { id: run.id, slot: run.slot });
   });
 }
+element('overview-next-action').addEventListener('click', () => {
+  if (!nextStep) return;
+  if (nextStep.run) {
+    selected = nextStep.run;
+    render(snapshot);
+    shell.show('activity');
+    element('run-heading').setAttribute('tabindex', '-1');
+    element('run-heading').focus();
+  } else {
+    shell.show(nextStep.view);
+    document.querySelector(`[data-page="${nextStep.view}"] h2`)?.setAttribute('tabindex', '-1');
+    document.querySelector(`[data-page="${nextStep.view}"] h2`)?.focus();
+  }
+});
 element('download-record').addEventListener('click', async () => {
   const run = currentRun();
   if (!run?.downloadable) return;
