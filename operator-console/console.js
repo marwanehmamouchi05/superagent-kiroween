@@ -214,7 +214,7 @@ function missionStory(run) {
   const rows = [['Stage', run.cancellation ? 'Cancellation requested' : stageText[run.state] ?? run.state.replaceAll('-', ' ')]];
   const finished = ['verified', 'completed', 'unverified', 'cancelled'].includes(run.state);
   if (run.holder && finished) rows.push(['Authority', 'Recorded holder ' + label(run.holder)]);
-  else if (run.holder) rows.push(['Authority', run.holder === snapshot.identity.pin ? 'Held by this Station' : 'Held by ' + label(run.holder) + '; this copy is suspended']);
+  else if (run.holder) rows.push(['Authority', run.holder === snapshot.identity.pin ? 'Held by this Station' : 'Held by ' + label(run.holder) + '. This copy is suspended.']);
   else if (run.state === 'visiting') rows.push(['Authority', 'Awaiting signed custody from the destination']);
   const hops = run.custody ?? [];
   if (hops.length) rows.push(['Custody', hops.length + (hops.length === 1 ? ' signed handoff' : ' signed handoffs')]);
@@ -231,7 +231,7 @@ function missionStory(run) {
 function nextAction(state) {
   const agents = state.packages.filter(({ manifest }) => manifest.role === 'agent');
   const attention = state.runs.find((run) => run.state === 'paused' || run.state.startsWith('waiting'));
-  if (attention) return { copy: 'A mission needs attention: ' + (stageText[attention.state] ?? attention.state).toLowerCase() + '.', label: 'Open mission', run: attention.id };
+  if (attention) return { copy: (stageText[attention.state] ?? 'A mission needs attention') + '.', label: 'Open mission', run: attention.id };
   const live = activeRuns(state)[0];
   if (live) return { copy: 'A mission is in progress. Follow its authority and route.', label: 'Open mission', run: live.id };
   if (!agents.length) return { copy: 'Build and install a signed agent package to begin.', label: 'Open Creator', view: 'creator' };
