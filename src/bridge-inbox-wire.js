@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { BridgeCryptoError, CAPSULE_VERSION, keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
+import { alternateBridgeOrigins } from './bridge-routes.js';
 import { recordDigest } from './custody.js';
 import { countTraffic } from './platform/traffic.js';
 import { endpointUrl, FINGERPRINT } from './recovery-policy.js';
@@ -33,6 +34,10 @@ const MAX_OPERATOR_BYTES = 768 * 1024;
 
 // One finite budget per request that also covers reading the response body.
 const FETCH_TIMEOUT_MS = 20000;
+// Identity probes during multi-route selection get a shorter budget so one
+// blackholed route cannot hold up the next. A single-origin connectBridge keeps
+// FETCH_TIMEOUT_MS.
+const ROUTE_PROBE_TIMEOUT_MS = 4000;
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -57,6 +62,27 @@ function validWorkReceipt(record) {
 }
 
 // ---------- client ----------
+
+// Only failures raised by the HTTP exchange itself are transport failures.
+// Signed rejections and declined outcomes never enter this set, whatever code
+// they name, so they stay terminal.
+const transportFailures = new WeakSet();
+
+function offline(message) {
+  const error = new StationError('BRIDGE_OFFLINE', message);
+  transportFailures.add(error);
+  return error;
+}
+
+export function isBridgeTransportFailure(error) {
+  return transportFailures.has(error);
+}
+
+// A lost reply to these can be repeated: the receiver deduplicates the exact
+// sealed capsule by transfer ID and acknowledges a recorded arrival again.
+const REPLAYABLE_DIRECTIONS = new Set(['visit', 'return', 'resolve']);
+// Operator queries that do not change the peer's state.
+const READ_ONLY_OPERATOR = new Set(['discover', 'status', 'platform-discover', 'platform-features', 'platform-work-status']);
 
 function requireReceiverKey(key) {
   if (!key || typeof key !== 'object' || key.type !== 'public' || key.asymmetricKeyType !== 'ed25519') {
@@ -98,12 +124,12 @@ async function bridgePost(origin, path, body, maxReply, timeoutMs = FETCH_TIMEOU
       body: text,
     });
   } catch {
-    throw new StationError('BRIDGE_OFFLINE', 'the Bridge is unavailable, so the transfer is paused');
+    throw offline('the Bridge is unavailable, so the transfer is paused');
   }
   if (!response.ok || !response.body) {
     await response.body?.cancel().catch(() => {});
-    const code = response.status >= 500 ? 'BRIDGE_OFFLINE' : 'BRIDGE';
-    throw new StationError(code, 'the Bridge did not accept the request');
+    if (response.status >= 500) throw offline('the Bridge did not accept the request');
+    throw new StationError('BRIDGE', 'the Bridge did not accept the request');
   }
   const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (contentType !== 'application/json') {
@@ -116,7 +142,7 @@ async function bridgePost(origin, path, body, maxReply, timeoutMs = FETCH_TIMEOU
     countTraffic('bridge', 'received', raw.length);
   } catch (error) {
     if (error instanceof StationError) throw error;
-    throw new StationError('BRIDGE_OFFLINE', 'the Bridge response could not be read');
+    throw offline('the Bridge response could not be read');
   }
   try {
     return JSON.parse(raw.toString('utf8'));
@@ -153,31 +179,112 @@ export function exchangeBackup(endpoint, pin, request) {
   return exchangeStation(BACKUP_PATH, endpoint, pin, request);
 }
 
-export function exchangeOperator(endpoint, pin, action, request) {
-  return exchangeStation(OPERATOR_PATH, endpoint, pin, { action, project: 'operator', request });
+function wireKey(key) {
+  return key.export({ type: 'spki', format: 'der' }).toString('base64');
 }
 
-export async function connectBridge(endpoint, receiverKey) {
-  requireReceiverKey(receiverKey);
-  const origin = endpointUrl(endpoint, 'Bridge');
-  const recipientStation = keyFingerprint(receiverKey);
+function requirePinFormat(pin) {
+  if (typeof pin !== 'string' || !FINGERPRINT.test(pin)) {
+    throw new StationError('CONFIG', 'provide the verified Bridge Station fingerprint');
+  }
+}
 
+// Prove the pinned Station answers on this origin before any mission request
+// goes there. With a supplied key, an older greeting without a Station key
+// still verifies. A pin-only probe needs the upgraded greeting that names it.
+async function probeIdentity(origin, recipientStation, receiverKey, timeoutMs = ROUTE_PROBE_TIMEOUT_MS) {
   const nonce = crypto.randomBytes(32).toString('hex');
-  const greeting = await bridgePost(origin, IDENTITY_PATH, { version: 1, nonce, recipientStation }, MAX_IDENTITY_BYTES);
-  const identity = verifyBridgeRecord(greeting, receiverKey);
-  if (identity.type !== 'bridge-identity' || identity.version !== 1 || identity.nonce !== nonce) {
+  const greeting = await bridgePost(
+    origin, IDENTITY_PATH, { version: 1, nonce, recipientStation }, MAX_IDENTITY_BYTES, timeoutMs,
+  );
+  let key = receiverKey;
+  if (!key) {
+    if (greeting?.payload?.station === undefined) {
+      throw new StationError('TRUST', 'the Bridge must be upgraded to verify its Station on a backup route');
+    }
+    try {
+      key = publicKeyFromWire(greeting.payload.station, 'ed25519');
+    } catch {
+      throw new StationError('TRUST', 'the Bridge did not prove its identity');
+    }
+    if (keyFingerprint(key) !== recipientStation) throw new StationError('TRUST', 'the Bridge answered as a different Station');
+  }
+  const identity = verifyBridgeRecord(greeting, key);
+  if (identity.type !== 'bridge-identity' || identity.version !== 1 || identity.nonce !== nonce ||
+      (identity.station !== undefined && identity.station !== wireKey(key))) {
     throw new StationError('TRUST', 'the Bridge did not prove its identity');
   }
+  return key;
+}
 
-  return async function send({ direction, capsule, workId } = {}) {
-    if (!DIRECTIONS.has(direction)) {
-      throw new StationError('TRANSFER', 'choose a visit, return, resolution, model, or work transfer');
+function routeCandidates(endpoint, bridgeAlternates) {
+  const primary = endpointUrl(endpoint, 'Bridge');
+  return [primary, ...alternateBridgeOrigins(bridgeAlternates, primary)];
+}
+
+// Probe routes one at a time in configured order. Only a transport failure
+// moves to the next route; any reachable route that fails verification stops.
+async function selectRoute(candidates, probe) {
+  const unavailable = [];
+  for (const [index, origin] of candidates.entries()) {
+    try {
+      await probe(origin);
+      return { index, unavailable };
+    } catch (error) {
+      if (!isBridgeTransportFailure(error) || candidates.length === 1) throw error;
+      unavailable.push(origin);
     }
-    if (!isCapsuleEnvelope(capsule)) {
-      throw new StationError('TRANSFER', 'provide a sealed capsule to deliver');
+  }
+  throw offline('every approved Bridge route is unavailable, so the transfer is paused');
+}
+
+// Send once on the selected route. When `replay` allows it and the exchange is
+// lost in transport, verify the next route's identity and repeat the identical
+// request there. Attempts run sequentially, each route at most once.
+async function sendWithFailover(candidates, selected, { replay, probe, attempt }) {
+  const order = [selected, ...candidates.keys().filter((index) => index !== selected)];
+  for (const [n, index] of order.entries()) {
+    try {
+      if (n > 0) await probe(candidates[index]);
+      return { index, result: await attempt(candidates[index]) };
+    } catch (error) {
+      if (!isBridgeTransportFailure(error) || !replay || n === order.length - 1) throw error;
     }
-    if (!validWorkRoute(direction, workId, capsule)) throw new StationError('TRANSFER', 'invalid Bridge work route');
-    const transferId = recordDigest(capsule);
+  }
+  throw offline('every approved Bridge route is unavailable, so the transfer is paused');
+}
+
+export async function checkBridgeRoutes(endpoint, pin, bridgeAlternates) {
+  requirePinFormat(pin);
+  const candidates = routeCandidates(endpoint, bridgeAlternates);
+  const { index, unavailable } = await selectRoute(candidates, (origin) => probeIdentity(origin, pin));
+  return { endpoint: candidates[index], unavailable };
+}
+
+export async function exchangeOperator(endpoint, pin, action, request, bridgeAlternates) {
+  const message = { action, project: 'operator', request };
+  const candidates = routeCandidates(endpoint, bridgeAlternates);
+  if (candidates.length === 1) return exchangeStation(OPERATOR_PATH, candidates[0], pin, message);
+  requirePinFormat(pin);
+  const probe = (origin) => probeIdentity(origin, pin);
+  const { index } = await selectRoute(candidates, probe);
+  const { result } = await sendWithFailover(candidates, index, {
+    replay: READ_ONLY_OPERATOR.has(action),
+    probe,
+    attempt: (origin) => exchangeStation(OPERATOR_PATH, origin, pin, message),
+  });
+  return result;
+}
+
+export async function connectBridge(endpoint, receiverKey, bridgeAlternates) {
+  requireReceiverKey(receiverKey);
+  const candidates = routeCandidates(endpoint, bridgeAlternates);
+  const recipientStation = keyFingerprint(receiverKey);
+  const probeTimeout = candidates.length === 1 ? FETCH_TIMEOUT_MS : ROUTE_PROBE_TIMEOUT_MS;
+  const probe = (origin) => probeIdentity(origin, recipientStation, receiverKey, probeTimeout);
+  let current = (await selectRoute(candidates, probe)).index;
+
+  async function deposit(origin, { direction, capsule, workId }, transferId) {
     const callNonce = crypto.randomBytes(32).toString('hex');
     const envelope = await bridgePost(
       origin,
@@ -212,7 +319,33 @@ export async function connectBridge(endpoint, receiverKey) {
       throw new StationError('TRANSFER', 'the Bridge returned an unexpected acknowledgment');
     }
     return payload;
-  };
+  }
+
+  async function send({ direction, capsule, workId } = {}) {
+    if (!DIRECTIONS.has(direction)) {
+      throw new StationError('TRANSFER', 'choose a visit, return, resolution, model, or work transfer');
+    }
+    if (!isCapsuleEnvelope(capsule)) {
+      throw new StationError('TRANSFER', 'provide a sealed capsule to deliver');
+    }
+    if (!validWorkRoute(direction, workId, capsule)) throw new StationError('TRANSFER', 'invalid Bridge work route');
+    // Model chunks and work deposits never repeat here; their durable workflows reconcile.
+    const replay = REPLAYABLE_DIRECTIONS.has(direction);
+    // A capsule that may be sent on more than one route is snapshotted once, so
+    // later changes to the caller's object cannot alter what is replayed under
+    // the transfer digest computed here.
+    const sealed = replay && candidates.length > 1 ? structuredClone(capsule) : capsule;
+    if (!isCapsuleEnvelope(sealed)) throw new StationError('TRANSFER', 'provide a sealed capsule to deliver');
+    const transferId = recordDigest(sealed);
+    const { index, result } = await sendWithFailover(candidates, current, {
+      replay,
+      probe,
+      attempt: (origin) => deposit(origin, { direction, capsule: sealed, workId }, transferId),
+    });
+    current = index;
+    return result;
+  }
+  return send;
 }
 
 // ---------- server ----------
@@ -236,11 +369,11 @@ function isJsonRequest(req) {
   return type === 'application/json';
 }
 
-export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
+export function createBridgeInboxServer({ tls, sign, receive, stations, publicKey } = {}) {
   if (stations === undefined && (typeof sign !== 'function' || typeof receive !== 'function')) {
     throw new StationError('CONFIG', 'the Bridge inbox requires sign and receive handlers');
   }
-  const defaultStation = stations === undefined ? { sign, receive }
+  const defaultStation = stations === undefined ? { sign, receive, publicKey }
     : stations.size === 1 ? stations.values().next().value : undefined;
 
   const handler = async (req, res) => {
@@ -289,7 +422,10 @@ export function createBridgeInboxServer({ tls, sign, receive, stations } = {}) {
       };
 
       if (identity) {
-        return signed({ type: 'bridge-identity', version: 1, nonce: message.nonce });
+        return signed({
+          type: 'bridge-identity', version: 1, nonce: message.nonce,
+          ...(typeof station.publicKey === 'string' ? { station: station.publicKey } : {}),
+        });
       }
       if (backup || operator) {
         const handler = backup ? station.backup : station.operator;
