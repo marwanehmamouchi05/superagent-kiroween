@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { keyFingerprint } from './bridge-crypto.js';
 import { BACKUP_ID, SHA256, keysAre, matches } from './backup-records.js';
+import { alternateBridgeOrigins } from './bridge-routes.js';
 import { CATALOG, RESTORE, RUN_ID, SEARCH, validateMission } from './capability-records.js';
 import { requireCapability, validateCapabilityInput, validateCapabilityOutput } from './capability-registry.js';
 import { recordDigest } from './custody.js';
@@ -76,12 +77,14 @@ export async function editOperator(root, apply) {
   });
 }
 
-export function peerRecord(op, endpoint) {
+export function peerRecord(op, endpoint, bridgeAlternates) {
   const cfg = op.config();
   const origin = endpoint ?? cfg.endpoint ?? (op.identity.has('operator-bridge.txt')
     ? fs.readFileSync(op.identity.file('operator-bridge.txt'), 'utf8').trim() : undefined);
   if (!origin) error('Start the Bridge or supply its advertised endpoint.');
-  return { label: cfg.name, pin: op.pin, endpoint: endpointUrl(origin, 'Bridge') };
+  const primary = endpointUrl(origin, 'Bridge');
+  const backups = alternateBridgeOrigins(bridgeAlternates, primary);
+  return { label: cfg.name, pin: op.pin, endpoint: primary, ...(backups.length ? { bridgeAlternates: backups } : {}) };
 }
 
 export function airportStatus(op) {
@@ -126,11 +129,13 @@ export function configureOperator(op, config, action, data) {
   if (action === 'pair') {
     const { peer, verifiedPin } = data;
     if (!keysAre(peer, ['label', 'pin', 'endpoint', ...(peer?.alternates === undefined ? [] : ['alternates']),
-      ...(peer?.authority === undefined ? [] : ['authority'])]) ||
+      ...(peer?.authority === undefined ? [] : ['authority']), ...(peer?.bridgeAlternates === undefined ? [] : ['bridgeAlternates'])]) ||
         !matches(SHA256, verifiedPin) || peer.pin !== verifiedPin || peer.pin === op.pin) {
       error('Enter the fingerprint verified with the peer owner.');
     }
     const next = { label: name(peer.label), pin: peer.pin, endpoint: endpointUrl(peer.endpoint, 'Bridge') };
+    const backups = alternateBridgeOrigins(peer.bridgeAlternates, next.endpoint);
+    if (backups.length) next.bridgeAlternates = backups;
     if (peer.alternates !== undefined) next.alternates = alternateLighthouses(peer.alternates, next.endpoint);
     if (peer.authority !== undefined || next.alternates?.length) {
       if (!matches(SHA256, peer.authority)) error('Verify the shared authority store fingerprint before pairing alternate Lighthouse gateways.');

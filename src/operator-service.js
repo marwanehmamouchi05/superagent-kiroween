@@ -7,7 +7,7 @@ import path from 'node:path';
 import { keyFingerprint } from './bridge-crypto.js';
 import { recordDigest } from './custody.js';
 import { keysAre } from './backup-records.js';
-import { createBridgeInboxServer } from './bridge-inbox-wire.js';
+import { checkBridgeRoutes, createBridgeInboxServer } from './bridge-inbox-wire.js';
 import { END_STATES } from './capability-records.js';
 import { STEP_OUTPUTS } from './mission-definition.js';
 import { listMissionPlans } from './mission-plans.js';
@@ -70,6 +70,12 @@ function workspaceKiroModels(op) {
 export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('creator-')) return creatorAction(root, action, data);
   if (action === 'airport-status') return airportStatus(openOperator(root));
+  if (action === 'bridge-check') {
+    const peer = openOperator(root).config().peers.find(({ pin }) => pin === data.pin);
+    if (!peer) throw new StationError('TRUST', 'Pair the Station before checking its Bridge routes.');
+    const route = await checkBridgeRoutes(peer.endpoint, peer.pin, peer.bridgeAlternates);
+    return { pin: peer.pin, label: peer.label, ...route };
+  }
   if (action === 'batch-preview') return previewWorkspaceBatch(openOperator(root), data);
   if (['batch-launch', 'batch-list', 'batch-status', 'batch-cancel'].includes(action)) return workspaceBatchAction(root, action, data);
   if (/^(workspace|project|intent|dot|skill)-/.test(action)) return workspaceAction(root, action, data, options);

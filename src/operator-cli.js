@@ -39,8 +39,9 @@ const help = `SuperAgent operator
   serve [--headless] [--creator] [--port <bridge-port>] [--console-port <port>] [--model-profile <profile.json>]
         [--workspace-code-profile <approved-checkout.json>]
     [--maintenance-profile <local-approved-experiments.json>] [--semantic-profile <local-minilm.json>]
-  identity [--endpoint <advertised-origin>]
+  identity [--endpoint <advertised-origin>] [--bridge-alternate <backup-origin> ...]
   airport-status
+  bridge-check --pin <peer-fingerprint>
   pair --file <peer.json> --pin <independently-verified-fingerprint>
   unpair --pin <peer-fingerprint>
   workspace-list
@@ -131,6 +132,7 @@ try {
       wait: { type: 'boolean' }, protected: { type: 'boolean' }, help: { type: 'boolean' }, headless: { type: 'boolean' }, creator: { type: 'boolean' },
       version: { type: 'boolean' },
       'model-profile': { type: 'string', multiple: true },
+      'bridge-alternate': { type: 'string', multiple: true },
       'workspace-code-profile': { type: 'string' },
     },
   });
@@ -234,8 +236,9 @@ try {
     await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
     try { await service.close(); }
     finally { for (const host of applications) host.close(); }
-  } else if (command === 'identity') print(peerRecord(openOperator(root), values.endpoint));
+  } else if (command === 'identity') print(peerRecord(openOperator(root), values.endpoint, values['bridge-alternate']));
   else if (command === 'airport-status') print(await operatorAction(root, 'airport-status'));
+  else if (command === 'bridge-check') print(await operatorAction(root, 'bridge-check', { pin: values.pin }));
   else if (command === 'unpair') print(await operatorAction(root, 'unpair', { pin: values.pin }));
   else if (command === 'workspace-list') print(await operatorAction(root, command));
   else if (command.startsWith('creator-')) {

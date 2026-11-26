@@ -247,17 +247,25 @@ try {
   const nodes = [home, catalog, archive, replica, standby];
   const light = await startLight(home);
 
-  const identityDownload = catalog.page.waitForEvent('download');
   const download = catalog.page.locator('#guided-identity-download');
+  const backupOrigin = 'http://127.0.0.1:1/';
+  const addressField = catalog.page.locator('#guided-identity-alternates');
+  await addressField.fill(backupOrigin + 'not-an-origin');
+  await download.click();
+  await catalog.page.getByText('Use HTTPS origins or loopback HTTP origins for Bridge addresses.').waitFor();
+  await addressField.fill(backupOrigin);
+  const identityDownload = catalog.page.waitForEvent('download');
   await download.focus();
   await catalog.page.keyboard.press('Enter');
   const identityFile = await (await identityDownload).path();
   const identityBytes = fs.readFileSync(identityFile);
   assert.equal(JSON.parse(identityBytes).pin, catalog.peer.pin);
   assert.equal(JSON.parse(identityBytes).endpoint, catalog.peer.endpoint);
+  assert.deepEqual(JSON.parse(identityBytes).bridgeAlternates, [backupOrigin]);
 
   const wrongPin = catalog.peer.pin === '0'.repeat(64) ? '1'.repeat(64) : '0'.repeat(64);
   await importPeer(home, catalog.peer, wrongPin, identityBytes);
+  await home.page.locator('#guided-peer-preview').getByText(backupOrigin, { exact: true }).waitFor();
   await home.page.getByText(/Fingerprint mismatch/).waitFor();
   assert.equal(home.profile.config().peers.length, 0);
   const wrongPinInput = home.page.locator('#guided-peer-pin');
@@ -266,6 +274,10 @@ try {
   await pairButton.focus();
   await home.page.keyboard.press('Enter');
   await waitFor(() => home.profile.config().peers.some(({ pin }) => pin === catalog.peer.pin), 'the confirmed identity');
+  assert.deepEqual(home.profile.config().peers.find(({ pin }) => pin === catalog.peer.pin).bridgeAlternates, [backupOrigin]);
+  const primaryRoute = await stationAction(home.directory, 'bridge-check', { pin: catalog.peer.pin });
+  assert.equal(primaryRoute.endpoint, catalog.peer.endpoint);
+  findings.backupBridgePairing = true;
   findings.mismatchedFingerprintRejected = true;
   findings.keyboardDownloadAndPair = true;
 

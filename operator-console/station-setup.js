@@ -6,7 +6,7 @@ const SLUG = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const PRINTABLE = /^[\x20-\x7e]{1,96}$/;
 const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\\\\|\/)/;
-const PEER_KEYS = ['label', 'pin', 'endpoint', 'alternates', 'authority'];
+const PEER_KEYS = ['label', 'pin', 'endpoint', 'bridgeAlternates', 'alternates', 'authority'];
 const CAPABILITY_NAMES = {
   'backup.catalog.v1': 'Catalog', 'backup.restore.sqlite.v1': 'Archive', 'library.search.v1': 'Library',
 };
@@ -29,10 +29,26 @@ function peerProblem(record, ownPin) {
   if (record === null || typeof record !== 'object' || Array.isArray(record)) return 'The file does not contain a Station identity.';
   const keys = Object.keys(record);
   if (!['label', 'pin', 'endpoint'].every((key) => keys.includes(key)) || keys.some((key) => !PEER_KEYS.includes(key))) {
-    return 'The file must hold a Station identity with label, pin and endpoint only. Ask the owner to export it again.';
+    return 'The file must contain a Station name, fingerprint and Bridge address. Ask the owner to export it again.';
   }
   if (typeof record.label !== 'string' || !record.label.trim() || record.label.length > 80) return 'The Station name in the file is invalid.';
   if (typeof record.endpoint !== 'string' || record.endpoint.length > 300) return 'The Bridge endpoint in the file is invalid.';
+  if (record.bridgeAlternates !== undefined) {
+    if (!Array.isArray(record.bridgeAlternates) || record.bridgeAlternates.length > 3 ||
+        record.bridgeAlternates.some((address) => typeof address !== 'string' || !address || address.length > 300)) {
+      return 'Enter up to three backup Bridge addresses.';
+    }
+    try {
+      const urls = [record.endpoint, ...record.bridgeAlternates].map((address) => new URL(address));
+      if (urls.some((url) => url.href !== url.origin + '/' ||
+          (url.protocol !== 'https:' && (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname))))) {
+        return 'Use HTTPS origins or loopback HTTP origins for Bridge addresses.';
+      }
+      if (new Set(urls.map((url) => url.href)).size !== urls.length) return 'Enter distinct Bridge addresses.';
+    } catch {
+      return 'Enter valid Bridge addresses.';
+    }
+  }
   if (typeof record.pin !== 'string' || !HEX.test(record.pin)) return 'The fingerprint in the file is not a 64-character hexadecimal value.';
   if (record.pin === ownPin) return 'This is the identity of this Station. Choose the file exported by the peer Station.';
   return '';
@@ -131,7 +147,13 @@ export function wireStationSetup({ action, text }) {
   $('guided-identity-download').addEventListener('click', () => {
     if (!state) return;
     const { label: title, pin, endpoint } = state.identity;
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ label: title, pin, endpoint }, null, 2) + '\n'], { type: 'application/json' }));
+    const input = $('guided-identity-alternates');
+    const addresses = input.value.split(/\r?\n/).map((address) => address.trim()).filter(Boolean);
+    const identity = { label: title, pin, endpoint, ...(addresses.length ? { bridgeAlternates: addresses } : {}) };
+    const problem = peerProblem(identity);
+    if (problem) return invalid(input, 'guided-identity-status', problem);
+    input.removeAttribute('aria-invalid');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(identity, null, 2) + '\n'], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = 'superagent-identity-' + (title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'station') + '.json';
@@ -146,6 +168,7 @@ export function wireStationSetup({ action, text }) {
     preview.hidden = !peerFile;
     if (!peerFile) return preview.replaceChildren();
     preview.replaceChildren(...[['Station name', peerFile.label], ['Bridge endpoint', peerFile.endpoint],
+      ...(peerFile.bridgeAlternates ?? []).map((address, index) => ['Backup Bridge address ' + (index + 1), address]),
       ['Fingerprint in the file', fingerprintGroups(peerFile.pin)]].flatMap(([key, value]) => [text('dt', key), text('dd', value)]));
   }
 

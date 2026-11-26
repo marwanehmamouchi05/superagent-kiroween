@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { departOverBridge, inspectBridge, resolveBridgeVisit, resendOverBridge } from './bridge-delivery.js';
+import { isBridgeTransportFailure } from './bridge-inbox-wire.js';
 import { CATALOG, CAPABILITY_JOB, END_STATES, RESTORE, SEARCH, capabilityFindingFor, planVisitLimit, requireCapabilityState, verifyCapabilityFinding } from './capability-records.js';
 import { requireCapability } from './capability-registry.js';
 import { recordDigest, verifyCustody } from './custody.js';
@@ -23,7 +24,7 @@ import { visitPauseFor } from './platform/visit-pause.js';
 import { readBatchCancellation } from './workspace/batch-control.js';
 
 const errorCode = (error) => typeof error.code === 'string' && /^[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : 'ERROR';
-const retryable = new Set(['BUSY', 'BRIDGE_OFFLINE', 'LIGHTHOUSE_OFFLINE', 'STALE', 'ACTIVE', 'FENCED', 'IN_FLIGHT']);
+const retryable = new Set(['BUSY', 'LIGHTHOUSE_OFFLINE', 'STALE', 'ACTIVE', 'FENCED', 'IN_FLIGHT']);
 
 function configuredPeer(profile, pin) {
   const peer = profile.peers.find((entry) => entry.pin === pin);
@@ -273,12 +274,12 @@ async function advanceRouting(op, station, run, kind) {
     try {
       const peer = configuredPeer(profile, held.pin);
       await departOverBridge(station, {
-        endpoint: peer.endpoint, pin: peer.pin, visaRecord: visa,
+        endpoint: peer.endpoint, pin: peer.pin, visaRecord: visa, bridgeAlternates: peer.bridgeAlternates,
         onPrepared: (record) => registerReturn(op, kind, run.id, record),
       });
     } catch (error) {
-      if (station.departure() || retryable.has(error.code) && error.code !== 'BRIDGE_OFFLINE') throw error;
-      const status = error.code === 'BRIDGE_OFFLINE' ? 'offline' : 'declined';
+      if (station.departure() || retryable.has(error.code)) throw error;
+      const status = isBridgeTransportFailure(error) ? 'offline' : 'declined';
       return save(context, finishAttempt(state, status, errorCode(error)), status);
     }
     return;
@@ -333,7 +334,7 @@ async function advanceRouting(op, station, run, kind) {
     held = { pin: candidate.pin, target: candidate.target, visa };
   } catch (error) {
     const failure = { pin: candidate.pin, target: candidate.target,
-      status: error.code === 'BRIDGE_OFFLINE' ? 'offline' : 'declined', code: errorCode(error), ...(step.id ? { step: step.id } : {}) };
+      status: isBridgeTransportFailure(error) ? 'offline' : 'declined', code: errorCode(error), ...(step.id ? { step: step.id } : {}) };
     return save(context, { ...state, attempts: [...state.attempts, failure] }, 'declined');
   }
   return save(context, { ...state, pending: held, visas: [...state.visas, held.visa] }, 'approved');
@@ -400,7 +401,8 @@ export async function advanceOperatorRun(op, kind, id) {
           saveSlot(station, 'operator-wait', { code: error.code, message, at: new Date().toISOString() });
         }
       }
-      if (effectWaiting || retryable.has(error.code) || (standby && !station.visit() && error.code === 'RECOVERY')) return;
+      if (effectWaiting || isBridgeTransportFailure(error) || retryable.has(error.code) ||
+          (standby && !station.visit() && error.code === 'RECOVERY')) return;
       saveSlot(station, 'operator-error', { code: errorCode(error), message: error.message, at: new Date().toISOString() });
     }
   });

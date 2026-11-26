@@ -8,7 +8,7 @@ On Windows PowerShell, from the directory containing the release archive:
 
 ```powershell
 $prefix = Join-Path $env:LOCALAPPDATA 'SuperAgentRuntime'
-npm install --global --prefix $prefix .\superagent-station-0.4.0.tgz
+npm install --global --prefix $prefix .\superagent-station-2.0.3.tgz
 $sa = Join-Path $prefix 'superagent.cmd'
 $state = Join-Path $env:LOCALAPPDATA 'SuperAgent\operator-home'
 & $sa init --state-dir $state --name 'Home'
@@ -18,7 +18,7 @@ $state = Join-Path $env:LOCALAPPDATA 'SuperAgent\operator-home'
 On Ubuntu:
 
 ```sh
-npm install --global --prefix "$HOME/.local" ./superagent-station-0.4.0.tgz
+npm install --global --prefix "$HOME/.local" ./superagent-station-2.0.3.tgz
 export PATH="$HOME/.local/bin:$PATH"
 export SUPERAGENT_STATE_DIR="$HOME/.local/state/superagent/home"
 superagent init --name Home
@@ -29,7 +29,7 @@ The service prints the location of `operator-link.txt`. Open the URL in that fil
 
 ## Pair and approve capabilities
 
-1. Export the peer identity with `superagent identity --state-dir <peer-state>` and verify the fingerprint with its owner. In **Station setup**, paste the peer JSON and enter the checked fingerprint. For automation, use `superagent pair --file <peer.json> --pin <verified-fingerprint>`.
+1. Export the peer identity with `superagent identity --state-dir <peer-state>` and verify the fingerprint with its owner. In **Station setup**, load the peer identity file and enter the checked fingerprint. For automation, use `superagent pair --file <peer.json> --pin <verified-fingerprint>`.
 2. At the receiving Station, paste the capability policy under **Approved capabilities** or use `superagent approve --file <policy.json>`. Owner entries are fingerprints of paired Stations. A protected replica visit requires approval for both the original owner and the standby.
 3. A provider maps each approved backup ID to a file in its own directory. Use a closed, self-contained SQLite backup. The archive keeps trials in the staging folder. Each trial gets its own private directory, including a trial interrupted by shutdown.
 
@@ -46,6 +46,22 @@ The library policy has this structure:
 For backup catalog approval, use `backup.catalog.v1` with `folder`, `owners`, `project`, and `backups`. Each backup has `backupId`, `checksum` (SHA-256), `createdAt` (UTC), and `copies` (archive fingerprints). The mission considers the newest first.
 
 For archive approval, use `backup.restore.sqlite.v1` with `folder`, `owners`, `project`, `staging` (an existing subdirectory), `catalogs` (approved paired catalog fingerprints), and `archives` (objects with `backupId` and relative `file`). Configure the allowed `probe` as `{"id":"release","value":"ready"}` and `report` as `checks` or `record`. The database needs the ordinary table `restore_probe` with `id` and `value` columns. The verifier reads one approved record from the verified copy. The current trial size limit is 128 MiB.
+
+## Give a Bridge backup addresses
+
+Supply addresses that reach the same running Station through different network paths. In **Station setup**, enter the backup addresses before downloading the identity file. Share the updated file and pair it under the independently confirmed fingerprint. With the CLI:
+
+```sh
+superagent identity --state-dir ARCHIVE --endpoint https://archive-lan.example --bridge-alternate https://archive-cellular.example --bridge-alternate https://archive-pan.example > archive-identity.json
+superagent pair --state-dir HOME --file archive-identity.json --pin VERIFIED_ARCHIVE_FINGERPRINT
+superagent bridge-check --state-dir HOME --pin VERIFIED_ARCHIVE_FINGERPRINT
+```
+
+Use up to three backup addresses in preference order. `bridge-check` reports the first reachable address that proves the paired Station identity and any unavailable addresses tried before it. Both Stations can advertise routes so that return traffic can switch paths too. Upgrade both peers before configuring backup routes.
+
+Every remote address uses HTTPS with a certificate trusted by the caller. Ethernet, Wi-Fi, a WAN or cellular connection, and a VPN can carry the Bridge when the OS can reach the configured address. For a nearby Bluetooth path, pair the devices and establish a Bluetooth Personal Area Network in the OS, then use the reachable PAN address or hostname. Use an address that matches the certificate. [Windows Bluetooth PAN setup](https://support.microsoft.com/en-us/windows/hardware/bluetooth/connect-to-a-bluetooth-network-in-windows) · [NetworkManager Bluetooth profiles](https://networkmanager.dev/docs/api/latest/nmcli-examples.html#example-17)
+
+After a transport interruption the Bridge can retry the same sealed handoff over another verified route. A prepared transfer retains its addresses across restarts. If all paths are unavailable, it waits for a reachable route. Protected execution also requires a reachable Lighthouse and current authority. Configure recovery separately for loss of the entire Station.
 
 ## Authorize a standby
 

@@ -41,7 +41,7 @@ export async function requestOperator(op, peer, action, data = {}) {
     type: 'operator-request', version: 1, action, recipient: peer.pin, caller: op.identity.publicKeyB64,
     issuedAt: new Date().toISOString(), data,
   });
-  const { key, station, outcome } = await exchangeOperator(peer.endpoint, peer.pin, action, request);
+  const { key, station, outcome } = await exchangeOperator(peer.endpoint, peer.pin, action, request, peer.bridgeAlternates);
   if (outcome.status === 'declined') {
     throw new StationError(typeof outcome.code === 'string' ? outcome.code : 'CAPABILITY', 'The peer did not approve this operation.');
   }
@@ -312,7 +312,7 @@ export async function advanceCapabilityVisit(op, id) {
     if (station.has('operator-finished.json') || station.has('retired.json')) return;
     const sender = peerByPin(profile, meta.sender);
     if (station.departure()) {
-      await resendOverBridge(station, { endpoint: sender.endpoint, pin: sender.pin });
+      await resendOverBridge(station, { endpoint: sender.endpoint, pin: sender.pin, bridgeAlternates: sender.bridgeAlternates });
       saveSlot(station, 'operator-finished', { status: 'returned' });
       return;
     }
@@ -367,7 +367,7 @@ export async function advanceCapabilityVisit(op, id) {
       });
     }
     if (portable && reason === 'expired') await reconcilePortableWrite(op, station, meta);
-    await returnOverBridge(station, { endpoint: sender.endpoint, pin: sender.pin });
+    await returnOverBridge(station, { endpoint: sender.endpoint, pin: sender.pin, bridgeAlternates: sender.bridgeAlternates });
     saveSlot(station, 'operator-finished', { status: 'returned' });
   });
 }

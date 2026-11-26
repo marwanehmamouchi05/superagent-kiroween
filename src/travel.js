@@ -276,7 +276,7 @@ export function departureDestination(record, pin) {
   return { receiverKey, receiverFingerprint, visa };
 }
 
-export function prepareDeparture(station, { record, pin, settlement = false, bridgeEndpoint, recoveryView }) {
+export function prepareDeparture(station, { record, pin, settlement = false, bridgeEndpoint, bridgeAlternates, recoveryView }) {
   const { receiverKey, receiverFingerprint, visa } = departureDestination(record, pin);
   if (Boolean(visa.settlement) !== settlement) {
     throw new StationError('VISA', 'the owner and destination must both approve a settlement trip');
@@ -356,6 +356,7 @@ export function prepareDeparture(station, { record, pin, settlement = false, bri
       receiverPublicKey: visa.receiverPublicKey,
       sealed,
       ...(bridgeEndpoint ? { bridgeEndpoint } : {}),
+      ...(bridgeAlternates?.length ? { bridgeAlternates } : {}),
       ...(passport.recovery ? { lighthouseTrip: recoveryView, protectedVisa: record } : {}),
       ...(settlement ? { modelReceiverBox: visa.receiverEncryptionKey } : {}),
       ...(pair ? {
@@ -644,7 +645,7 @@ export function returnHome(station, { out }) {
   return { ...station.inspect(), capsuleFile: filename };
 }
 
-export function prepareReturn(station, { bridgeEndpoint, recoveryView } = {}) {
+export function prepareReturn(station, { bridgeEndpoint, bridgeAlternates, recoveryView } = {}) {
   const visit = station.visit();
   if (!visit?.returnKey || !visit.permit || station.settlement()) {
     throw new StationError('VISA', 'no return is approved for this visitor');
@@ -679,6 +680,7 @@ export function prepareReturn(station, { bridgeEndpoint, recoveryView } = {}) {
     writeAtomic(station.file('departure.json'), JSON.stringify(station.sign({
       type: 'departure', returning: true, visaId: visit.permit, receiverPublicKey, sealed,
       ...(bridgeEndpoint ? { bridgeEndpoint } : {}),
+      ...(bridgeAlternates?.length ? { bridgeAlternates } : {}),
       ...(passport.recovery ? { lighthouseTrip: recoveryView } : {}),
       ...(visit.capability ? { returnHops: hops } : {}),
     })), 0o600);

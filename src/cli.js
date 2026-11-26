@@ -7,6 +7,7 @@ import { BridgeCryptoError, keyFingerprint } from './bridge-crypto.js';
 import {
   departOverBridge, inspectBridge, listenForBridge, resendOverBridge, resolveBridgeVisit, returnOverBridge,
 } from './bridge-delivery.js';
+import { isBridgeTransportFailure } from './bridge-inbox-wire.js';
 import { readBridgeStations } from './bridge-stations.js';
 import { createModel, ModelError } from './model.js';
 import { approveModelRuntime, hasManagedModel, startInstalledModel } from './model-runtime.js';
@@ -78,6 +79,7 @@ Options:
   --closure <file>    Receiver-signed closure for a visit that never arrived
   --pin <sha256>      Other Station's verified public-key fingerprint
   --bridge <origin>  Receiving Bridge HTTPS or loopback HTTP origin
+  --bridge-alternate <origin>  Backup origin for visit or return, repeat up to three times
   --stations <file>  JSON list of separate Station state and approved folders for one Bridge
   --backup-policy <file>  Owner policy for a catalog or archive Bridge listener
   --project <id>     Project for the backup mission
@@ -143,6 +145,7 @@ try {
       closure: { type: 'string' },
       pin: { type: 'string' },
       bridge: { type: 'string' },
+      'bridge-alternate': { type: 'string', multiple: true },
       stations: { type: 'string' },
       'backup-policy': { type: 'string' },
       project: { type: 'string' },
@@ -194,6 +197,9 @@ try {
 
 const [command] = parsed.positionals;
 function bridgeForTravel(values) {
+  if (values['bridge-alternate'] && values.bridge === undefined) {
+    throw new StationError('CONFIG', 'provide the primary Bridge origin with --bridge');
+  }
   if (values.bridge !== undefined && values.out !== undefined) {
     throw new StationError('CONFIG', 'choose either the Bridge origin or the capsule output file');
   }
@@ -278,7 +284,7 @@ const commands = {
     const terms = { visaFile: values.visa, pin: values.pin, settlement: values.settlement };
     return endpoint === undefined
       ? depart(station, { ...terms, out: values.out })
-      : departOverBridge(station, { ...terms, endpoint });
+      : departOverBridge(station, { ...terms, endpoint, bridgeAlternates: values['bridge-alternate'] });
   },
   arrive: (station) => {
     const admitted = arrive(station, { capsuleFile: parsed.values.capsule });
@@ -289,7 +295,7 @@ const commands = {
     const endpoint = bridgeForTravel(values);
     return endpoint === undefined
       ? returnHome(station, { out: values.out })
-      : returnOverBridge(station, { endpoint, pin: values.pin });
+      : returnOverBridge(station, { endpoint, pin: values.pin, bridgeAlternates: values['bridge-alternate'] });
   },
   reenter: (station) => reenter(station, { capsuleFile: parsed.values.capsule }),
   'bridge-listen': (stationOptions) => listenForBridge(stationOptions, {
@@ -323,9 +329,11 @@ const commands = {
   },
   'bridge-send': (station) => resendOverBridge(station, {
     endpoint: parsed.values.bridge, pin: parsed.values.pin, visaFile: parsed.values.visa,
+    bridgeAlternates: parsed.values['bridge-alternate'],
   }),
   'bridge-resolve': (station) => resolveBridgeVisit(station, {
     endpoint: parsed.values.bridge, pin: parsed.values.pin, visaFile: parsed.values.visa,
+    bridgeAlternates: parsed.values['bridge-alternate'],
     closureFile: parsed.values.closure,
   }),
   admission: (station) => parsed.values.status === undefined
@@ -446,7 +454,7 @@ try {
     } catch (error) {
       const waitingForRecovery = command === 'recover' && parsed.values.wait &&
         ['ACTIVE', 'STALE', 'LIGHTHOUSE_OFFLINE'].includes(error.code);
-      const waitingForBridge = waitForBridge && ['BRIDGE_OFFLINE', 'BUSY'].includes(error.code);
+      const waitingForBridge = waitForBridge && (isBridgeTransportFailure(error) || error.code === 'BUSY');
       const waitingForModel = waitForModel && ['MODEL', 'PROGRAM_OFFLINE', 'LIGHTHOUSE_OFFLINE', 'BUSY', 'STALE'].includes(error.code);
       const waitingForWork = (waitForPlan || watchInbox) && ['BUSY', 'LIGHTHOUSE_OFFLINE', 'STALE', 'WORK_EXPIRED'].includes(error.code);
       if (!waitingForRecovery && !waitingForBridge && !waitingForModel && !waitingForWork) throw error;

@@ -1,4 +1,8 @@
-# SuperAgent 2.0.2
+# SuperAgent 2.0.3
+
+Paired Stations can use a preferred Bridge address and up to three backup addresses. The Bridge verifies the same Station fingerprint on each path, preserves the sealed handoff across a connection change, and reconciles a saved receipt after an interrupted reply. Existing single-address peers and saved missions retain their formats. Use `bridge-check` after pairing to check the available path. [Setup and supported network paths](operator-guide.md#give-a-bridge-backup-addresses)
+
+## SuperAgent 2.0.2
 
 The Station console guides owners through pairing with an independently confirmed fingerprint, approving exact backup and library scopes, and configuring standby recovery. Activity shows the last recorded holder, intended destination, the signed chain of authority, and why a returning Station is fenced. Verify a saved record against the Station's pinned trust and download the signed record for offline review.
 

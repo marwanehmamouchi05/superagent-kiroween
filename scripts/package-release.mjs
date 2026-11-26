@@ -42,6 +42,8 @@ for (const required of [
   'scripts/verify-round2-cross-host.mjs', 'scripts/benchmark-round2-restore.mjs', 'scripts/benchmarks/round2_langgraph.py',
   'scripts/benchmarks/round2-requirements.txt', 'docs/kiroween-second-round.md', '.kiro/specs/superagent-second-round/requirements.md',
   'test/operator-visit-cancel.test.js', '.kiro/specs/superagent-kiroween-quality/requirements.md',
+  'src/bridge-routes.js', 'test/bridge-routes.test.js', 'test/operator-bridge-failover.test.js',
+  '.kiro/specs/superagent-second-round/resilient-bridge.md',
   'docs/operator-guide.md', 'docs/judge-quickstart.md', 'docs/release-notes.md',
   '.kiro/specs/superagent-operator-release/requirements.md',
 ]) {

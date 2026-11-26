@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import { keyFingerprint, verifySignedRecord } from './bridge-crypto.js';
 import { connectBridge, createBridgeInboxServer } from './bridge-inbox-wire.js';
+import { alternateBridgeOrigins } from './bridge-routes.js';
 import { recordDigest, verifyCustody } from './custody.js';
 import { endpointUrl } from './recovery-policy.js';
 import {
@@ -69,6 +70,7 @@ export function inspectBridge(station) {
       ...view, transferId, direction,
       handoffStatus: receipt ? 'delivered' : 'awaiting-receipt',
       ...(departure.bridgeEndpoint ? { bridgeEndpoint: departure.bridgeEndpoint } : {}),
+      ...(departure.bridgeAlternates ? { bridgeAlternates: departure.bridgeAlternates } : {}),
       ...(receipt ? { receiverFingerprint: receipt.receiverFingerprint, arrivalStatus: receipt.arrivalStatus } : {}),
     };
   }
@@ -78,19 +80,20 @@ export function inspectBridge(station) {
     : view;
 }
 
-export async function departOverBridge(station, { endpoint, visaFile, visaRecord, pin, settlement, onPrepared }) {
+export async function departOverBridge(station, { endpoint, bridgeAlternates, visaFile, visaRecord, pin, settlement, onPrepared }) {
   const record = visaRecord ?? readRecord(visaFile);
   const { receiverKey } = departureDestination(record, pin);
   const bridgeEndpoint = endpointUrl(endpoint, 'Bridge');
-  const send = await connectBridge(bridgeEndpoint, receiverKey);
+  const backups = alternateBridgeOrigins(bridgeAlternates, bridgeEndpoint);
+  const send = await connectBridge(bridgeEndpoint, receiverKey, backups);
   const recoveryView = await synchronizeTravel(station);
-  const departure = prepareDeparture(station, { record, pin, settlement, bridgeEndpoint, recoveryView });
+  const departure = prepareDeparture(station, { record, pin, settlement, bridgeEndpoint, bridgeAlternates: backups, recoveryView });
   await onPrepared?.(station.departure().payload);
   await authorizeTravel(station);
   return deliver(station, send, receiverKey, departure.agentId, 'visit', departure.sealed);
 }
 
-export async function returnOverBridge(station, { endpoint, pin }) {
+export async function returnOverBridge(station, { endpoint, bridgeAlternates, pin }) {
   const visit = station.visit();
   if (!visit?.returnKey || !visit.permit || station.settlement()) {
     throw new StationError('VISA', 'no return is approved for this visitor');
@@ -102,9 +105,10 @@ export async function returnOverBridge(station, { endpoint, pin }) {
   if (pin !== undefined) requirePin(receiverKey, pin);
   const agentId = station.loadPassport().agentId;
   const bridgeEndpoint = endpointUrl(endpoint, 'Bridge');
-  const send = await connectBridge(bridgeEndpoint, receiverKey);
+  const backups = alternateBridgeOrigins(bridgeAlternates, bridgeEndpoint);
+  const send = await connectBridge(bridgeEndpoint, receiverKey, backups);
   const recoveryView = await synchronizeTravel(station, { returning: true });
-  const capsule = prepareReturn(station, { bridgeEndpoint, recoveryView });
+  const capsule = prepareReturn(station, { bridgeEndpoint, bridgeAlternates: backups, recoveryView });
   await authorizeTravel(station);
   return deliver(station, send, receiverKey, agentId, 'return', capsule);
 }
@@ -130,7 +134,7 @@ function savedRecipient(station, departure, visaFile) {
   return key;
 }
 
-export async function resendOverBridge(station, { endpoint, pin, visaFile }) {
+export async function resendOverBridge(station, { endpoint, bridgeAlternates, pin, visaFile }) {
   const departure = station.departure()?.payload;
   if (!departure?.sealed) {
     throw new StationError('DEPARTED', 'the Station has no prepared capsule to deliver');
@@ -141,7 +145,8 @@ export async function resendOverBridge(station, { endpoint, pin, visaFile }) {
   const direction = departure.returning ? 'return' : 'visit';
   const recorded = recordedDelivery(station, agentId, direction, recordDigest(departure.sealed), receiverKey);
   if (recorded) return recorded;
-  const send = await connectBridge(endpoint ?? departure.bridgeEndpoint, receiverKey);
+  const backups = bridgeAlternates ?? (endpoint === undefined ? departure.bridgeAlternates : undefined);
+  const send = await connectBridge(endpoint ?? departure.bridgeEndpoint, receiverKey, backups);
   await authorizeTravel(station);
   return deliver(station, send, receiverKey, agentId, direction, departure.sealed);
 }
@@ -170,8 +175,8 @@ async function reclaimVisit(station, { departure, receiverKey, terms, closure, t
   };
 }
 
-export async function resolveBridgeVisit(station, { endpoint, pin, visaFile, closureFile }) {
-  if (endpoint !== undefined && closureFile !== undefined) {
+export async function resolveBridgeVisit(station, { endpoint, bridgeAlternates, pin, visaFile, closureFile }) {
+  if ((endpoint !== undefined || bridgeAlternates !== undefined) && closureFile !== undefined) {
     throw new StationError('CONFIG', 'choose a Bridge origin or a signed closure file');
   }
   const departure = station.departure();
@@ -210,7 +215,8 @@ export async function resolveBridgeVisit(station, { endpoint, pin, visaFile, clo
   if (origin === undefined) {
     throw new StationError('CONFIG', 'provide the receiving Bridge origin or a signed closure file');
   }
-  const send = await connectBridge(origin, receiverKey);
+  const backups = bridgeAlternates ?? (endpoint === undefined ? saved.bridgeAlternates : undefined);
+  const send = await connectBridge(origin, receiverKey, backups);
   const response = await send({ direction: 'resolve', capsule: saved.sealed });
   requireAgent(response, agentId);
   if (response.arrivalStatus === 'recorded') return recordDelivery(station, receiverKey, agentId, 'visit', response);

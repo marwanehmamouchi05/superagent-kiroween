@@ -497,6 +497,10 @@
               <dt>Bridge endpoint</dt><dd id="guided-identity-endpoint">—</dd>
             </dl>
             <p class="muted">Send the file to the peer owner. Read the fingerprint to them by phone or in person so they can confirm it independently.</p>
+            <label>Backup Bridge addresses (optional)
+              <textarea id="guided-identity-alternates" rows="2" spellcheck="false" aria-describedby="guided-identity-routes-help"></textarea>
+            </label>
+            <p id="guided-identity-routes-help" class="muted">Enter up to three addresses for this Station, one per line, in the order peers should try them.</p>
             <button type="button" id="guided-identity-download" class="secondary">Download identity file</button>
             <p id="guided-identity-status" class="guided-status" role="status" aria-live="polite"></p>
           </section>
