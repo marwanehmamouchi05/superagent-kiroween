@@ -9,6 +9,9 @@ export function wireCreator({ action, button, report, text, onInstall }) {
   const advisor = el('creator-advice');
   const adviceResult = el('creator-advice-result');
   const draftChoice = form.elements.draftModel;
+  const prepareRequest = el('creator-prepare-request');
+  const chatRequest = el('creator-chat-request');
+  const requestText = el('creator-request-text');
   let modelKey;
 
   function downloadBrief(brief) {
@@ -115,18 +118,50 @@ export function wireCreator({ action, button, report, text, onInstall }) {
   }), apply);
   el('creator-example').after(guided);
 
+  function draftInputs(data) {
+    let cases;
+    try { cases = JSON.parse(data.cases); }
+    catch { report('Enter your own examples with inputs and expected outputs before requesting a draft.', true); return; }
+    return { id: data.id, goal: data.goal, version: data.version,
+      ...(data.title.trim() ? { title: data.title.trim() } : {}), ...(data.kind ? { kind: data.kind } : {}), cases };
+  }
+
+  prepareRequest.addEventListener('click', async () => {
+    chatRequest.hidden = true;
+    const data = request();
+    const inputs = draftInputs(data);
+    if (!inputs) return;
+    prepareRequest.disabled = true;
+    try {
+      const prepared = await action('creator-draft-request', inputs, { quiet: true });
+      if (!prepared || JSON.stringify(data) !== JSON.stringify(request())) return;
+      requestText.value = prepared.prompt;
+      chatRequest.hidden = false;
+      requestText.focus();
+    } finally { prepareRequest.disabled = false; }
+  });
+
+  el('creator-copy-request').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(requestText.value);
+      report('Request copied. Paste it into the chat you want to use.');
+    } catch {
+      requestText.select();
+      report('Request selected. Copy it with your usual keyboard shortcut.');
+    }
+  });
+
   const draft = el('creator-draft');
   draft.addEventListener('click', async () => {
     const data = request();
     if (!data.draftModel) return report('Connect and choose a model to draft a recipe.', true);
-    let cases;
-    try { cases = JSON.parse(data.cases); }
-    catch { return report('Supply independent examples before requesting a draft.', true); }
+    const inputs = draftInputs(data);
+    if (!inputs) return;
     draft.disabled = true;
     try {
-      const next = await action('creator-draft', { id: data.id, goal: data.goal, version: data.version,
-        ...(data.title.trim() ? { title: data.title.trim() } : {}), ...(data.kind ? { kind: data.kind } : {}),
-        model: data.draftModel, cases, requestId: crypto.randomUUID() }, { quiet: true });
+      const next = await action('creator-draft', {
+        ...inputs, model: data.draftModel, requestId: crypto.randomUUID(),
+      }, { quiet: true });
       if (!next || JSON.stringify(data) !== JSON.stringify(request())) return;
       form.elements.recipe.value = JSON.stringify(next.recipe, null, 2);
       form.elements.kind.value = next.recipe.kind;
@@ -141,6 +176,8 @@ export function wireCreator({ action, button, report, text, onInstall }) {
   form.addEventListener('input', () => {
     preview.hidden = true;
     preview.replaceChildren();
+    chatRequest.hidden = true;
+    requestText.value = '';
   });
 
   el('creator-setup').addEventListener('click', async ({ currentTarget }) => {
@@ -164,7 +201,9 @@ export function wireCreator({ action, button, report, text, onInstall }) {
     let recipe;
     try {
       cases = JSON.parse(data.cases);
-      recipe = data.recipe.trim() ? JSON.parse(data.recipe) : undefined;
+      const pasted = data.recipe.trim();
+      const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(pasted);
+      recipe = pasted ? JSON.parse(fenced?.[1] ?? pasted) : undefined;
     } catch { return report('Enter valid JSON for the independent cases and recipe.', true); }
     if (submit) submit.disabled = true;
     let answer;

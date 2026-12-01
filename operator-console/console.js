@@ -69,7 +69,7 @@ async function action(name, data, { quiet = false } = {}) {
       selected = result.id;
       shell.inspect(!matchMedia('(max-width: 55rem)').matches);
     }
-    if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'creator-advise'].includes(name)) {
+    if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'creator-advise', 'creator-draft-request'].includes(name)) {
       const message = ['launch', 'dot-launch', 'skill-launch'].includes(name) ? 'Mission queued.'
         : name === 'workspace-consult' ? 'Model response ready.'
           : name === 'project-handoff' ? 'Continuation ready.'

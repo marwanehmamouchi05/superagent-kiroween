@@ -1,6 +1,6 @@
 # SuperAgent 2.0
 
-Start with the [standalone Station guide](docs/workspace-install.md). It covers installation, the Station console, Creator, a headless Airport, and pairing through the Bridge. The [Kiroween Resurrection quickstart](docs/kiroween-resurrection.md) uses this runtime.
+Start with the [plain-language guide](docs/start-here.md) to choose a job, create an agent with your usual AI, and understand what happens when the work moves. The [standalone Station guide](docs/workspace-install.md) covers installation, a headless Airport, and pairing through the Bridge. The [Kiroween Resurrection quickstart](docs/kiroween-resurrection.md) uses this runtime.
 
 The [quality verification guide](docs/kiroween-quality.md) reproduces a hard-stop recovery, an Airport admission refusal, the database restore and the browser acceptance checks.
 

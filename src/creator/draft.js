@@ -5,12 +5,8 @@ import { adviseAgentBuild } from './advice.js';
 import { creatorError, creatorSpec } from './profiles.js';
 import { compileCreatorRecipe, validateCreatorRecipe } from './recipes.js';
 
-export async function draftCreatorBuild(op, data) {
+function prepareDraft(data) {
   const spec = creatorSpec(data);
-  const model = op.platform?.models.get(data.model);
-  if (!model || !isId(data.requestId)) {
-    throw creatorError('Choose an approved Station model for this draft.', 'CREATOR_DRAFT');
-  }
   const advice = adviseAgentBuild({ goal: spec.goal, ...(data.kind ? { workload: data.kind } : {}) });
   if (advice.state === 'recommended' && advice.sdk !== 'compileCreatorRecipe') {
     throw creatorError('Download the build brief to author this agent using ' + advice.sdk + '.', 'CREATOR_DRAFT');
@@ -25,8 +21,24 @@ export async function draftCreatorBuild(op, data) {
     'Profile guidance: ' + JSON.stringify(advice.profile ?? data.kind ?? null),
     'Goal and examples: ' + JSON.stringify({ goal: spec.goal, cases: spec.cases }),
   ].join('\n');
+  if (Buffer.byteLength(prompt) > 14000) {
+    throw creatorError('Shorten the goal and examples to fit the draft budget.', 'CREATOR_DRAFT');
+  }
+  return { spec, advice, prompt };
+}
+
+export function creatorDraftRequest(data) {
+  return { prompt: prepareDraft(data).prompt };
+}
+
+export async function draftCreatorBuild(op, data) {
+  const { spec, advice, prompt } = prepareDraft(data);
+  const model = op.platform?.models.get(data.model);
+  if (!model || !isId(data.requestId)) {
+    throw creatorError('Choose an approved Station model for this draft.', 'CREATOR_DRAFT');
+  }
   const inputTokens = await model.countTokens(prompt);
-  if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || inputTokens > 6000 || Buffer.byteLength(prompt) > 14000) {
+  if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || inputTokens > 6000) {
     throw creatorError('Shorten the goal and examples to fit the draft budget.', 'CREATOR_DRAFT');
   }
   const result = await model.invoke({ key: recordDigest([op.pin, 'creator-draft', data.requestId]), prompt, maxOutputTokens: 1500 });

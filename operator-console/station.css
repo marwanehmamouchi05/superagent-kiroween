@@ -37,6 +37,12 @@
 .station-shell .panel h2 { font-size: 1.05rem; }
 .station-shell :is(input, textarea, select) { background: #151e27; border-color: var(--edge); }
 .station-shell .workspace-review { background: #202f38; border-color: #426257; }
+.station-shell .learn-guide { max-width: 49rem; line-height: 1.55; }
+.learn-guide > details { border-top: 1px solid var(--edge); padding: .75rem 0; }
+.learn-guide summary { cursor: pointer; font-weight: 650; }
+.learn-guide details :is(p, ul) { margin-top: .55rem; }
+.learn-guide li + li { margin-top: .35rem; }
+.learn-guide a { color: var(--accent); }
 
 .station-intro { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin: .5rem 0 1.5rem; }
 .station-intro h2 { margin: .08rem 0 .42rem; font-size: clamp(1.65rem, 3.9vw, 2.85rem); line-height: 1.12; letter-spacing: -.044em; }

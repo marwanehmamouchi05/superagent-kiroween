@@ -31,7 +31,7 @@ import { createWorkspaceCode } from './workspace/code-host.js';
 import { previewWorkspaceBatch } from './workspace/batch.js';
 import { advanceWorkspaceBatches, listWorkspaceBatches, workspaceBatchAction } from './workspace/batch-execution.js';
 import { creatorAction } from './creator/operator.js';
-import { draftCreatorBuild } from './creator/draft.js';
+import { creatorDraftRequest, draftCreatorBuild } from './creator/draft.js';
 import { createCreatorHost } from './creator/workbench.js';
 import { createLocalSemanticRanker } from './environment/semantic-provider.js';
 import { stationKiroBudget } from './environment/kiro-budget.js';
@@ -252,6 +252,7 @@ export async function startOperator(root, options = {}) {
 
 const consoleFiles = new Map([
   ['/', ['index.html', 'text/html']],
+  ['/start-here.md', ['../docs/start-here.md', 'text/markdown']],
   ...['console', 'station'].map((name) => ['/' + name + '.css', [name + '.css', 'text/css']]),
   ...['console', 'mission-builder', 'platform', 'station-tools', 'batch', 'creator', 'automation',
     'connections', 'kiro-workbench', 'library', 'shell', 'station-setup'].map((name) => ['/' + name + '.js', [name + '.js', 'text/javascript']]),
@@ -344,6 +345,7 @@ async function startAirport(op, root, {
       }
       if (req.method === 'POST' && req.url === '/api/action' && req.headers.origin === consoleOrigin) {
         const { action, data } = await body(req);
+        if (action === 'creator-draft-request') return json(res, 200, creatorDraftRequest(data));
         if (action === 'creator-draft') return json(res, 200, await draftCreatorBuild(op, data));
         if (action.startsWith('creator-')) return json(res, 200, await creatorAction(root, action, data, op.platform));
         if (action === 'assistant-grant') return json(res, 403, { error: 'Save assistant credentials through the local CLI.' });

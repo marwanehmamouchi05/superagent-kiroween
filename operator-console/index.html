@@ -25,6 +25,7 @@
         <button type="button" data-view="dots"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12 M4 10h12 M4 15h8"></path></svg>Saved work</button>
         <button type="button" data-view="automation"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 2l-6 9h5l-1 7 6-9h-5z"></path></svg>Automation</button>
         <button type="button" data-view="connections"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 12l4-4 M5 13l-1 1a3 3 0 0 0 4 4l4-4 M15 7l1-1a3 3 0 0 0-4-4L8 6"></path></svg>Connections</button>
+        <button type="button" data-view="learn">Learn</button>
       </nav>
       <footer class="station-footer"><span class="station-label" id="station-name">Local Station</span><span id="station-version"></span></footer>
     </aside>
@@ -151,6 +152,50 @@
       </details>
     </section>
       </section>
+      <section class="page" data-page="learn" hidden>
+        <section class="panel learn-guide" aria-labelledby="learn-title">
+          <h2 id="learn-title">Keep a job going across computers</h2>
+          <p>Give a SuperAgent a job and choose where it can work. Each machine sets its own permissions. If a protected job loses its current machine, an approved standby can continue from the last saved step and return a signed receipt.</p>
+          <div class="form-row">
+            <button type="button" data-view="missions">Open missions</button>
+            <button type="button" class="secondary" data-view="creator">Open Creator</button>
+          </div>
+          <details open>
+            <summary>See what you can do</summary>
+            <ul>
+              <li><strong>Check a backup.</strong> Run the check where the backup is stored and bring back the result.</li>
+              <li><strong>Find private files.</strong> Search a folder its owner approved and return the allowed details.</li>
+              <li><strong>Continue app work.</strong> Use commands a compatible app has approved and reopen saved work on a standby.</li>
+            </ul>
+            <p>Recovery needs an approved standby, a reachable recovery service, and access to the data and tools the job still needs.</p>
+          </details>
+          <details>
+            <summary>Create with the AI you already use</summary>
+            <p>In Creator, fill in the goal and examples. Prepare a chat request for ChatGPT, Claude, or another assistant, then bring its recipe back for testing. Use <strong>Connect a model</strong> to draft inside Creator with an OpenAI API, Anthropic API, or local model.</p>
+            <p>For work that uses another app or needs more complex steps, download a build brief for a developer or coding assistant to implement with the SDK.</p>
+          </details>
+          <details>
+            <summary>Send an agent and its tools</summary>
+            <p>A package contains the agent code and describes what it needs. Install a signed package and approve its operations on the machines where it can run. A built-in suitcase carries an approved tool and its rules with a compatible mission.</p>
+            <p>The Passport keeps the agent's identity. The Visa says what it can do on a particular machine and for how long. The Bridge carries the job between machines.</p>
+          </details>
+          <details>
+            <summary>Understand the Bridge checks</summary>
+            <p>The destination checks the trusted sender, the job's permission, and whether the code and suitcase match their approved versions. Portable packages run with limits and can request only the operations the destination allows.</p>
+            <p>These checks verify identity, integrity, and permission. General malware scanning is outside the shipped Bridge checks. Review and test new code before approving it.</p>
+          </details>
+          <details>
+            <summary>Understand when it saves time or model calls</summary>
+            <p>Use an approved routine for work with known steps. It can run without a model, even if an AI helped design it. Using a local model avoids provider inference charges and still uses your machine's resources.</p>
+            <p>In our six-case sales test, SuperAgent and a conventional agent using the same rules and model got five cases right and used the same number of tokens. The conventional agent was faster. In a separate shutdown test, an approved Ubuntu host finished the protected job while the original Windows machine was off.</p>
+          </details>
+          <details>
+            <summary>Check a result</summary>
+            <p>Open the completed mission to see what happened and download its signed receipt. To check it on another machine, use the verifier with trusted identities you confirmed separately.</p>
+          </details>
+          <p><a href="/start-here.md" download="superagent-start-here.md">Download the step-by-step guide</a></p>
+        </section>
+      </section>
       <section class="page" data-page="creator" hidden>
         <section class="panel creator-advisor" aria-labelledby="creator-advice-title">
           <div>
@@ -196,6 +241,16 @@
                 <label>Draft model<select id="creator-model" name="draftModel"><option value="">Choose a connected model</option></select></label>
                 <button type="button" class="secondary" id="creator-draft">Draft recipe</button>
               </div>
+              <button type="button" class="secondary" data-dialog="model-settings">Connect a model</button>
+              <details>
+                <summary>Use ChatGPT, Claude, or another chat assistant</summary>
+                <p>Enter the goal, package ID, and examples. Prepare a request to paste into your chat. Use examples you can share. Bring the reply back to Recipe JSON, then preview the build.</p>
+                <button type="button" class="secondary" id="creator-prepare-request">Prepare chat request</button>
+                <div id="creator-chat-request" hidden>
+                  <label>Request for your assistant<textarea id="creator-request-text" rows="8" spellcheck="false" readonly></textarea></label>
+                  <button type="button" class="secondary" id="creator-copy-request">Copy chat request</button>
+                </div>
+              </details>
               <label>Task<select name="kind"><option value="">Infer from the goal</option><option value="triage">Classify text</option><option value="search">Rank documents</option><option value="program">Custom program</option></select></label>
               <label>Profile<select name="profile"><option value="">Recommend a profile</option><option value="rules-v1">Ordered rules</option><option value="bm25-v1">BM25 relevance</option><option value="overlap-v1">Term overlap</option><option value="quickjs-program-v1">Typed QuickJS controller</option></select></label>
               <label>Approved model ID<input name="model" maxlength="64" placeholder="Optional"></label>

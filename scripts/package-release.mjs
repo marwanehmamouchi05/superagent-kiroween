@@ -44,7 +44,7 @@ for (const required of [
   'test/operator-visit-cancel.test.js', '.kiro/specs/superagent-kiroween-quality/requirements.md',
   'src/bridge-routes.js', 'test/bridge-routes.test.js', 'test/operator-bridge-failover.test.js',
   '.kiro/specs/superagent-second-round/resilient-bridge.md',
-  'docs/operator-guide.md', 'docs/judge-quickstart.md', 'docs/release-notes.md',
+  'docs/operator-guide.md', 'docs/start-here.md', 'docs/judge-quickstart.md', 'docs/release-notes.md',
   '.kiro/specs/superagent-operator-release/requirements.md',
 ]) {
   if (!files.has(required)) throw new Error('Release is missing ' + required);
