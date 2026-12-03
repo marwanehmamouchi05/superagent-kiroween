@@ -196,85 +196,161 @@
           <p><a href="/start-here.md" download="superagent-start-here.md">Download the step-by-step guide</a></p>
         </section>
       </section>
-      <section class="page" data-page="creator" hidden>
-        <section class="panel creator-advisor" aria-labelledby="creator-advice-title">
-          <div>
-            <h2 id="creator-advice-title">Design an agent</h2>
-            <p class="muted">Get a build brief for a developer or model to use with the SDK.</p>
-            <form id="creator-advice">
-              <label>What should the agent achieve?<textarea name="goal" rows="3" maxlength="900" placeholder="Find a usable backup and replan if the first Station is unavailable." required></textarea></label>
-              <label>Workload<select name="workload">
-                <option value="">Infer from the goal</option>
-                <option value="workflow">Fixed workflow with typed steps</option>
-                <option value="planning">Replan around failures</option>
-                <option value="hierarchy">Break a goal into subtasks</option>
-                <option value="coordination">Schedule jobs across Stations</option>
-                <option value="application">Work inside an application</option>
-                <option value="search">Find and rank documents</option>
-                <option value="triage">Classify input</option>
-                <option value="program">Calculate or transform data</option>
-              </select></label>
-              <label class="check"><input type="checkbox" name="memory"> Use verified project evidence</label>
-              <button>Recommend a profile</button>
-            </form>
+      <section class="page creator-page" data-page="creator" hidden>
+        <section class="panel creator-start" aria-labelledby="creator-start-title">
+          <p class="panel-caption">Creator</p>
+          <h2 id="creator-start-title">Create an agent</h2>
+          <p class="muted">Choose how to begin. Creator tests your examples and signs the build. Nothing is installed until you approve it.</p>
+          <div class="creator-choices" role="group" aria-label="How to begin">
+            <button type="button" class="creator-choice" id="creator-choose-template" aria-controls="creator-template" aria-pressed="false">
+              <strong>Start from a template</strong>
+              <span>Fill in a ready agent with your own numbers. No model needed.</span>
+            </button>
+            <button type="button" class="creator-choice" id="creator-choose-describe" aria-controls="creator-describe" aria-pressed="false">
+              <strong>Describe an agent</strong>
+              <span>Write a goal and examples. Draft with a connected model or the chat assistant you already use.</span>
+            </button>
           </div>
-          <div id="creator-advice-result" class="advisor-result" aria-live="polite">
-            <p class="muted">The brief includes the SDK entry point, approval scope, and acceptance checks.</p>
-          </div>
+          <ol class="creator-steps" id="creator-steps" aria-label="Creator progress">
+            <li data-step="details">Details</li>
+            <li data-step="test">Test &amp; review</li>
+            <li data-step="install">Approve and install</li>
+            <li data-step="try">Try your agent</li>
+          </ol>
         </section>
-        <div class="page-columns creator-build">
-        <section class="panel" aria-labelledby="creator-title">
-          <h2 id="creator-title">Build an agent package</h2>
-          <form id="creator-form">
+
+        <section class="panel creator-step" id="creator-template" aria-labelledby="creator-template-title" hidden>
+          <h2 id="creator-template-title" tabindex="-1">Shift Hours</h2>
+          <p class="muted">Calculates total hours from days worked and hours per day. Runs on this Station with zero model calls.</p>
+          <form id="creator-template-form" novalidate>
+            <div class="form-row">
+              <label>Agent name<input name="title" value="Shift Hours" maxlength="80" required></label>
+              <label>Package ID<input name="id" value="shift-hours" maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" required></label>
+              <label>Version<input name="version" value="1.0.0" maxlength="20" pattern="\d{1,6}\.\d{1,6}\.\d{1,6}" required></label>
+            </div>
+            <fieldset class="creator-examples">
+              <legend>Examples to test</legend>
+              <p class="muted">Enter the total you expect for each example. Creator compares it with what the agent calculates.</p>
+              <div id="creator-template-rows" class="creator-example-rows"></div>
+              <button type="button" class="secondary" id="creator-template-add">Add an example</button>
+            </fieldset>
+            <details class="creator-advanced">
+              <summary>Advanced options</summary>
+              <label class="check"><input type="checkbox" name="protected"> Protect the build with Lighthouse</label>
+              <p class="muted">Profile: Typed QuickJS controller. Program:</p>
+              <pre id="creator-template-source"></pre>
+              <button type="button" class="secondary" id="creator-template-open">Open in the recipe builder</button>
+            </details>
+            <div class="form-row"><button type="submit">Test &amp; review</button></div>
+          </form>
+        </section>
+
+        <section class="panel creator-step" id="creator-describe" aria-labelledby="creator-describe-title" hidden>
+          <h2 id="creator-describe-title" tabindex="-1">Describe an agent</h2>
+          <div class="creator-advisor">
+            <div>
+              <h3>1. Goal</h3>
+              <p class="muted">Creator recommends how to build it and prepares a build brief for a developer or model.</p>
+              <form id="creator-advice">
+                <label>What should the agent achieve?<textarea name="goal" rows="3" maxlength="900" placeholder="Calculate the packing labels needed from the number of boxes and labels per box." required></textarea></label>
+                <label>Workload<select name="workload">
+                  <option value="">Infer from the goal</option>
+                  <option value="workflow">Fixed workflow with typed steps</option>
+                  <option value="planning">Replan around failures</option>
+                  <option value="hierarchy">Break a goal into subtasks</option>
+                  <option value="coordination">Schedule jobs across Stations</option>
+                  <option value="application">Work inside an application</option>
+                  <option value="search">Find and rank documents</option>
+                  <option value="triage">Classify input</option>
+                  <option value="program">Calculate or transform data</option>
+                </select></label>
+                <label class="check"><input type="checkbox" name="memory"> Use verified project evidence</label>
+                <button>Recommend a profile</button>
+              </form>
+            </div>
+            <div id="creator-advice-result" class="advisor-result" aria-live="polite">
+              <p class="muted">The brief includes the SDK entry point, approval scope, and acceptance checks.</p>
+            </div>
+          </div>
+          <form id="creator-form" class="creator-build">
+            <h3>2. Examples and draft</h3>
             <label>Goal<textarea name="goal" rows="3" maxlength="900" placeholder="Rank recovery instructions for a search query and return the top 2." required></textarea></label>
             <div class="form-row">
-              <label>Package ID<input name="id" maxlength="64" pattern="[a-z0-9][a-z0-9._-]*" required></label>
+              <label>Package ID<input name="id" maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" required></label>
               <label>Version<input name="version" value="1.0.0" maxlength="20" required></label>
+              <label>Agent name<input name="title" maxlength="80" placeholder="Optional"></label>
             </div>
-            <label>Package title<input name="title" maxlength="80" placeholder="Optional"></label>
-            <label>Independent cases<textarea name="cases" rows="5" maxlength="3900" spellcheck="false" required></textarea></label>
-            <p class="muted">Supply independently expected inputs and outputs. Include a boundary or fallback case.</p>
-            <details>
-              <summary>Profile and permissions</summary>
-              <label>Recipe JSON<textarea name="recipe" rows="5" maxlength="3900" spellcheck="false" placeholder="Paste a typed recipe or draft one with a model."></textarea></label>
-              <div class="form-row">
-                <label>Draft model<select id="creator-model" name="draftModel"><option value="">Choose a connected model</option></select></label>
-                <button type="button" class="secondary" id="creator-draft">Draft recipe</button>
-              </div>
-              <button type="button" class="secondary" data-dialog="model-settings">Connect a model</button>
-              <details>
-                <summary>Use ChatGPT, Claude, or another chat assistant</summary>
-                <p>Enter the goal, package ID, and examples. Prepare a request to paste into your chat. Use examples you can share. Bring the reply back to Recipe JSON, then preview the build.</p>
-                <button type="button" class="secondary" id="creator-prepare-request">Prepare chat request</button>
-                <div id="creator-chat-request" hidden>
-                  <label>Request for your assistant<textarea id="creator-request-text" rows="8" spellcheck="false" readonly></textarea></label>
-                  <button type="button" class="secondary" id="creator-copy-request">Copy chat request</button>
+            <label>Examples (JSON list)<textarea name="cases" rows="5" maxlength="3900" spellcheck="false" required placeholder='[{"input":{"boxes":2,"labelsPerBox":3},"expected":{"labels":6}}, {"input":{"boxes":0,"labelsPerBox":4},"expected":{"labels":0}}]'></textarea></label>
+            <p class="muted">Write two to six examples with the output you expect for each. Include a boundary case such as zero.</p>
+            <fieldset class="creator-draft">
+              <legend>Draft the agent</legend>
+              <div class="creator-draft-options">
+                <div>
+                  <h4>With a connected model</h4>
+                  <div class="form-row">
+                    <label>Draft model<select id="creator-model" name="draftModel"><option value="">Choose a connected model</option></select></label>
+                    <button type="button" class="secondary" id="creator-draft">Draft recipe</button>
+                  </div>
+                  <p class="muted" id="creator-model-status" aria-live="polite">No model is connected. Connect one, or use another assistant.</p>
+                  <button type="button" class="secondary" data-dialog="model-settings">Connect a model</button>
                 </div>
-              </details>
+                <div>
+                  <h4>With ChatGPT, Claude, or another assistant</h4>
+                  <p class="muted">Prepare a request, paste it into your chat, then paste the reply below. Use examples you can share.</p>
+                  <button type="button" class="secondary" id="creator-prepare-request">Prepare chat request</button>
+                  <div id="creator-chat-request" hidden>
+                    <label>Request for your assistant<textarea id="creator-request-text" rows="8" spellcheck="false" readonly></textarea></label>
+                    <button type="button" class="secondary" id="creator-copy-request">Copy chat request</button>
+                  </div>
+                </div>
+              </div>
+              <label>Agent draft (recipe JSON)<textarea name="recipe" rows="5" maxlength="3900" spellcheck="false" placeholder="Paste the assistant's reply, or draft one with a connected model."></textarea></label>
+            </fieldset>
+            <details class="creator-advanced">
+              <summary>Advanced options</summary>
               <label>Task<select name="kind"><option value="">Infer from the goal</option><option value="triage">Classify text</option><option value="search">Rank documents</option><option value="program">Custom program</option></select></label>
               <label>Profile<select name="profile"><option value="">Recommend a profile</option><option value="rules-v1">Ordered rules</option><option value="bm25-v1">BM25 relevance</option><option value="overlap-v1">Term overlap</option><option value="quickjs-program-v1">Typed QuickJS controller</option></select></label>
               <label>Approved model ID<input name="model" maxlength="64" placeholder="Optional"></label>
               <label>Saved skill ID<input name="skill" maxlength="64" placeholder="Optional"></label>
               <label class="context-toggle"><input type="checkbox" name="protected"> Protect the build with Lighthouse</label>
+              <div class="form-row">
+                <button type="button" id="creator-example" class="secondary">Load the Shift Hours example</button>
+                <button type="button" id="creator-setup" class="secondary">Set up Creator</button>
+              </div>
             </details>
-            <div class="form-row">
-              <button type="button" id="creator-example" class="secondary">Load an example</button>
-              <button type="button" id="creator-setup" class="secondary">Set up Creator</button>
-              <button type="submit">Preview build</button>
-            </div>
+            <div class="form-row"><button type="submit">Test &amp; review</button></div>
           </form>
-          <div class="workspace-review" id="creator-preview" aria-live="polite" hidden></div>
         </section>
-        <section class="panel" aria-labelledby="creator-review-title">
-          <h2 id="creator-review-title">Build review</h2>
+
+        <section class="panel creator-step" id="creator-test" aria-labelledby="creator-test-title" hidden>
+          <h2 id="creator-test-title" tabindex="-1">Test &amp; review</h2>
+          <div class="workspace-review" id="creator-preview" aria-live="polite" hidden></div>
+          <div class="workspace-review" id="creator-result" aria-live="polite" hidden></div>
+        </section>
+
+        <section class="panel creator-step" id="creator-try" aria-labelledby="creator-try-title" hidden>
+          <h2 id="creator-try-title" tabindex="-1">Try your agent</h2>
+          <p class="muted" id="creator-try-scope"></p>
+          <form id="creator-try-form" novalidate>
+            <fieldset id="creator-try-fields" class="creator-example-rows"></fieldset>
+            <details class="creator-advanced" id="creator-try-advanced">
+              <summary>Advanced input</summary>
+              <label>Operation input JSON<textarea name="input" rows="3" spellcheck="false"></textarea></label>
+              <p class="muted">Leave empty to use the fields above. Other input types are available here and in Agents.</p>
+            </details>
+            <div class="form-row"><button type="submit">Run</button></div>
+          </form>
+          <div class="workspace-review" id="creator-run" aria-live="polite" hidden></div>
+        </section>
+
+        <details class="panel creator-resume">
+          <summary>Resume a saved build</summary>
           <form id="creator-review-form">
             <label>Creator mission ID<input name="id" maxlength="36" required></label>
             <label>Install project<input name="project" maxlength="64" placeholder="creator"></label>
             <button type="submit" class="secondary">Check build</button>
           </form>
-          <div class="workspace-review" id="creator-result" aria-live="polite" hidden></div>
-        </section>
-        </div>
+        </details>
       </section>
       <section class="page page-columns" data-page="library" aria-label="SuperAgents" hidden>
         <section class="panel" aria-labelledby="library-installed-title">

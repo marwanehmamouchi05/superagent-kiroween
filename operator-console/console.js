@@ -62,12 +62,12 @@ function button(label, callback, type = 'secondary') {
   return control;
 }
 
-async function action(name, data, { quiet = false } = {}) {
+async function action(name, data, { quiet = false, inspect = true } = {}) {
   try {
     const result = await api('/api/action', { action: name, data });
     if (['launch', 'dot-launch', 'skill-launch'].includes(name)) {
       selected = result.id;
-      shell.inspect(!matchMedia('(max-width: 55rem)').matches);
+      if (inspect) shell.inspect(!matchMedia('(max-width: 55rem)').matches);
     }
     if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'creator-advise', 'creator-draft-request'].includes(name)) {
       const message = ['launch', 'dot-launch', 'skill-launch'].includes(name) ? 'Mission queued.'
@@ -600,7 +600,7 @@ async function refresh() {
   try {
     const state = await api('/api/state');
     stationTools.update(state);
-    updateCreator(state.models);
+    updateCreator(state.models, state);
     updateLibrary(state.packages);
     const serialized = JSON.stringify(state);
     if (serialized !== lastState) {
@@ -660,20 +660,22 @@ element('overview-next-action').addEventListener('click', () => {
   }
 });
 element('verify-mission-result').addEventListener('click', () => { void verifyMission(); });
-element('download-record').addEventListener('click', async () => {
-  const run = currentRun();
-  if (!run?.downloadable) return;
+async function downloadRecord(id) {
   try {
-    const record = await api('/api/run-record/' + run.id);
+    const record = await api('/api/run-record/' + id);
     const url = URL.createObjectURL(new Blob([JSON.stringify(record, null, 2) + '\n'], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'superagent-' + run.id + '.json';
+    link.download = 'superagent-' + id + '.json';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
     report(error.message, true);
   }
+}
+element('download-record').addEventListener('click', () => {
+  const run = currentRun();
+  if (run?.downloadable) void downloadRecord(run.id);
 });
 element('save-finding').addEventListener('click', () => {
   const run = currentRun();
@@ -713,7 +715,7 @@ element('finding-preview').addEventListener('submit', async (event) => {
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 const updatePlatform = wirePlatform({ action, report, text });
 const shell = wireShell();
-const updateCreator = wireCreator({ action, button, report, text, onInstall: () => stationTools.refreshListing() });
+const updateCreator = wireCreator({ action, button, report, text, downloadRecord, onInstall: () => stationTools.refreshListing() });
 const automation = wireAutomation({ request: (name, data) => api('/api/action', { action: name, data }),
   button, report, text, enabled: Boolean(bearer) });
 wireConnections({ request: (name, data) => api('/api/action', { action: name, data }),

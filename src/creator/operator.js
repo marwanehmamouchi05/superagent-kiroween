@@ -71,6 +71,39 @@ function reviewCandidate(op, id) {
   return { ...evidence, recipe, compiled, signed, ref, artifact };
 }
 
+// Run each independent example against the compiled candidate, as the workbench does, so the operator sees
+// expected and observed outputs before approving a build. The signed build still repeats these checks.
+async function exampleChecks(op, spec) {
+  if (spec.mode !== 'recipe') return null;
+  const failed = (input, expected, reason) => ({ input, expected, observed: null, passed: false, reason: reason.slice(0, 180) });
+  let compiled;
+  try {
+    ({ compiled } = candidateFor(spec, spec.recipe));
+  } catch (error) {
+    if (!error.code) throw error;
+    return spec.cases.map(({ input, expected }) => failed(input, expected, error.message));
+  }
+  const record = signAgentPackage({ ...compiled, privateKey: op.identity.privateKey });
+  const checks = [];
+  for (const { input, expected } of spec.cases) {
+    try {
+      const { action } = await testAgentPackage(record, { operation: compiled.operation, project: CREATOR_PROJECT,
+        input, state: compiled.initialState }, op.pin);
+      if (action.type !== 'finish') {
+        checks.push(failed(input, expected, 'The agent did not finish with a result for this input.'));
+        continue;
+      }
+      const passed = same(action.output, expected);
+      checks.push({ input, expected, observed: action.output, passed,
+        reason: passed ? null : 'The agent returned a different output from the expected one.' });
+    } catch (error) {
+      if (!error.code) throw error;
+      checks.push(failed(input, expected, error.message));
+    }
+  }
+  return checks;
+}
+
 async function recommendations(op, data, runtime, launchId = randomUUID()) {
   const base = creatorSpec(data);
   if (!creatorId(base.id) || base.id === 'creator' || base.id === 'creator-model') {
@@ -162,10 +195,11 @@ async function recommendations(op, data, runtime, launchId = randomUUID()) {
     skill: learned ? { id: data.skill, revision: learned.revision, evidence: learned.evidence } : null };
   const serialized = JSON.stringify(spec);
   if (serialized.length > 4096 || Buffer.byteLength(serialized) > 7530) throw creatorError('Use shorter goals and independent examples for this portable build.');
+  const checks = await exampleChecks(op, spec);
   const preview = op.identity.sign({ type: 'creator-preview', format: 1, station: op.pin,
     launchId, expiresAt: Date.now() + previewLifetime, ref: storedPackage.ref, spec: serialized,
     protected: data.protected === true });
-  return { state: 'review', selected: profile, eligible, fits, profile: spec.profile, mode, model, recipe: spec.recipe,
+  return { state: 'review', selected: profile, eligible, fits, checks, profile: spec.profile, mode, model, recipe: spec.recipe,
     access: { project: CREATOR_PROJECT, commands: ['build'], modelCalls: model ? 1 : 0, childCommands: [], approvedTests: spec.cases.length,
       stations: stations ?? null }, preview };
 }
