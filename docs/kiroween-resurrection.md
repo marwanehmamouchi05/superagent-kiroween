@@ -4,13 +4,13 @@ SuperAgent revives the mobile software agent from General Magic's 1990s Telescri
 
 ## Submission description
 
-A developer installs a signed SuperAgent in a project notebook. The operator asks it to prepare the recovery checklist for Apollo. The agent saves a draft through the notebook's native command and asks a separately approved storage agent to check the available backups. The active editor stops after committing a checkpoint. Standby restores the notebook, reuses the signed finding, and finishes under the original Passport and mission. Judges can download and verify the run offline.
+An infrastructure operator needs a recovery checklist based on an approved backup even if the computer preparing it goes down. In the sample, SuperAgent saves a draft in the project notebook and asks a separately approved storage agent to check the backups. The active Editor process stops after committing a checkpoint. Standby restores the notebook, reuses the signed finding, and finishes the checklist under the original Passport and mission. Judges can verify the exported run offline.
 
 Choose Resurrection in the submission form. The official submission window closes December 4, 2026 at 2 p.m. Pacific Time. The source project's Git history starts on November 21, 2026. Disclose the shipped third-party dependencies and any other pre-existing work used in the submission. The source repository must be public on GitHub with its open-source license visible and `.kiro` at the root. Include a functional testing link and a public YouTube video under three minutes. [Official Kiroween rules](https://kiroween.devpost.com/rules)
 
 ## Judge quickstart
 
-Use the release archive's checksum, install the build with Node.js 24, and run `superagent-platform-demo --out-dir ./platform-evidence`. The demo can run entirely on synthetic data without a paid model. Open the private notebook links printed by the demo and approve the sample outage with Enter after the draft checkpoint. Continue to the standby notebook and examine the signed result. The release guide supplies the offline verifier and quorum check.
+Follow the quickstart to check the archive, run the notebook recovery, and verify its signed result. The demo stops the active Editor process. The separately powered laptop-shutdown result was recorded on 2.0.2. [Install and run the judge demo](judge-quickstart.md)
 
 ## Kiro write-up
 

@@ -8,7 +8,7 @@ On Windows PowerShell, from the directory containing the release archive:
 
 ```powershell
 $prefix = Join-Path $env:LOCALAPPDATA 'SuperAgentRuntime'
-npm install --global --prefix $prefix .\superagent-station-2.0.3.tgz
+npm install --global --prefix $prefix .\superagent-station-2.0.4.tgz
 $sa = Join-Path $prefix 'superagent.cmd'
 $state = Join-Path $env:LOCALAPPDATA 'SuperAgent\operator-home'
 & $sa init --state-dir $state --name 'Home'
@@ -18,7 +18,7 @@ $state = Join-Path $env:LOCALAPPDATA 'SuperAgent\operator-home'
 On Ubuntu:
 
 ```sh
-npm install --global --prefix "$HOME/.local" ./superagent-station-2.0.3.tgz
+npm install --global --prefix "$HOME/.local" ./superagent-station-2.0.4.tgz
 export PATH="$HOME/.local/bin:$PATH"
 export SUPERAGENT_STATE_DIR="$HOME/.local/state/superagent/home"
 superagent init --name Home

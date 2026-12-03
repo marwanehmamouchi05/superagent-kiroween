@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { keyFingerprint } from '../src/bridge-crypto.js';
-import { CATALOG, RESTORE, SEARCH, verifyCapabilityFinding } from '../src/capability-records.js';
+import { CATALOG, END_STATES, RESTORE, SEARCH, verifyCapabilityFinding } from '../src/capability-records.js';
 import { recordDigest, verifyCustody } from '../src/custody.js';
 import { operatorHistory, operatorVisits } from '../src/operator-run.js';
 import { operatorAction } from '../src/operator-service.js';
@@ -21,6 +21,7 @@ import { openOperator, peerRecord } from '../src/operator-store.js';
 import { verifyMissionRecord } from '../src/run-record.js';
 import { openStation } from '../src/station.js';
 import { exportRecord } from '../src/travel.js';
+import { requireDemoLoopback } from './demo-loopback.mjs';
 
 const CLI = fileURLToPath(new URL('../src/operator-cli.js', import.meta.url));
 const LIGHTHOUSE = fileURLToPath(new URL('../src/lighthouse-cli.js', import.meta.url));
@@ -260,6 +261,30 @@ export function builderSampleTrust(sample) {
   return { stations: sample.nodes.map(({ peer }) => peer.pin), lighthouses: [sample.lighthouse.pin] };
 }
 
+export async function waitForOlderBackup(sample, missionId) {
+  let home;
+  try {
+    return await waitFor(() => {
+      home = sample.find(sample.home, missionId);
+      if (home?.state === 'paused') throw new Error(home.error.code + ' ' + home.error.message);
+      if (END_STATES.includes(home?.state)) throw new Error('The mission settled before Archive reached the planned checkpoint.');
+      return sample.visits(sample.archive).find(({ stage, state, capability }) => stage?.missionId === missionId &&
+        state === 'checkpointed' && capability.input.backupId === 'older');
+    }, 'the older backup checkpoint');
+  } catch (error) {
+    const visits = sample.nodes.flatMap((node) => sample.visits(node)
+      .filter(({ capability, stage }) => capability?.missionId === missionId || stage?.missionId === missionId)
+      .map((visit) => node.name + ' ' + visit.capability.id + ' ' + visit.state +
+        (visit.error ? ' (' + visit.error.code + ' ' + (visit.error.message ?? '') + ')' : '')));
+    const attempt = home?.attempts?.at(-1);
+    const lastAttempt = attempt ? ' Last route attempt ' + attempt.status + (attempt.code ? ' (' + attempt.code + ')' : '') + '.' : '';
+    const waiting = home?.state?.startsWith('waiting-') && home.error ? ' ' + home.error.code + ' ' + home.error.message : '';
+    throw new Error('Restore stopped before the older-backup checkpoint. ' + error.message + ' Home was ' +
+      (home?.state ?? 'starting') + '.' + waiting + lastAttempt + ' Visits ' + (visits.join(', ') || 'none recorded') +
+      '. Check the local Bridge, Catalog approval, and Archive visit state.', { cause: error });
+  }
+}
+
 export async function runBuilderDemo({ pause, directory, output = console.log }) {
   const sample = await startOperatorSample({ mode: 'builder', output });
   try {
@@ -275,12 +300,7 @@ export async function runBuilderDemo({ pause, directory, output = console.log })
       run = await sample.launch({ planId: plan.id, revision: plan.revision, protected: true });
     }
     output(`Mission ${run.id} · Passport ${run.agentId}`);
-    const checkpoint = await waitFor(() => {
-      const state = sample.find(sample.home, run.id);
-      if (state?.error) throw new Error(state.error.code + ' ' + state.error.message);
-      return sample.visits(sample.archive).find((visit) => visit.stage?.missionId === run.id && visit.state === 'checkpointed' &&
-        visit.capability.input.backupId === 'older');
-    }, 'the older backup checkpoint');
+    const checkpoint = await waitForOlderBackup(sample, run.id);
     output('Archive committed an older-backup checkpoint at ' + checkpoint.stage.committedAt + ' under Visa ' + checkpoint.stage.permit + '.');
     await pause?.('Press Enter to stop the checkpointed Archive. ');
     await sample.archive.process.stop();
@@ -314,7 +334,7 @@ export async function runBuilderDemo({ pause, directory, output = console.log })
     exportRecord(record, result.runRecord);
     exportRecord(pins, trust);
     output('Replica opened the older SQLite backup and matched the probe. The library returned older-recovery.txt.');
-    output(`Verify offline with superagent verify-record --file "${record}" --trust "${pins}"`);
+    output('Verify offline with node "' + CLI + '" verify-record --file "' + record + '" --trust "' + pins + '"');
     output('RESULT ' + JSON.stringify({
       verified, checkpoint, stale, topology: [...sample.nodes.map(({ peer }) => peer), sample.lighthouse],
       record, pins, platform: process.platform, node: process.version,
@@ -333,9 +353,13 @@ if (commandPath && fs.existsSync(commandPath) && fs.realpathSync(commandPath) ==
   if (!['fallback', 'outage', 'search', 'builder'].includes(mode)) throw new Error('Choose fallback, outage, search, or builder.');
   const input = values.automatic ? null : terminal({ input: process.stdin, output: process.stdout });
   try {
+    await requireDemoLoopback();
     const pause = input ? (prompt) => input.question(prompt) : undefined;
     if (mode === 'builder') await runBuilderDemo({ pause, directory: values['out-dir'] });
     else await runOperatorDemo({ mode, pause });
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   } finally {
     input?.close();
   }

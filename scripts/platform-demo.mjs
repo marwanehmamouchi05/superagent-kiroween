@@ -15,6 +15,7 @@ import { exportRun, openStationProfile, signAgentPackage, stationAction, station
   stationVisits, verifyAgentPackage, verifyRun } from 'superagent-station/sdk';
 import { keyFingerprint } from '../src/bridge-crypto.js';
 import { openStation } from '../src/station.js';
+import { requireDemoLoopback } from './demo-loopback.mjs';
 
 const runtime = fileURLToPath(new URL('../', import.meta.url));
 const demoGoal = 'Prepare the approved recovery checklist for Apollo';
@@ -91,9 +92,11 @@ export async function startPlatformSample({ warm = false, holdAfter = 2, output 
   }
   try {
     fs.cpSync(path.join(runtime, 'examples'), external, { recursive: true });
-    const modules = path.join(external, 'node_modules');
-    fs.mkdirSync(modules);
-    fs.symlinkSync(fs.realpathSync(runtime), path.join(modules, 'superagent-station'), process.platform === 'win32' ? 'junction' : 'dir');
+    const sdkPackage = path.join(external, 'node_modules', 'superagent-station');
+    fs.mkdirSync(sdkPackage, { recursive: true });
+    fs.writeFileSync(path.join(sdkPackage, 'package.json'), JSON.stringify({ exports: { './sdk': './sdk.mjs' } }));
+    const sdkUrl = pathToFileURL(path.join(runtime, 'sdk/index.js')).href;
+    fs.writeFileSync(path.join(sdkPackage, 'sdk.mjs'), 'export * from ' + JSON.stringify(sdkUrl) + ';\n');
     const { libraryDefinition } = await import(pathToFileURL(path.join(external, 'reference-library/library.mjs')));
     const { notebookDefinition } = await import(pathToFileURL(path.join(external, 'project-notebook/notebook.mjs')));
     const worker = packageFor(root, 'storage-agent', libraryDefinition());
@@ -265,11 +268,15 @@ export async function runPlatformDemo({ output = console.log, pause, directory, 
     }
     if (directory) {
       fs.mkdirSync(directory, { recursive: true });
-      fs.writeFileSync(path.join(directory, `run-${run.id}.json`), runText, { mode: 0o600 });
-      fs.writeFileSync(path.join(directory, `trust-${run.id}.json`), JSON.stringify(sample.trust, null, 2) + '\n', { mode: 0o600 });
+      const recordFile = path.join(directory, 'run-' + run.id + '.json');
+      const trustFile = path.join(directory, 'trust-' + run.id + '.json');
+      fs.writeFileSync(recordFile, runText, { mode: 0o600 });
+      fs.writeFileSync(trustFile, JSON.stringify(sample.trust, null, 2) + '\n', { mode: 0o600 });
       fs.writeFileSync(path.join(directory, `evidence-${run.id}.json`), JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
       fs.copyFileSync(sample.agent.file, path.join(directory, 'notebook-agent.json'));
       fs.copyFileSync(sample.worker.file, path.join(directory, 'storage-agent.json'));
+      output('Verify offline with node "' + path.join(runtime, 'src/operator-cli.js') + '" verify-record --file "' +
+        recordFile + '" --trust "' + trustFile + '"');
     }
     output('The same Passport finished the native notebook with the approved apollo-r17 checklist.');
     output('RESULT ' + JSON.stringify({ ...verified, elapsedMs: evidence.elapsedMs, platform: evidence.platform }));
@@ -283,6 +290,7 @@ if (commandPath && fs.existsSync(commandPath) && fs.realpathSync(commandPath) ==
   const { values } = parseArgs({ options: { automatic: { type: 'boolean' }, 'out-dir': { type: 'string' }, benchmark: { type: 'boolean' } } });
   const input = values.automatic || values.benchmark ? null : terminal({ input: process.stdin, output: process.stdout });
   try {
+    await requireDemoLoopback();
     const directory = path.resolve(values['out-dir'] ?? 'superagent-platform-evidence');
     if (values.benchmark) {
       const cold = await runPlatformDemo({ directory: path.join(directory, 'cold'), outage: false });
@@ -290,5 +298,8 @@ if (commandPath && fs.existsSync(commandPath) && fs.realpathSync(commandPath) ==
       const comparison = { cold: cold.evidence, warm: warm.evidence };
       fs.writeFileSync(path.join(directory, 'package-cache-comparison.json'), JSON.stringify(comparison, null, 2) + '\n');
     } else await runPlatformDemo({ directory, pause: input ? (prompt) => input.question(prompt) : undefined });
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   } finally { input?.close(); }
 }

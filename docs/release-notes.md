@@ -1,4 +1,10 @@
-# SuperAgent 2.0.3
+# SuperAgent 2.0.4
+
+The installed notebook demo opens the SDK from a disposable example app using regular files. The demo checks local network access before starting its Stations and prints a verification command for the exported receipt. If the SQLite drill stops before the expected checkpoint, it reports Home's last known state and the visits it observed. [Judge quickstart](judge-quickstart.md)
+
+The Station console includes Learn and supports a Creator request you can copy to a chat assistant. Connect an approved model to draft inside Creator. Both paths use the same build review and approval. [Start with SuperAgent](start-here.md)
+
+## SuperAgent 2.0.3
 
 Paired Stations can use a preferred Bridge address and up to three backup addresses. The Bridge verifies the same Station fingerprint on each path, preserves the sealed handoff across a connection change, and reconciles a saved receipt after an interrupted reply. Existing single-address peers and saved missions retain their formats. Use `bridge-check` after pairing to check the available path. [Setup and supported network paths](operator-guide.md#give-a-bridge-backup-addresses)
 

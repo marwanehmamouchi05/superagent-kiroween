@@ -13,3 +13,9 @@ Verify the package inventory and regressions. Launch a typed program authored th
 Verify a model provider outage with two Stations that each advertise one execution slot. Keep the model branch paused and its dependent job waiting while a separately approved Station completes the independent job. Recover the original paused mission after the provider returns and verify all three signed results.
 
 Give the operator a Learn section and a downloadable first-run guide covering practical jobs, limits, model use, package and suitcase travel, Bridge checks, and signed receipts. From Creator, let the operator open the existing model setup or prepare the typed recipe request to paste into their own assistant. Preparing the request uses the same examples and recipe contract as connected drafting. The pasted reply follows the existing preview, build, and installation approvals. Confirm both paths in the installed console and confirm the included guide matches the runtime's controls and measured comparisons.
+
+## Independent judge launch checks
+
+The installed notebook sample must load the public SDK from its disposable external app directory when the host denies directory link creation. Both advertised demo commands must complete on an ordinary Windows account with local socket access and export records that verify after the sample exits. When the environment denies localhost networking, the launchers must report the failed prerequisite. A restore drill that stops before the expected checkpoint must report the last observed mission and visit state.
+
+Use one version-correct quickstart centered on the notebook demo and link the restore drill as a second example. Name the topology and interruption actually tested. Retain the earlier separately powered shutdown record with its original release version.
