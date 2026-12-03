@@ -14,6 +14,7 @@ export { signAgentPackage, verifyAgentPackage, validatePackageManifest } from '.
 export { signSharedBundle, verifySharedBundle } from '../src/environment/share-bundle.js';
 export { verifyAutomationReceipt } from '../src/environment/automation.js';
 export { validateSchema, validateValue } from '../src/platform/schemas.js';
+export { validateWorkspaceLayout, WORKSPACE_VIEWS } from '../src/workspace/layout.js';
 export { operatorAction as stationAction, previewAgentGoal, startOperator as startStation } from '../src/operator-service.js';
 export { openOperator as openStationProfile, peerRecord as stationIdentity } from '../src/operator-store.js';
 export { operatorHistory as stationHistory, operatorVisits as stationVisits, readOperatorRunRecord as exportRun } from '../src/operator-run.js';

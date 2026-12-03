@@ -6,6 +6,8 @@
   <title>SuperAgent Station</title>
   <link rel="stylesheet" href="/console.css">
   <link rel="stylesheet" href="/station.css">
+  <link rel="stylesheet" href="/workspace-layout.css">
+  <link rel="icon" type="image/png" href="/superagent-mark.png">
   <script type="module" src="/console.js"></script>
 </head>
 <body>
@@ -34,6 +36,7 @@
         <button class="icon-button nav-toggle" id="nav-toggle" type="button" aria-label="Toggle navigation" aria-controls="navigation" aria-expanded="false"><span aria-hidden="true">☰</span></button>
         <h1 id="page-title">Overview</h1>
         <p class="connection" id="connection" data-status="connecting" role="status">Connecting</p>
+        <button id="workspace-layout-open" class="secondary workspace-layout-open" type="button" aria-haspopup="dialog">Customize</button>
         <button class="icon-button inspector-toggle" id="inspector-toggle" type="button" aria-label="Show selected mission" aria-controls="inspector" aria-expanded="false" title="Selected mission"><span class="pane-glyph" aria-hidden="true"></span></button>
       </header>
       <p id="notice" role="status"></p>
@@ -198,17 +201,15 @@
       </section>
       <section class="page creator-page" data-page="creator" hidden>
         <section class="panel creator-start" aria-labelledby="creator-start-title">
-          <p class="panel-caption">Creator</p>
-          <h2 id="creator-start-title">Create an agent</h2>
-          <p class="muted">Choose how to begin. Creator tests your examples and signs the build. Nothing is installed until you approve it.</p>
+          <h2 id="creator-start-title">Create a SuperAgent</h2>
           <div class="creator-choices" role="group" aria-label="How to begin">
             <button type="button" class="creator-choice" id="creator-choose-template" aria-controls="creator-template" aria-pressed="false">
               <strong>Start from a template</strong>
-              <span>Fill in a ready agent with your own numbers. No model needed.</span>
+              <span>Choose a ready-made agent and test it with your own examples.</span>
             </button>
             <button type="button" class="creator-choice" id="creator-choose-describe" aria-controls="creator-describe" aria-pressed="false">
               <strong>Describe an agent</strong>
-              <span>Write a goal and examples. Draft with a connected model or the chat assistant you already use.</span>
+              <span>Describe the job and use your preferred assistant to draft it.</span>
             </button>
           </div>
           <ol class="creator-steps" id="creator-steps" aria-label="Creator progress">
@@ -225,8 +226,6 @@
           <form id="creator-template-form" novalidate>
             <div class="form-row">
               <label>Agent name<input name="title" value="Shift Hours" maxlength="80" required></label>
-              <label>Package ID<input name="id" value="shift-hours" maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" required></label>
-              <label>Version<input name="version" value="1.0.0" maxlength="20" pattern="\d{1,6}\.\d{1,6}\.\d{1,6}" required></label>
             </div>
             <fieldset class="creator-examples">
               <legend>Examples to test</legend>
@@ -236,6 +235,8 @@
             </fieldset>
             <details class="creator-advanced">
               <summary>Advanced options</summary>
+              <label>Package ID<input name="id" value="shift-hours" maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" required></label>
+              <label>Version<input name="version" value="1.0.0" maxlength="20" pattern="\d{1,6}\.\d{1,6}\.\d{1,6}" required></label>
               <label class="check"><input type="checkbox" name="protected"> Protect the build with Lighthouse</label>
               <p class="muted">Profile: Typed QuickJS controller. Program:</p>
               <pre id="creator-template-source"></pre>
@@ -331,6 +332,7 @@
         <section class="panel creator-step" id="creator-try" aria-labelledby="creator-try-title" hidden>
           <h2 id="creator-try-title" tabindex="-1">Try your agent</h2>
           <p class="muted" id="creator-try-scope"></p>
+          <div class="creator-run-grid">
           <form id="creator-try-form" novalidate>
             <fieldset id="creator-try-fields" class="creator-example-rows"></fieldset>
             <details class="creator-advanced" id="creator-try-advanced">
@@ -341,6 +343,7 @@
             <div class="form-row"><button type="submit">Run</button></div>
           </form>
           <div class="workspace-review" id="creator-run" aria-live="polite" hidden></div>
+          </div>
         </section>
 
         <details class="panel creator-resume">
@@ -796,6 +799,37 @@
       </section>
     </aside>
   </div>
+  <dialog id="workspace-layout-dialog" class="workspace-layout-dialog" aria-labelledby="workspace-layout-title">
+    <h2 id="workspace-layout-title">Customize your workspace</h2>
+    <p class="dialog-error" role="alert" hidden></p>
+    <div class="workspace-layout-editor">
+      <div class="stack">
+        <label>What should this workspace do?<textarea rows="4" id="workspace-layout-request" maxlength="1200" placeholder="Put project notes and active jobs first. Use a light canvas with a blue accent."></textarea></label>
+        <label>Design model<select id="workspace-layout-model"><option value="">Choose a connected model</option></select></label>
+        <div class="workspace-layout-actions">
+          <button id="workspace-layout-draft" type="button" disabled>Draft a design</button>
+          <button id="workspace-layout-export-prompt" class="secondary" type="button">Copy request for your assistant</button>
+        </div>
+        <textarea id="workspace-layout-prompt" aria-label="Request for your assistant" rows="5" readonly hidden></textarea>
+        <details>
+          <summary>Paste or edit a design</summary>
+          <label>Workspace layout JSON<textarea id="workspace-layout-json" rows="8" maxlength="14000" spellcheck="false"></textarea></label>
+          <button id="workspace-layout-preview-import" type="button" class="secondary">Preview design</button>
+        </details>
+      </div>
+      <section aria-label="Workspace design preview">
+        <h3>Preview</h3>
+        <div id="workspace-layout-preview" class="personal-workspace" aria-live="polite" hidden></div>
+      </section>
+    </div>
+    <div class="workspace-layout-actions">
+      <button id="workspace-layout-apply" type="button" disabled>Apply design</button>
+      <button id="workspace-layout-download" type="button" class="secondary" disabled>Export design</button>
+      <button id="workspace-layout-undo" type="button" class="secondary" disabled>Undo last change</button>
+      <button id="workspace-layout-reset" type="button" class="secondary" disabled>Restore standard overview</button>
+      <button type="button" class="secondary" data-close>Close</button>
+    </div>
+  </dialog>
   <dialog id="model-settings" aria-labelledby="model-settings-title">
     <div class="dialog-head"><h2 id="model-settings-title">Connect a model</h2><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
     <form id="model-connect">

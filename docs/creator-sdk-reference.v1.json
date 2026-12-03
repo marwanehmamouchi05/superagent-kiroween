@@ -1,0 +1,186 @@
+{
+  "format": "superagent.creator-reference",
+  "version": 1,
+  "sdk": "superagent-station/sdk",
+  "nodeMinimum": 24,
+  "authority": {
+    "schemaValidator": "validateSchema",
+    "uses": "For typed Creator recipes. SDK controllers with host operations have separate manifests and approvals.",
+    "operation": "run",
+    "valueValidator": "validateValue",
+    "compiler": "compileCreatorRecipe",
+    "runtimeModelCalls": 0,
+    "recipeValidator": "validateCreatorRecipe",
+    "recipeKeys": {
+      "triage": [
+        "kind",
+        "rules",
+        "fallback"
+      ],
+      "search": [
+        "kind",
+        "ranking",
+        "limit"
+      ],
+      "program": [
+        "kind",
+        "source",
+        "input",
+        "output"
+      ]
+    },
+    "testCases": "Keep independent expected cases in the outer request, alongside the recipe."
+  },
+  "valueSchemas": {
+    "object": {
+      "required": [
+        "example"
+      ],
+      "type": "object",
+      "properties": {
+        "example": {
+          "type": "boolean"
+        }
+      }
+    },
+    "string": {
+      "maxLength": 100,
+      "type": "string"
+    },
+    "integer": {
+      "min": 0,
+      "type": "integer",
+      "max": 100
+    },
+    "boolean": {
+      "type": "boolean"
+    },
+    "array": {
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "maxLength": 100,
+        "type": "string"
+      }
+    }
+  },
+  "examples": {
+    "goal": {
+      "workload": "program",
+      "goal": "Calculate total shift hours from the number of days and hours per day."
+    },
+    "request": {
+      "id": "shift-hours-reference",
+      "title": "Shift Hours",
+      "version": "1.0.0",
+      "goal": "Calculate total shift hours from the number of days and hours per day.",
+      "kind": "program",
+      "cases": [
+        {
+          "expected": {
+            "total": 35
+          },
+          "input": {
+            "days": 5,
+            "hours": 7
+          }
+        },
+        {
+          "expected": {
+            "total": 0
+          },
+          "input": {
+            "days": 0,
+            "hours": 6
+          }
+        }
+      ],
+      "recipe": {
+        "kind": "program",
+        "input": {
+          "required": [
+            "days",
+            "hours"
+          ],
+          "type": "object",
+          "properties": {
+            "days": {
+              "min": 0,
+              "type": "integer",
+              "max": 1000
+            },
+            "hours": {
+              "min": 0,
+              "type": "integer",
+              "max": 1000
+            }
+          }
+        },
+        "source": "function compute({days, hours}) { return {total: days * hours}; }",
+        "output": {
+          "required": [
+            "total"
+          ],
+          "type": "object",
+          "properties": {
+            "total": {
+              "min": 0,
+              "type": "integer",
+              "max": 1000000
+            }
+          }
+        }
+      }
+    },
+    "heldOut": {
+      "expected": {
+        "total": 42
+      },
+      "input": {
+        "days": 6,
+        "hours": 7
+      }
+    },
+    "triage": {
+      "kind": "triage",
+      "rules": [
+        {
+          "terms": [
+            "shift"
+          ],
+          "label": "schedule"
+        }
+      ],
+      "fallback": "other"
+    },
+    "search": {
+      "kind": "search",
+      "limit": 2,
+      "ranking": "bm25"
+    },
+    "launch": {
+      "kind": "agent",
+      "protected": false,
+      "input": {
+        "ref": {
+          "digest": "REPLACE_WITH_APPROVED_DIGEST",
+          "id": "REPLACE_WITH_APPROVED_ID",
+          "version": "REPLACE_WITH_APPROVED_VERSION"
+        },
+        "project": "creator",
+        "operation": "run",
+        "input": {
+          "days": 6,
+          "hours": 7
+        },
+        "initialState": {}
+      }
+    },
+    "trustShape": {
+      "stations": [
+        "REPLACE_WITH_INDEPENDENTLY_CONFIRMED_STATION_FINGERPRINT"
+      ],
+      "lighthouses": []
+    }
+  }
+}

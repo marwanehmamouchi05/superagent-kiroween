@@ -2,6 +2,8 @@
 
 Creator helps choose how an agent should reason from its task. It exports a build brief that a developer or an LLM can implement with the SDK. For typed recipes, Creator also builds and checks the candidate in QuickJS under its own Passport. The Station owner reviews the source and approves the exact artifact for installation.
 
+Start with the [first agent walkthrough](creator-quickstart.md) for the guided template or the [reference for coding assistants](creator-sdk-for-assistants.md) for the SDK and automation.
+
 ## Design the agent
 
 Open **Creator** and enter the goal under **Design an agent**. Choose the workload when a goal spans several methods. Creator recommends a typed program for known computations, lexical retrieval for approved documents, a bounded planner for replanning, or a hierarchical planner for larger goals with typed subtasks. For multi-Station jobs it points to scheduling, and for native application work it gives the durable host entry point. The brief names the SDK method, prerequisites, permission boundaries, and independent checks.

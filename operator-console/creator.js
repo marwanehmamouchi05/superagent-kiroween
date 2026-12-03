@@ -419,7 +419,7 @@ export function wireCreator({ action, button, report, text, onInstall, downloadR
           setup.disabled = true;
           const enabled = await action('creator-setup', answer.model ? { model: answer.model } : {}, { quiet: true });
           if (!enabled) { setup.disabled = false; return; }
-          report('Creator approved on this Station. Testing again.');
+          report('Testing your examples.');
           await requestPreview(payload, context);
         }, '');
         preview.append(setup);
@@ -439,15 +439,15 @@ export function wireCreator({ action, button, report, text, onInstall, downloadR
     const facts = document.createElement('dl');
     facts.className = 'creator-facts';
     facts.append(
-      text('dt', 'Method'), text('dd', answer.selected.method + ' · ' + answer.selected.rationale),
+      text('dt', 'Method'), text('dd', answer.profile === 'quickjs-program-v1' ? 'Local calculation or transformation' : answer.selected.method),
       text('dt', 'Execution mode'), text('dd', answer.mode === 'model'
         ? 'One approved model call to ' + answer.model + ' proposes the recipe.'
-        : 'Model-free. Zero model calls to build or run.'),
+        : 'The signed build and installed agent use zero model calls.'),
       text('dt', 'Data access'), text('dd', 'Runs in the ' + answer.access.project + ' workbench project. The build requests ' +
         (answer.access.childCommands.length ? answer.access.childCommands.join(', ') : 'no native commands') + '.'),
       text('dt', 'Examples checked'), text('dd', String(answer.access.approvedTests)));
     preview.append(facts);
-    if (answer.access.stations?.length) preview.append(text('p', answer.access.stations.map(({ name }) => name).join(', ') + ' can run this build.'));
+    if (answer.access.stations?.length) preview.append(text('p', 'Available on ' + answer.access.stations.map(({ name }) => name).join(', ') + '.'));
     if (answer.eligible.length > 1) {
       const list = text('ul', '');
       for (const profile of answer.eligible) {
@@ -477,8 +477,8 @@ export function wireCreator({ action, button, report, text, onInstall, downloadR
       if (!queued) { sign.disabled = false; return; }
       reviewForm.elements.id.value = queued.id;
       result.hidden = false;
-      result.replaceChildren(text('p', 'Creator build queued.'), text('code', queued.id));
-      report('Creator build queued.');
+      result.replaceChildren(text('p', 'Preparing the signed build…'));
+      report('Preparing the signed build.');
       await inspectBuild(queued.id, true);
     }, '');
     preview.append(sign);
@@ -528,7 +528,7 @@ export function wireCreator({ action, button, report, text, onInstall, downloadR
     const model = manifest.hosts?.model ?? null;
     const dataEntries = manifest.hosts?.data ?? [];
     result.replaceChildren(text('h3', review.ref.id + ' · ' + review.ref.version),
-      text('p', review.profile.id + ' · Signed build verified', 'verified-badge'));
+      text('p', 'Signed build verified', 'verified-badge'));
     const scope = document.createElement('dl');
     scope.className = 'creator-facts';
     scope.append(
@@ -589,8 +589,7 @@ export function wireCreator({ action, button, report, text, onInstall, downloadR
     tryForm.elements.input.value = '';
     tryForm.elements.input.closest('label')?.classList.toggle('creator-wide', !structured);
     el('creator-try-advanced').open = !structured;
-    el('creator-try-scope').textContent = 'Runs ' + operation + ' in project ' + approved.project +
-      ' on this Station under the local approval you just gave.';
+    el('creator-try-scope').textContent = 'Run the approved agent on this Station with your own input.';
     const rows = structured ? Object.entries(schema.properties).map(([field, spec]) => {
       const label = document.createElement('label');
       const required = schema.required.includes(field);
@@ -672,7 +671,7 @@ export function wireCreator({ action, button, report, text, onInstall, downloadR
     tried.id = launched.id;
     tried.input = input;
     runKey = '';
-    report('Run queued.');
+    report('Running your example.');
     draw();
   });
 
@@ -706,16 +705,19 @@ export function wireCreator({ action, button, report, text, onInstall, downloadR
     box.replaceChildren(text('h3', 'Result of this run'));
     const facts = document.createElement('dl');
     facts.className = 'creator-facts';
-    facts.append(text('dt', 'Run'), text('dd', tried.id), text('dt', 'Input'), text('dd', plain(tried.input)),
-      text('dt', 'Status'), text('dd', state.charAt(0).toUpperCase() + state.slice(1)));
+    facts.append(text('dt', 'Status'), text('dd', state.charAt(0).toUpperCase() + state.slice(1)));
     if (run?.error) facts.append(text('dt', 'Problem'), text('dd', run.error.message));
     facts.append(text('dt', 'Model calls in this run'), text('dd', Number.isInteger(calls) ? String(calls) : '—'));
     if (output) {
       const hours = typeof output.total === 'number' && tried.approved.ref.id === 'shift-hours';
-      facts.append(text('dt', 'Result'), text('dd', hours ? output.total + ' hours' : plain(output), hours ? 'creator-answer' : ''));
-      if (hours) facts.append(text('dt', 'Output'), text('dd', plain(output)));
+      box.append(text('p', hours ? output.total + ' hours' : plain(output), 'creator-answer'));
+      if (hours) box.append(text('p', tried.input.days + ' days × ' + tried.input.hours + ' hours per day', 'muted'));
     }
     box.append(facts);
+    const details = document.createElement('details');
+    details.className = 'creator-advanced';
+    details.append(text('summary', 'Run details'), text('p', tried.id), text('pre', JSON.stringify({ input: tried.input, output }, null, 2)));
+    box.append(details);
     if (run?.downloadable) {
       const verify = button(check?.status === 'verified' ? 'Verify again' : 'Verify signed result', () => verifyRun(tried.id), 'secondary');
       verify.dataset.key = 'verify';
@@ -729,7 +731,7 @@ export function wireCreator({ action, button, report, text, onInstall, downloadR
         box.append(text('p', 'Verified', 'verified-badge'),
           text('p', 'The Station accepted the signed record. Recorded model calls: ' + (metrics ? metrics.modelCalls : '—') + '.', 'muted'));
       } else if (check) box.append(text('p', 'Not verified. ' + check.message, 'failure'));
-      else box.append(text('p', 'The signed result has not been checked yet.', 'muted'));
+      else box.append(text('p', 'Check the signed result before sharing the receipt.', 'muted'));
     } else if (run && !activity(run) && run.state !== 'completed') {
       box.append(text('p', 'This run did not produce a signed result.', 'muted'));
     }

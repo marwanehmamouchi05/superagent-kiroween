@@ -4,6 +4,7 @@ import { renderPortable, wirePlatform } from './platform.js';
 import { wireStationTools } from './station-tools.js';
 import { wireShell } from './shell.js';
 import { wireCreator } from './creator.js';
+import { wireWorkspaceLayout } from './workspace-layout.js';
 import { wireAutomation } from './automation.js';
 import { wireConnections } from './connections.js';
 import { wireLibrary } from './library.js';
@@ -69,7 +70,8 @@ async function action(name, data, { quiet = false, inspect = true } = {}) {
       selected = result.id;
       if (inspect) shell.inspect(!matchMedia('(max-width: 55rem)').matches);
     }
-    if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'creator-advise', 'creator-draft-request'].includes(name)) {
+    if (!['workspace-list', 'project-read', 'project-context', 'share-list', 'creator-advise', 'creator-draft-request', 'layout-read',
+      'layout-preview', 'layout-draft-request', 'layout-draft', 'layout-apply', 'layout-undo'].includes(name)) {
       const message = ['launch', 'dot-launch', 'skill-launch'].includes(name) ? 'Mission queued.'
         : name === 'workspace-consult' ? 'Model response ready.'
           : name === 'project-handoff' ? 'Continuation ready.'
@@ -601,6 +603,7 @@ async function refresh() {
     const state = await api('/api/state');
     stationTools.update(state);
     updateCreator(state.models, state);
+    void updateWorkspaceLayout(state);
     updateLibrary(state.packages);
     const serialized = JSON.stringify(state);
     if (serialized !== lastState) {
@@ -715,6 +718,7 @@ element('finding-preview').addEventListener('submit', async (event) => {
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
 const updatePlatform = wirePlatform({ action, report, text });
 const shell = wireShell();
+const updateWorkspaceLayout = wireWorkspaceLayout({ action, shell, button, report, text });
 const updateCreator = wireCreator({ action, button, report, text, downloadRecord, onInstall: () => stationTools.refreshListing() });
 const automation = wireAutomation({ request: (name, data) => api('/api/action', { action: name, data }),
   button, report, text, enabled: Boolean(bearer) });

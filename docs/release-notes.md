@@ -1,4 +1,10 @@
-# SuperAgent 2.0.4
+# SuperAgent 2.0.5
+
+Creator starts with a template or a goal, shows expected and actual test results, and guides the operator through exact package approval and the first signed result. The Shift Hours path runs with zero model calls. The human guide and versioned assistant reference ship together.
+
+The console composes a workspace from an operator request or an imported model draft. The owner can preview sections, navigation, theme and shortcuts, apply them, and restore the previous design. [Creator walkthrough](creator-quickstart.md) · [Workspace customization](workspace-design.md)
+
+## SuperAgent 2.0.4
 
 The installed notebook demo opens the SDK from a disposable example app using regular files. The demo checks local network access before starting its Stations and prints a verification command for the exported receipt. If the SQLite drill stops before the expected checkpoint, it reports Home's last known state and the visits it observed. [Judge quickstart](judge-quickstart.md)
 

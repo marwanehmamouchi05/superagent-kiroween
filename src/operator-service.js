@@ -28,6 +28,7 @@ import { trafficMetrics } from './platform/traffic.js';
 import { rememberConsultation, workspaceAction, workspaceChatHistory } from './workspace/operator.js';
 import { consultWorkspaceAssistant, workspaceChatAction } from './workspace/assistant.js';
 import { createWorkspaceCode } from './workspace/code-host.js';
+import { draftWorkspaceLayout, workspaceLayoutAction, workspaceLayoutPrompt } from './workspace/layout.js';
 import { previewWorkspaceBatch } from './workspace/batch.js';
 import { advanceWorkspaceBatches, listWorkspaceBatches, workspaceBatchAction } from './workspace/batch-execution.js';
 import { creatorAction } from './creator/operator.js';
@@ -69,6 +70,8 @@ function workspaceKiroModels(op) {
 
 export async function operatorAction(root, action, data = {}, options = {}) {
   if (action.startsWith('creator-')) return creatorAction(root, action, data);
+  if (action === 'layout-draft-request') return { prompt: workspaceLayoutPrompt(openOperator(root), data.request) };
+  if (action.startsWith('layout-')) return workspaceLayoutAction(root, action, data);
   if (action === 'airport-status') return airportStatus(openOperator(root));
   if (action === 'bridge-check') {
     const peer = openOperator(root).config().peers.find(({ pin }) => pin === data.pin);
@@ -146,7 +149,7 @@ export function verifyLocalResult(op, data) {
   const summary = { verified: true, id: data.id, missionId: checked.missionId, agentId: checked.agentId, outcome: checked.outcome,
     recoveryHops: checked.recoveryHops, attested: record.payload.authority !== null };
   if (record.payload.type === 'operator-platform-run') {
-    return { ...summary, kind: 'agent', package: checked.package, operation: run.request.operation, turns: checked.turns,
+    return { ...summary, kind: 'agent', package: checked.package, operation: run.request.operation, turns: checked.turns, metrics: checked.metrics,
       output: run.result?.output ?? null };
   }
   return { ...summary, kind: 'plan', planId: checked.planId, revision: checked.revision, findings: checked.findings,
@@ -253,9 +256,10 @@ export async function startOperator(root, options = {}) {
 const consoleFiles = new Map([
   ['/', ['index.html', 'text/html']],
   ['/start-here.md', ['../docs/start-here.md', 'text/markdown']],
-  ...['console', 'station'].map((name) => ['/' + name + '.css', [name + '.css', 'text/css']]),
+  ['/superagent-mark.png', ['superagent-mark.png', 'image/png']],
+  ...['console', 'station', 'workspace-layout'].map((name) => ['/' + name + '.css', [name + '.css', 'text/css']]),
   ...['console', 'mission-builder', 'platform', 'station-tools', 'batch', 'creator', 'automation',
-    'connections', 'kiro-workbench', 'library', 'shell', 'station-setup'].map((name) => ['/' + name + '.js', [name + '.js', 'text/javascript']]),
+    'connections', 'kiro-workbench', 'library', 'shell', 'station-setup', 'workspace-layout'].map((name) => ['/' + name + '.js', [name + '.js', 'text/javascript']]),
 ]);
 const releaseVersion = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -295,11 +299,11 @@ async function startAirport(op, root, {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
     if (!consoleOrigin || req.headers.host !== new URL(consoleOrigin).host) return json(res, 403, { error: 'Open the local console address.' });
     if (req.method === 'GET' && consoleFiles.has(req.url)) {
       const [file, type] = consoleFiles.get(req.url);
-      res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+      res.writeHead(200, { 'Content-Type': type.startsWith('text/') ? type + '; charset=utf-8' : type });
       return res.end(fs.readFileSync(new URL('../operator-console/' + file, import.meta.url)));
     }
     if (req.url === '/favicon.ico') return res.writeHead(204).end();
@@ -347,6 +351,7 @@ async function startAirport(op, root, {
         const { action, data } = await body(req);
         if (action === 'creator-draft-request') return json(res, 200, creatorDraftRequest(data));
         if (action === 'creator-draft') return json(res, 200, await draftCreatorBuild(op, data));
+        if (action === 'layout-draft') return json(res, 200, await draftWorkspaceLayout(op, data));
         if (action.startsWith('creator-')) return json(res, 200, await creatorAction(root, action, data, op.platform));
         if (action === 'assistant-grant') return json(res, 403, { error: 'Save assistant credentials through the local CLI.' });
         if (action === 'batch-preview') return json(res, 200, await previewWorkspaceBatch(op, data));

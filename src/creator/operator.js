@@ -149,7 +149,7 @@ async function recommendations(op, data, runtime, launchId = randomUUID()) {
     same(ref, storedPackage.ref) && project === CREATOR_PROJECT && owners.includes(op.pin) &&
     operations.includes('build') && commands.includes('build'));
   if (!approved || !installedPackage(op, storedPackage.ref, { optional: true })) {
-    return { state: 'blocked', reason: 'Set up the Creator for this model choice, then preview again.', eligible, model };
+    return { state: 'blocked', reason: 'Set up the Creator on this Station to start the tests.', eligible, model };
   }
   if (data.protected && !config.recovery) {
     return { state: 'blocked', reason: 'Authorize a standby and Lighthouse before enabling recovery.', eligible };

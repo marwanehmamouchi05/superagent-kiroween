@@ -17,7 +17,7 @@ function prepareDraft(data) {
     'Use a search recipe {"kind":"search","ranking":"bm25","limit":3} for {query,documents:[{id,text}]} to {ids}.',
     'For typed computation return {"kind":"program","source":"function compute(input) { return {...}; }","input":schema,"output":schema}.',
     'Object schemas have type:"object", properties, and required field names. Use string with maxLength, integer with min and max, boolean, or array with items and maxItems.',
-    'Use only pure computation. Keep outputs limited to the requested fields. Do not change the supplied examples. Return the recipe object without commentary.',
+    'Use only pure computation. Put only the documented recipe keys in the reply. Keep the operator examples in the outer request. Return one recipe object without commentary.',
     'Profile guidance: ' + JSON.stringify(advice.profile ?? data.kind ?? null),
     'Goal and examples: ' + JSON.stringify({ goal: spec.goal, cases: spec.cases }),
   ].join('\n');

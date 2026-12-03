@@ -10,6 +10,8 @@ A SuperAgent carries its approved executable controller, Passport, mission check
 
 The Station runs on Node.js 24. Jobs can use the built-in deterministic model or approved local or remote inference.
 
+Try the [human Creator guide](docs/creator-quickstart.md) or the [SDK guide for coding assistants](docs/creator-sdk-for-assistants.md). Use [Customize](docs/workspace-design.md) to put your own workspace on the Station.
+
 ## Operator release
 
 [Build a SuperAgent with Creator](docs/creator.md) covers task-specific build briefs for a developer or LLM, verified package review, learned recipes, and the catalog benchmark commands. It includes SDK entry points for typed programs, hierarchical plans, native app hosts, and multi-Station work.
