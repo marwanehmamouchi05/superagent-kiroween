@@ -16,6 +16,7 @@ if (packed.status !== 0) throw new Error(packed.stderr || packed.error?.message 
 const [record] = JSON.parse(packed.stdout);
 const files = new Set(record.files.map(({ path }) => path));
 for (const required of [
+  'LICENSE',
   'src/creator/recipes.js', 'src/creator/operator.js', 'src/creator/workbench.js', 'operator-console/creator.js',
   'src/creator/repair.js', 'src/creator/advice.js', 'src/creator/draft.js', 'scripts/catalog/cognitive-probes.mjs', 'scripts/creator-repair-verification.mjs',
   'src/environment/semantic-provider.js', 'src/environment/kiro-budget.js', 'src/workspace/context-relevance.js',

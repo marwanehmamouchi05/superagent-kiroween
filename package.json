@@ -2,6 +2,7 @@
   "name": "superagent-station",
   "version": "2.0.4",
   "private": true,
+  "license": "MIT",
   "description": "Standalone Station, Creator, and SDK for portable SuperAgents with signed approvals and recovery",
   "type": "module",
   "engines": {

@@ -14,8 +14,8 @@ Follow the quickstart to check the archive, run the notebook recovery, and verif
 
 ## Kiro write-up
 
-The root spec fixes function signatures, module ownership, expected failure behavior, and acceptance cases before concurrent implementation. Kiro works on the actual application SDK files in the isolated release worktree in supervised mode. Codex runs its tests and reviews the changes before integration. The release verification records the committed contribution, observed model, test results, and benchmark artifacts.
+MARWANE HMAMOUCHI leads SuperAgent. In Kiro IDE, specs defined the application SDK interfaces, file ownership, failure behavior, and acceptance tests before implementation. Kiro implemented the durable application host and receipt checks (commit a741169), guided Station admission and the recovery timeline (64669d0), and structured agent authoring and pinned result verification (65bbc00). Codex helped review and integrate that work, retest the installed release, and fix the Windows demo launch path (7314419). The [quality record](kiroween-quality.md) and [second-round report](kiroween-second-round.md) document the assignments and their verification.
 
 ## Publication
 
-Use a public GitHub release asset link for the functioning test build and a separately labeled public YouTube URL for the demo. Repository destination, open-source license, and upload authorization are owner decisions. The local release archive, quickstart, and demo can be reviewed together before publishing.
+Use a public GitHub release asset link for the functioning test build and a separately labeled public YouTube URL for the demo. The project uses the [MIT License](../LICENSE). The owner selects the repository and authorizes publication. The local release archive, quickstart, and demo can be reviewed together before publishing.
