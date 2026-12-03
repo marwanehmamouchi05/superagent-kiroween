@@ -1,0 +1,73 @@
+{
+  "name": "creator-usability",
+  "description": "Implement and verify the guided Creator flow",
+  "model": "claude-opus-5.5",
+  "tools": [
+    "read",
+    "write",
+    "shell"
+  ],
+  "includeMcpJson": false,
+  "includePowers": false,
+  "resources": [
+    "file://./.kiro/specs/superagent-creator/operator-creation-flow.md"
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "effect": "allow",
+        "capability": "fs_read",
+        "match": [
+          "src/**",
+          "sdk/**",
+          "test/**",
+          "operator-console/**",
+          "docs/**",
+          "examples/**",
+          "fixtures/**",
+          ".kiro/specs/**",
+          ".kiro/steering/**",
+          "README.md",
+          "package.json",
+          "dist/creator-usability/mockups/*.png"
+        ]
+      },
+      {
+        "effect": "allow",
+        "capability": "fs_write",
+        "match": [
+          "operator-console/index.html",
+          "operator-console/creator.js",
+          "operator-console/station.css",
+          "operator-console/console.js",
+          "src/creator/operator.js",
+          "test/creator-usability.test.js"
+        ]
+      },
+      {
+        "effect": "deny",
+        "exclude": [
+          "operator-console/index.html",
+          "operator-console/creator.js",
+          "operator-console/station.css",
+          "operator-console/console.js",
+          "src/creator/operator.js",
+          "test/creator-usability.test.js"
+        ],
+        "capability": "fs_write"
+      },
+      {
+        "effect": "allow",
+        "capability": "shell",
+        "match": [
+          "node --check operator-console/creator.js",
+          "node --check operator-console/console.js",
+          "node --check src/creator/operator.js",
+          "node --test --test-concurrency=1 test/creator-usability.test.js",
+          "node --test --test-concurrency=1 test/creator-usability.test.js test/standalone-creator.test.js"
+        ]
+      }
+    ]
+  },
+  "prompt": "Implement your owned Creator files from the checked-in spec. Use existing authority, tests and signed actions. Keep the first path self-contained on a new Station and the other authoring paths working. Use the provided checks and report actual results. Leave Git operations to Codex."
+}
