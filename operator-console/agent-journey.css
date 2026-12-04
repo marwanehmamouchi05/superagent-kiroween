@@ -1,0 +1,66 @@
+.agent-journey {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  padding: 1rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+}
+.agent-journey * { min-width: 0; }
+.agent-journey .aj-head { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-start; justify-content: space-between; }
+.agent-journey .aj-title { font-size: 1.06rem; font-weight: 650; }
+.agent-journey .aj-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-journey .aj-state { color: var(--muted); }
+.agent-journey .aj-state[data-state="verified"], .agent-journey .aj-state[data-state="completed"] { color: var(--good); }
+.agent-journey .aj-state[data-state="paused"] { color: var(--warning); }
+.agent-journey .aj-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.agent-journey .aj-secondary { color: var(--ink); background: var(--raised); border-color: var(--edge); }
+.agent-journey .aj-notice {
+  display: flex; flex-wrap: wrap; gap: .25rem .75rem; padding: .6rem .75rem;
+  background: var(--raised); border: 1px solid var(--edge); border-left: .25rem solid var(--warning); border-radius: var(--radius);
+}
+.agent-journey .aj-notice[data-kind="waiting"] { border-left-color: var(--accent); }
+.agent-journey .aj-notice strong { color: var(--warning); }
+.agent-journey .aj-notice[data-kind="waiting"] strong { color: var(--accent); }
+.agent-journey .aj-summary { padding: .5rem .75rem; background: var(--accent-soft); border-radius: var(--radius); overflow-wrap: anywhere; }
+.agent-journey .aj-summary[data-mode="settled"] { background: var(--raised); }
+.agent-journey .aj-section { display: grid; gap: .5rem; align-content: start; }
+.agent-journey .aj-section h3 { color: var(--muted); font-size: .8rem; letter-spacing: .04em; text-transform: uppercase; }
+.agent-journey .aj-muted { color: var(--muted); }
+.agent-journey .aj-warn { color: var(--warning); }
+.agent-journey ol, .agent-journey ul { margin: 0; padding: 0; list-style: none; }
+.agent-journey .aj-route { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; }
+.agent-journey .aj-station {
+  display: grid; gap: .25rem; flex: 1 1 11rem; padding: .6rem .75rem;
+  background: var(--raised); border: 1px solid var(--edge); border-radius: var(--radius);
+}
+.agent-journey .aj-station[data-kind="holder"] { border-color: var(--good); }
+.agent-journey .aj-station[data-kind="planned"] { border-style: dashed; }
+.agent-journey .aj-empty { color: var(--muted); border-style: dashed; }
+.agent-journey .aj-name { font-weight: 650; overflow-wrap: anywhere; }
+.agent-journey .aj-tags { display: flex; flex-wrap: wrap; gap: .25rem; }
+.agent-journey .aj-tag { padding: 0 .4rem; color: var(--muted); border: 1px solid var(--edge); border-radius: 999px; font-size: .75rem; }
+.agent-journey .aj-bridge { display: flex; flex: 1 1 8rem; flex-direction: column; justify-content: center; gap: .25rem; align-items: center; color: var(--quiet); font-size: .8rem; text-align: center; }
+.agent-journey .aj-bridge-line { width: 100%; height: 0; border-top: 2px solid var(--edge); }
+.agent-journey .aj-facts { display: grid; gap: .35rem .75rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+.agent-journey .aj-fact { display: grid; gap: .1rem; }
+.agent-journey dd { margin: 0; overflow-wrap: anywhere; }
+.agent-journey .aj-custody { display: grid; gap: .35rem; }
+.agent-journey .aj-custody li { display: flex; gap: .6rem; align-items: baseline; }
+.agent-journey .aj-custody li[data-kind="recovery"] { color: var(--accent); }
+.agent-journey .aj-step {
+  flex: none; display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem;
+  color: var(--muted); background: var(--raised); border: 1px solid var(--edge); border-radius: 999px; font-size: .75rem;
+}
+.agent-journey .aj-events li { overflow-wrap: anywhere; color: var(--muted); }
+
+@media (max-width: 40rem) {
+  .agent-journey { padding: .75rem; }
+  .agent-journey .aj-route { flex-direction: column; }
+  .agent-journey .aj-station, .agent-journey .aj-bridge { flex-basis: auto; }
+  .agent-journey .aj-bridge { flex-direction: row; gap: .5rem; }
+  .agent-journey .aj-bridge-line { width: 0; height: 1.25rem; border-top: 0; border-left: 2px solid var(--edge); }
+  .agent-journey .aj-actions, .agent-journey .aj-actions button { width: 100%; }
+}
