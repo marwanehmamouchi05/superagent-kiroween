@@ -1,139 +1,228 @@
 const element = (id) => document.getElementById(id);
+const scalarTypes = new Set(['string', 'integer', 'boolean']);
 
-export function wirePlatform({ action, report, text }) {
+function typedInput(container, json, title) {
+  const fields = document.createElement('fieldset');
+  fields.hidden = true;
+  container.append(fields);
+  let schema;
+
+  function read() {
+    try {
+      const value = JSON.parse(json.value);
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    } catch { return null; }
+  }
+
+  function populate() {
+    if (!schema) return;
+    const value = read();
+    fields.disabled = !value || Object.entries(value).some(([name, entry]) => {
+      const type = schema.properties[name]?.type;
+      return type === 'integer' ? !Number.isSafeInteger(entry) : typeof entry !== type;
+    });
+    if (fields.disabled) return;
+    for (const control of fields.querySelectorAll('[data-field]')) {
+      const entry = value[control.dataset.field];
+      control.value = entry === undefined ? '' : String(entry);
+    }
+  }
+
+  json.addEventListener('input', populate);
+  return (candidate) => {
+    schema = candidate?.type === 'object' && Object.values(candidate.properties).every(({ type }) => scalarTypes.has(type))
+      ? candidate : null;
+    fields.hidden = !schema || !Object.keys(schema.properties).length;
+    fields.replaceChildren();
+    if (!schema || fields.hidden) return;
+    const legend = document.createElement('legend');
+    legend.textContent = title;
+    fields.append(legend);
+    for (const [name, spec] of Object.entries(schema.properties)) {
+      const required = schema.required.includes(name);
+      const label = document.createElement('label');
+      const control = document.createElement(spec.type === 'boolean' ? 'select' : 'input');
+      control.dataset.field = name;
+      if (spec.type === 'boolean') {
+        control.append(new Option('Choose', ''), new Option('True', 'true'), new Option('False', 'false'));
+      } else if (spec.type === 'integer') {
+        Object.assign(control, { type: 'number', step: '1', min: String(spec.min), max: String(spec.max) });
+      } else {
+        Object.assign(control, { type: 'text', maxLength: spec.maxLength });
+      }
+      control.addEventListener('input', () => {
+        const value = read();
+        if (!value || fields.disabled) return;
+        const raw = control.value;
+        if (raw === '' && spec.type !== 'string') delete value[name];
+        else if (spec.type === 'integer') value[name] = /^-?\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : raw;
+        else value[name] = spec.type === 'boolean' ? raw === 'true' : raw;
+        json.value = JSON.stringify(value);
+      });
+      label.append(name + (required ? '' : ' · optional'), control);
+      fields.append(label);
+    }
+    populate();
+  };
+}
+
+const offerStatus = {
+  eligible: 'Live offer accepted', APPROVAL_REQUIRED: 'Needs the Station owner’s approval',
+  BRIDGE_OFFLINE: 'Bridge unavailable', RESOURCE: 'Incompatible or unavailable resources',
+  RESOURCE_BUSY: 'Waiting for capacity', TRUST: 'Pair this Station at both ends',
+};
+
+export function wirePlatform({ action, report, text, onSend }) {
+  const form = element('portable-launch');
   const picker = element('portable-package');
   const operations = element('portable-operation');
-  const project = element('portable-launch').elements.project;
+  const destination = element('portable-destination');
+  const project = form.elements.project;
+  const review = element('portable-review');
+  const preview = element('portable-preview');
+  const send = element('portable-send');
+  const install = element('install-package');
+  const procedures = element('procedure-picker');
+  const access = element('procedure-access');
+  const typed = typedInput(element('portable-inputs'), form.elements.input, 'Operation input');
+  const typedState = typedInput(element('portable-inputs'), form.elements.initialState, 'Starting state');
   let inventory = [];
   let policies = [];
   let inventoryText = '';
   let procedureText = '';
-  const procedures = element('procedure-picker');
-  const access = element('procedure-access');
+  let destinationsText = '';
+  let fieldKey;
+  let approval;
+  let edit = 0;
+  let busy = false;
 
   const selected = () => inventory.find(({ ref }) => ref.digest === picker.value);
+  function invalidate() {
+    edit++;
+    approval = undefined;
+    review.hidden = true;
+    send.hidden = true;
+    preview.classList.remove('secondary');
+  }
+
+  function showOperation() {
+    const pkg = selected();
+    const approved = [...new Set(policies.filter(({ ref, operations: names }) =>
+      ref.digest === picker.value && names.includes(operations.value)).map((policy) => policy.project))];
+    if (!approved.includes(project.value) && approved.length === 1) project.value = approved[0];
+    const key = [picker.value, operations.value].join(':');
+    if (fieldKey === key) return;
+    fieldKey = key;
+    typed(pkg?.manifest.operations[operations.value]?.input);
+    typedState(pkg?.manifest.state);
+    const tools = pkg ? [
+      ...Object.keys(pkg.manifest.commands).map((id) => 'App command · ' + id),
+      ...Object.keys(pkg.manifest.delegates).map((id) => 'Delegated work · ' + id),
+      ...(pkg.manifest.hosts.model ? ['Model · ' + pkg.manifest.hosts.model] : []),
+    ] : [];
+    element('portable-identity').textContent = pkg
+      ? 'Verified package version ' + pkg.ref.version + ' · A Passport is issued for this run.'
+      : 'Create or import an agent package to get started.';
+    element('portable-kit').hidden = !pkg;
+    element('portable-tools').replaceChildren(...(tools.length ? tools : ['Controller included']).map((tool) => text('li', tool)));
+  }
+
   function updateOperations() {
     const previous = operations.value;
     const list = Object.keys(selected()?.manifest.operations ?? {});
     operations.replaceChildren(...list.map((name) => new Option(name, name)));
     if (list.includes(previous)) operations.value = previous;
-  }
-  function updateProjects() {
-    const projects = [...new Set(policies.filter(({ ref, operations: approved }) =>
-      ref.digest === picker.value && approved.includes(operations.value)).map((policy) => policy.project))];
-    if (!projects.includes(project.value) && projects.length === 1) project.value = projects[0];
-    describeScope(projects);
+    showOperation();
   }
 
-  // Structured fields edit the same JSON textarea, so advanced JSON and existing automation keep working.
-  const launchForm = element('portable-launch');
-  const jsonInput = launchForm.elements.input;
-  const fields = document.createElement('fieldset');
-  fields.id = 'portable-fields';
-  fields.hidden = true;
-  const scope = document.createElement('p');
-  scope.id = 'portable-scope';
-  scope.className = 'muted';
-  scope.setAttribute('aria-live', 'polite');
-  (jsonInput.closest('label') ?? jsonInput).before(scope, fields);
-  let fieldKey = '';
-  let schema = null;
-  const PRIMITIVE = new Set(['string', 'integer', 'boolean']);
+  function request() {
+    const pkg = selected();
+    if (!pkg) throw new Error('Create or install an agent package first.');
+    return { kind: 'agent', protected: form.elements.protected.checked, ...(destination.value ? { destination: destination.value } : {}),
+      input: { ref: pkg.ref, operation: operations.value, project: project.value,
+        input: JSON.parse(form.elements.input.value), initialState: JSON.parse(form.elements.initialState.value) } };
+  }
 
-  function describeScope(projects) {
-    const name = operations.value;
-    if (!selected() || !name) { scope.textContent = ''; return; }
-    scope.textContent = projects.length
-      ? 'Local approval covers operation ' + name + ' for project ' + projects.join(', ') + '.'
-      : 'No local approval covers operation ' + name + '. The Station will refuse this launch until its owner approves it.';
-  }
-  function structuredSchema() {
-    const candidate = selected()?.manifest.operations[operations.value]?.input;
-    return candidate?.type === 'object' && Object.values(candidate.properties).every(({ type }) => PRIMITIVE.has(type)) ? candidate : null;
-  }
-  // Only the edited field is written, starting from the current JSON, so other keys and explicit values stay verbatim.
-  // Invalid entries are written as typed so the Station's own validation reports them.
-  function syncField(control) {
-    if (!schema || fields.disabled) return;
-    let parsed;
-    try { parsed = jsonInput.value.trim() === '' ? {} : JSON.parse(jsonInput.value); } catch { return; }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-    const { field, kind } = control.dataset;
-    const raw = control.value;
-    if (raw === '' && !(kind === 'string' && Object.hasOwn(parsed, field))) delete parsed[field];
-    else if (kind === 'integer') parsed[field] = /^-?\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : raw;
-    else if (kind === 'boolean') parsed[field] = raw === 'true';
-    else parsed[field] = raw;
-    jsonInput.value = JSON.stringify(parsed);
-  }
-  function fillFromJson() {
-    if (!schema) return;
-    let parsed;
-    try { parsed = jsonInput.value.trim() === '' ? {} : JSON.parse(jsonInput.value); } catch { parsed = null; }
-    const usable = parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
-      Object.entries(parsed).every(([key, entry]) => Object.hasOwn(schema.properties, key) &&
-        (schema.properties[key].type === 'integer' ? Number.isSafeInteger(entry) : typeof entry === schema.properties[key].type));
-    fields.disabled = !usable;
-    fields.title = usable ? '' : 'Advanced JSON is in use and will be sent as entered. Edit it directly.';
-    if (!usable) return;
-    for (const control of fields.querySelectorAll('[data-field]')) {
-      const entry = parsed[control.dataset.field];
-      control.value = entry === undefined ? '' : String(entry);
+  function showReview(result) {
+    const scope = result.requested;
+    const facts = text('dl', '');
+    const rows = [
+      ['Operation', scope.operation], ['Project', scope.project],
+      ['App commands', scope.commands.join(', ') || 'None requested'],
+      ['Delegation', scope.delegates.join(', ') || 'None requested'],
+      ['Model', scope.model ?? 'None requested'],
+      ['Possible result fields', result.outputs.join(', ') || 'None declared'],
+    ];
+    for (const [name, value] of rows) facts.append(text('dt', name), text('dd', value));
+    const offers = text('ul', '', 'items');
+    for (const offer of result.stations) {
+      const label = offerStatus[offer.status] ?? 'Offer unavailable';
+      offers.append(text('li', [offer.label, label, offer.pin === result.preferred ? 'Eligible destination' : ''].filter(Boolean).join(' · ')));
     }
+    review.replaceChildren(text('h4', 'Visa request'), facts, offers, text('p', result.preferred
+      ? 'The receiving Station issues its own signed Visa and may grant fewer rights.'
+      : 'No eligible Station accepted the offer request. Check pairing, capability approval and capacity.', 'muted'));
+    review.hidden = false;
   }
-  function renderFields() {
-    const key = picker.value + ':' + operations.value;
-    if (key === fieldKey) return;
-    fieldKey = key;
-    schema = structuredSchema();
-    fields.hidden = !schema;
-    if (!schema) { fields.replaceChildren(); return; }
-    const legend = document.createElement('legend');
-    legend.textContent = 'Operation input · ' + operations.value;
-    const rows = Object.entries(schema.properties).map(([field, spec]) => {
-      const label = document.createElement('label');
-      const required = schema.required.includes(field);
-      let control;
-      if (spec.type === 'boolean') {
-        control = document.createElement('select');
-        control.append(new Option(required ? 'Choose' : 'Not set', ''), new Option('True', 'true'), new Option('False', 'false'));
-      } else {
-        control = document.createElement('input');
-        if (spec.type === 'integer') Object.assign(control, { type: 'number', step: '1', min: String(spec.min), max: String(spec.max) });
-        else Object.assign(control, { type: 'text', maxLength: spec.maxLength });
-      }
-      Object.assign(control.dataset, { field, kind: spec.type });
-      control.dataset.required = String(required);
-      control.addEventListener('input', () => syncField(control));
-      control.addEventListener('change', () => syncField(control));
-      const hint = spec.type === 'integer' ? ' (' + spec.min + ' to ' + spec.max + ')'
-        : spec.type === 'string' ? ' (up to ' + spec.maxLength + ' characters)' : '';
-      label.append(field + (required ? '' : ' · optional') + hint, control);
-      return label;
-    });
-    fields.replaceChildren(legend, ...rows);
-    fillFromJson();
-  }
-  jsonInput.addEventListener('input', fillFromJson);
-  picker.addEventListener('change', () => { updateOperations(); updateProjects(); renderFields(); });
-  operations.addEventListener('change', () => { updateProjects(); renderFields(); });
-  element('install-package').addEventListener('submit', (event) => {
+
+  picker.addEventListener('change', updateOperations);
+  operations.addEventListener('change', showOperation);
+  form.addEventListener('input', invalidate);
+  form.addEventListener('change', invalidate);
+  element('open-package-import').addEventListener('click', () => {
+    element('portable-package-settings').open = true;
+    element('portable-package-file').focus();
+  });
+  element('portable-package-file').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    if (file.size > 180 * 1024) return report('Choose a signed package below 180 KiB.', true);
+    try {
+      const value = await file.text();
+      if (event.target.files[0] === file) install.elements.record.value = value;
+    } catch { report('The package file could not be read.', true); }
+  });
+  install.addEventListener('submit', (event) => {
     event.preventDefault();
-    const data = new FormData(event.target);
-    try { void action('package-install', { record: JSON.parse(data.get('record')), publisherPin: data.get('pin') }); }
+    const data = new FormData(install);
+    try { void action('package-install', { record: JSON.parse(data.get('record')), publisherPin: data.get('pin').trim() }); }
     catch { report('Enter a signed package record as JSON.', true); }
   });
-  element('portable-launch').addEventListener('submit', (event) => {
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const pkg = selected();
-    if (!pkg) return report('Install and approve a verified agent package first.', true);
-    const data = new FormData(event.target);
+    if (busy) return;
+    let data;
+    try { data = request(); }
+    catch (error) {
+      element('portable-advanced').open = true;
+      return report(error instanceof SyntaxError ? 'Enter valid JSON for the operation input and starting state.' : error.message, true);
+    }
+    const key = JSON.stringify(data);
+    const sending = event.submitter === send;
+    if (sending && approval !== key) return report('Review the current Visa request before sending.', true);
+    const revision = edit;
+    busy = preview.disabled = send.disabled = true;
     try {
-      void action('launch', { kind: 'agent', protected: data.get('protected') === 'on', input: {
-        ref: pkg.ref, operation: data.get('operation'), project: data.get('project'),
-        input: JSON.parse(data.get('input')), initialState: JSON.parse(data.get('initialState')),
-      } });
-    } catch { report('Enter the operation input and initial state as JSON.', true); }
+      if (sending) {
+        const launched = await action('launch', data, { inspect: false });
+        if (launched) {
+          invalidate();
+          onSend?.(launched.id);
+        }
+      } else {
+        invalidate();
+        const result = await action('agent-travel-preview', data, { quiet: true });
+        if (!result || revision + 1 !== edit) return;
+        showReview(result);
+        if (result.preferred) {
+          approval = key;
+          send.hidden = false;
+          send.disabled = false;
+          preview.classList.add('secondary');
+          send.focus();
+        }
+      }
+    } finally { busy = preview.disabled = send.disabled = false; }
   });
   procedures.addEventListener('change', () => { access.hidden = true; });
   element('procedure-launch').addEventListener('submit', async (event) => {
@@ -155,6 +244,16 @@ export function wirePlatform({ action, report, text }) {
     await action(operation, { procedureId: id, revision, ...(operation === 'schedule' ? { interval } : {}) });
   });
   return (state) => {
+    const peers = [state.identity, ...state.profile.peers];
+    const destinations = JSON.stringify(peers.map(({ pin, label }) => [pin, label]));
+    if (destinations !== destinationsText) {
+      destinationsText = destinations;
+      const prior = destination.value;
+      destination.replaceChildren(new Option('Choose automatically', ''), ...peers.map(({ pin, label }) =>
+        new Option(pin === state.identity.pin ? label + ' · this Station' : label, pin)));
+      if (peers.some(({ pin }) => pin === prior)) destination.value = prior;
+      invalidate();
+    }
     element('platform-resources').textContent = JSON.stringify(state.resources, null, 2);
     const saved = Object.values(state.profile.procedures ?? {}).flatMap((history) => [...history].reverse());
     const serialized = JSON.stringify(saved);
@@ -176,8 +275,7 @@ export function wirePlatform({ action, report, text }) {
       new Option(manifest.title + ' · ' + ref.version, ref.digest)));
     if (agents.some(({ ref }) => ref.digest === prior)) picker.value = prior;
     updateOperations();
-    updateProjects();
-    renderFields();
+    invalidate();
     element('installed-packages').replaceChildren(...inventory.map(({ ref, publisherPin, manifest }) => {
       const row = text('li', '');
       const detail = document.createElement('details');

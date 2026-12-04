@@ -10,7 +10,7 @@ import { publicKeyFromWire } from '../station.js';
 import { localTravel, requireVisa } from '../travel.js';
 import { applicationFor, plannerContext, plannerPauses, validateAction } from './actions.js';
 import { AGENT_CAPABILITY, boundedJson, commandId, grantScope, isDigest, jsonBytes, platformError, projectOutput,
-  projectedSchema, requireProgress, same, validateAgentScope } from './contracts.js';
+  projectedSchema, requestedAgentScope, requireProgress, same, validateAgentScope } from './contracts.js';
 import { chooseOffer, collectPlatformOffers, dispatchDelegation, prepareDelegation, verifyPlatformWork } from './peers.js';
 import { PLANNER_RUNTIME } from './packages.js';
 import { backupProject, projectMatches, restoreProject } from './project-recovery.js';
@@ -463,7 +463,7 @@ export async function advancePortableRun(op, station, context, state, placement)
   }
   if (placement === op.pin && policy && resources.capacity === 0 &&
       resourceMatch(pkg.manifest.hosts, { ...resources, capacity: 1 }, request.project)) {
-    throw platformError('WAITING_STATION', 'Waiting for capacity at the batch’s approved Station.');
+    throw platformError('WAITING_STATION', 'Waiting for capacity at the selected Station.');
   }
   const tried = new Set(state.attempts.slice(progress.retry?.offset ?? 0).map(({ pin }) => pin));
   const peers = profile.peers.filter(({ pin }) => (!placement || placement === pin) && state.pins.includes(pin) && !tried.has(pin));
@@ -472,10 +472,10 @@ export async function advancePortableRun(op, station, context, state, placement)
   if (placement && !selected && offers.some(({ declined, resources: offered }) =>
     ['BRIDGE_OFFLINE', 'BUSY', 'RESOURCE_BUSY'].includes(declined) || (offered?.capacity === 0 &&
       resourceMatch(pkg.manifest.hosts, { ...offered, capacity: 1 }, request.project)))) {
-    throw platformError('WAITING_STATION', 'Waiting for the batch’s approved Station to become reachable with capacity.');
+    throw platformError('WAITING_STATION', 'Waiting for the selected Station to become reachable with capacity.');
   }
   if (!selected || state.visas.length >= 12) throw platformError('APPROVAL_REQUIRED', placement
-    ? 'Restore access to the batch’s selected Station and approve this operation there, then retry the same mission.'
+    ? 'Restore access to the selected Station and approve this operation there, then retry the same mission.'
     : 'Pair a compatible Station with the project and approve this package operation, then retry.');
   const peer = selected.peer;
   const travel = localTravel(station);
@@ -486,8 +486,7 @@ export async function advancePortableRun(op, station, context, state, placement)
       budget(request, progress, packageBytes);
       await requestOperator(op, peer, 'platform-package', { travel, record: pkg.record, operation: request.operation, project: request.project });
     }
-    const scope = grantScope(request, { commands: Object.keys(pkg.manifest.commands), delegates: Object.keys(pkg.manifest.delegates),
-      model: pkg.manifest.hosts.model, snapshots: true, returns: null });
+    const scope = requestedAgentScope(request, pkg.manifest);
     const authority = context.passport.recovery && await lighthouseRequest(station, context.passport.recovery, cp.agentId, 'work-identity');
     const { key, visa } = await requestOperator(op, peer, 'negotiate', { travel, capability: AGENT_CAPABILITY, input: scope,
       missionId: cp.missionId, offer: selected.offer, ...(authority ? { authority } : {}), ...(progress.retry ? { retryId: progress.retry.id } : {}) });

@@ -1,4 +1,10 @@
-# SuperAgent 2.0.5
+# SuperAgent 2.0.6
+
+The Station opens on **Send a SuperAgent**. Select an installed package, fill its operation inputs, choose a Station and review the requested Visa against signed offers. After sending, Stations follows the original Passport, the signed arrival, the actual grant, and any takeover.
+
+The notebook sample can now be launched from this flow with `superagent-platform-demo --station-console`. [Travel-first demo path](kiroween-travel-demo.md)
+
+## 2.0.5
 
 Creator starts with a template or a goal, shows expected and actual test results, and guides the operator through exact package approval and the first signed result. The Shift Hours path runs with zero model calls. The human guide and versioned assistant reference ship together.
 

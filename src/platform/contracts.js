@@ -64,6 +64,13 @@ export function grantScope(request, policy) {
   };
 }
 
+export function requestedAgentScope(request, manifest) {
+  return grantScope(request, {
+    commands: Object.keys(manifest.commands), delegates: Object.keys(manifest.delegates),
+    model: manifest.hosts.model, snapshots: true, returns: null,
+  });
+}
+
 export function validateAgentScope(value) {
   if (!keysAre(value, ['ref', 'operation', 'project', 'request', 'commands', 'delegates', 'model', 'snapshots', 'returns']) ||
       !isPackageRef(value.ref) || !isSlug(value.operation) || !isSlug(value.project) || !isDigest(value.request) ||

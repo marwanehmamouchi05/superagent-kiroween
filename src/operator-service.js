@@ -16,14 +16,16 @@ import { advanceCapabilityVisit, handleOperatorExchange, receiveOperatorCapsule 
 import { verifyMissionRecord } from './run-record.js';
 import { advanceOperatorRun, operatorHistory, operatorVisits, previewOperatorPlan, readOperatorRunRecord } from './operator-run.js';
 import {
-  airportStatus, configureOperator, dueRuns, editOperator, openOperator, openSlot, peerRecord, queueAssistantRun, queueRun, readSlot, saveSlot, slotIds, slotPath,
+  agentDestination, airportStatus, configureOperator, configuredMission, dueRuns, editOperator, openOperator, openSlot, peerRecord, queueAssistantRun,
+  queueRun, readSlot, saveSlot, slotIds, slotPath,
 } from './operator-store.js';
 import { publicKeyFromWire, StationError, writeAtomic } from './station.js';
 import { acquireStationLock, withStationLock } from './station-lock.js';
-import { createHostRuntime, installedPackage, liveResources, packageInventory } from './platform/store.js';
-import { isId, isSlug } from './platform/contracts.js';
+import { createHostRuntime, installedPackage, liveResources, packageInventory, resourceMatch } from './platform/store.js';
+import { isId, isSlug, requestedAgentScope } from './platform/contracts.js';
 import { selectAgentGoal } from './platform/goal-selection.js';
 import { PLANNER_RUNTIME } from './platform/packages.js';
+import { chooseOffer, collectPlatformOffers } from './platform/peers.js';
 import { trafficMetrics } from './platform/traffic.js';
 import { rememberConsultation, workspaceAction, workspaceChatHistory } from './workspace/operator.js';
 import { consultWorkspaceAssistant, workspaceChatAction } from './workspace/assistant.js';
@@ -98,6 +100,7 @@ export async function operatorAction(root, action, data = {}, options = {}) {
   }
   if (action === 'plan-preview') return previewOperatorPlan(openOperator(root), data.definition, data.protected === true);
   if (action === 'goal-preview') return previewAgentGoal(root, data);
+  if (action === 'agent-travel-preview') return previewAgentTravel(openOperator(root), data);
   if (action === 'verify-result') return verifyLocalResult(openOperator(root), data);
   if (action === 'procedure-preview') {
     const op = openOperator(root);
@@ -126,6 +129,31 @@ export async function operatorAction(root, action, data = {}, options = {}) {
     if (station.has('operator-error.json')) fs.unlinkSync(station.file('operator-error.json'));
     return { id, status: action === 'cancel' ? 'cancellation-requested' : 'queued' };
   }, { waitMs: 2500 });
+}
+
+async function previewAgentTravel(op, data) {
+  const config = op.config();
+  const mission = configuredMission(op, config, data);
+  if (mission.kind !== 'agent') throw new StationError('OPERATOR', 'Choose an installed agent package to review its travel request.');
+  const destination = agentDestination(op, config, data, mission.kind);
+  const request = mission.input;
+  const { manifest } = installedPackage(op, request.ref);
+  const query = { ref: request.ref, project: request.project, operation: request.operation, owner: op.pin, role: 'agent' };
+  const peers = config.peers.filter(({ pin }) => (!destination || destination === pin) &&
+    (!data.protected || ![config.recovery.standby, config.recovery.lighthouse].includes(pin)));
+  const offers = await collectPlatformOffers(op, peers, query, { local: !destination || destination === op.pin });
+  const preferred = chooseOffer(offers, manifest.hosts, request.project);
+  const { output } = manifest.operations[request.operation];
+  return {
+    requested: requestedAgentScope(request, manifest),
+    outputs: output.type === 'object' ? Object.keys(output.properties) : [output.type],
+    preferred: preferred?.peer.pin ?? null,
+    stations: offers.map(({ peer, declined, resources, cached, expiresAt }) => ({
+      pin: peer.pin, label: peer.label, local: peer.pin === op.pin,
+      status: declined ?? (resourceMatch(manifest.hosts, resources, request.project) ? 'eligible' : 'RESOURCE'),
+      ...(expiresAt ? { expiresAt, cached } : {}),
+    })),
+  };
 }
 
 // Trust comes only from this Station's signed profile: its own key, paired Stations, and the configured Lighthouse.
@@ -257,9 +285,10 @@ const consoleFiles = new Map([
   ['/', ['index.html', 'text/html']],
   ['/start-here.md', ['../docs/start-here.md', 'text/markdown']],
   ['/superagent-mark.png', ['superagent-mark.png', 'image/png']],
-  ...['console', 'station', 'workspace-layout'].map((name) => ['/' + name + '.css', [name + '.css', 'text/css']]),
+  ...['console', 'station', 'workspace-layout', 'agent-journey'].map((name) => ['/' + name + '.css', [name + '.css', 'text/css']]),
   ...['console', 'mission-builder', 'platform', 'station-tools', 'batch', 'creator', 'automation',
-    'connections', 'kiro-workbench', 'library', 'shell', 'station-setup', 'workspace-layout'].map((name) => ['/' + name + '.js', [name + '.js', 'text/javascript']]),
+    'connections', 'kiro-workbench', 'library', 'shell', 'station-setup', 'workspace-layout', 'agent-journey']
+    .map((name) => ['/' + name + '.js', [name + '.js', 'text/javascript']]),
 ]);
 const releaseVersion = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -355,6 +384,7 @@ async function startAirport(op, root, {
         if (action.startsWith('creator-')) return json(res, 200, await creatorAction(root, action, data, op.platform));
         if (action === 'assistant-grant') return json(res, 403, { error: 'Save assistant credentials through the local CLI.' });
         if (action === 'batch-preview') return json(res, 200, await previewWorkspaceBatch(op, data));
+        if (action === 'agent-travel-preview') return json(res, 200, await previewAgentTravel(op, data));
         if (action === 'connections-list') {
           const codex = savedCodexConnection(op);
           const kiro = savedKiroConnection(op);

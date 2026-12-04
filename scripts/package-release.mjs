@@ -19,6 +19,8 @@ for (const required of [
   'LICENSE',
   'docs/creator-quickstart.md', 'docs/creator-sdk-for-assistants.md', 'docs/creator-sdk-reference.v1.json', 'docs/workspace-design.md',
   'scripts/verify-creator-usability.mjs',
+  'scripts/verify-agent-travel.mjs', 'docs/kiroween-travel-demo.md', 'operator-console/agent-journey.js',
+  'operator-console/agent-journey.css', '.kiro/specs/superagent-operator-release/agent-travel-flow.md',
   'operator-console/workspace-layout.js', 'operator-console/workspace-layout.css', 'operator-console/superagent-mark.png', 'src/workspace/layout.js',
   'src/creator/recipes.js', 'src/creator/operator.js', 'src/creator/workbench.js', 'operator-console/creator.js',
   'src/creator/repair.js', 'src/creator/advice.js', 'src/creator/draft.js', 'scripts/catalog/cognitive-probes.mjs', 'scripts/creator-repair-verification.mjs',

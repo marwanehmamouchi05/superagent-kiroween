@@ -285,7 +285,7 @@ async function advanceRouting(op, station, run, kind) {
     return;
   }
   if (cancelled) return save(context, { ...state, outcome: 'cancelled' }, 'cancelled');
-  if (state.platform) return advancePortableRun(op, station, context, state, run.workspace?.batch?.station);
+  if (state.platform) return advancePortableRun(op, station, context, state, run.destination ?? run.workspace?.batch?.station);
   const definition = state.plan && verifyCheckpointDecisions(state, localTravel(station).passport, cp.missionId);
   if (definition && state.decisions.length === definition.steps.length) return save(context, { ...state, outcome: 'completed' }, 'complete-plan');
   const step = definition ? resolveMissionStep(definition, state.decisions.length, state.decisions) : { state: 'ready', mission: state.mission };
@@ -422,7 +422,7 @@ export function operatorHistory(op, onlyId, { tolerateDamage = false } = {}) {
           ...(run.plan ? { planVersion: planSummary(run.plan) } : {}),
           ...(run.kind === 'agent' ? { mission: { kind: 'agent', input: { ref: run.input.ref, operation: run.input.operation, project: run.input.project } } } : {}),
         };
-        runs.push({ ...runStatus(station, status), slot: kind,
+        runs.push({ ...runStatus(station, status), slot: kind, ...(run.destination ? { destination: run.destination } : {}),
           ...(run.workspace?.batch ? { batch: run.workspace.batch }
             : run.workspace?.skill || run.workspace?.creator ? { workspace: run.workspace } : run.workspace
             ? { workspace: { dotId: run.workspace.dotId, dot: run.workspace.dot, revision: run.workspace.revision,

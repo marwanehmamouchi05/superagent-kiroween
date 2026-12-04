@@ -55,7 +55,7 @@ export function wireShell() {
   });
   narrow.addEventListener('change', () => openNavigation(!narrow.matches && expanded));
   const initial = sessionStorage.getItem(pageKey);
-  show(links.some(({ dataset }) => dataset.view === initial) ? initial : 'overview');
+  show(links.some(({ dataset }) => dataset.view === initial) ? initial : 'library');
   openNavigation(!narrow.matches);
   inspect(false);
   return { show, inspect };

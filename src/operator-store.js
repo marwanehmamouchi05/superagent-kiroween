@@ -259,14 +259,29 @@ export function configuredMission(op, config, data) {
   return { kind: data.kind, input: validateMission(data.kind, data.input) };
 }
 
+export function agentDestination(op, config, request, kind) {
+  const { destination } = request;
+  if (destination === undefined) return;
+  if (kind !== 'agent' || typeof destination !== 'string') error('Choose a destination for an installed agent package.');
+  if (request.protected && [config.recovery?.standby, config.recovery?.lighthouse].includes(destination)) {
+    error('Choose an initial Station outside this mission’s standby and Lighthouse.');
+  }
+  if (destination !== op.pin && !config.peers.some(({ pin }) => pin === destination)) {
+    error('Pair and verify the destination Station before sending an agent.');
+  }
+  return destination;
+}
+
 export function queueRun(op, config, data, id = crypto.randomUUID(), requester, workspace) {
   const request = data.procedureId === undefined ? data : procedure(config, data.procedureId, data.revision).request;
   const mission = configuredMission(op, config, request);
+  const destination = agentDestination(op, config, request, mission.kind);
   const station = openSlot(op, 'runs', id, config.folder, true);
   if (station.has('run.json')) return readSlot(station, 'run');
   const run = {
     id, agentId: crypto.randomUUID(), ...mission, folder: config.folder,
     protected: request.protected === true, peers: config.peers, recovery: request.protected ? config.recovery : null,
+    ...(destination ? { destination } : {}),
     ...(requester ? { requester } : {}),
     ...(workspace ? { workspace } : {}),
     createdAt: new Date().toISOString(),

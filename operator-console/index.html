@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/console.css">
   <link rel="stylesheet" href="/station.css">
   <link rel="stylesheet" href="/workspace-layout.css">
+  <link rel="stylesheet" href="/agent-journey.css">
   <link rel="icon" type="image/png" href="/superagent-mark.png">
   <script type="module" src="/console.js"></script>
 </head>
@@ -356,17 +357,48 @@
         </details>
       </section>
       <section class="page page-columns" data-page="library" aria-label="SuperAgents" hidden>
-        <section class="panel" aria-labelledby="library-installed-title">
-          <h2 id="library-installed-title">Installed packages</h2>
-          <ul class="dot-list" id="library-packages"></ul>
-          <button class="secondary" type="button" data-view="creator">Create a SuperAgent</button>
-        </section>
-        <section class="panel" aria-labelledby="platform-title">
-          <h2 id="platform-title">Portable agents</h2>
-          <details><summary>Live applications and resources</summary><pre id="platform-resources"></pre></details>
-          <details><summary>Installed packages and approvals</summary>
+        <section class="panel agent-dispatch" aria-labelledby="platform-title">
+          <div class="panel-header">
+            <h2 id="platform-title">Send a SuperAgent</h2>
+            <div class="form-row">
+              <button class="secondary" type="button" data-view="creator">Create agent</button>
+              <button class="secondary" type="button" id="open-package-import">Import package</button>
+            </div>
+          </div>
+          <form id="portable-launch" class="agent-dispatch-layout">
+            <div class="agent-dispatch-fields">
+              <label>Agent package<select id="portable-package" name="package" required></select></label>
+              <p class="muted" id="portable-identity">The Station issues a Passport at launch.</p>
+              <label>Operation<select id="portable-operation" name="operation" required></select></label>
+              <label>Approved project<input name="project" required maxlength="64"></label>
+              <div id="portable-inputs"></div>
+              <section id="portable-kit" hidden aria-labelledby="portable-kit-title">
+                <h3 id="portable-kit-title">Suitcase and capabilities</h3>
+                <ul id="portable-tools" class="items"></ul>
+              </section>
+              <details id="portable-advanced">
+                <summary>Advanced launch inputs</summary>
+                <label>Operation input JSON<textarea name="input" rows="3" required>{}</textarea></label>
+                <label>Initial state JSON<textarea name="initialState" rows="2" required>{}</textarea></label>
+              </details>
+            </div>
+            <section class="agent-destination" aria-labelledby="portable-destination-title">
+              <h3 id="portable-destination-title">Destination</h3>
+              <label for="portable-destination">Station</label>
+              <select id="portable-destination" name="destination"><option value="">Choose automatically</option></select>
+              <button type="button" class="quiet-button" data-view="airport">Pair a Station</button>
+              <label class="check"><input type="checkbox" name="protected"> Protect with Lighthouse standby</label>
+              <div class="agent-visa-review" id="portable-review" aria-live="polite" hidden></div>
+              <div class="form-row">
+                <button type="submit" value="review" id="portable-preview">Review Visa request</button>
+                <button type="submit" value="send" id="portable-send" hidden>Send agent</button>
+              </div>
+            </section>
+          </form>
+          <details id="portable-package-settings"><summary>Installed packages and approvals</summary>
             <ul id="installed-packages" class="items"></ul>
             <form id="install-package">
+              <label>Signed package file<input type="file" id="portable-package-file" accept=".json,application/json"></label>
               <label>Signed package JSON<textarea name="record" rows="3" required></textarea></label>
               <label>Verified publisher fingerprint<input name="pin" required></label>
               <button type="submit">Install package</button>
@@ -376,15 +408,11 @@
               <button type="submit">Approve operation scope</button>
             </form>
           </details>
-          <form id="portable-launch">
-            <label>Agent package<select id="portable-package" name="package" required></select></label>
-            <label>Operation<select id="portable-operation" name="operation" required></select></label>
-            <label>Approved project<input name="project" required maxlength="64"></label>
-            <label>Operation input JSON<textarea name="input" rows="3" required>{}</textarea></label>
-            <label>Initial state JSON<textarea name="initialState" rows="2" required>{}</textarea></label>
-            <label class="check"><input type="checkbox" name="protected"> Protect with Lighthouse standby</label>
-            <button type="submit">Launch portable agent</button>
-          </form>
+        </section>
+        <section class="panel" aria-labelledby="library-installed-title">
+          <h2 id="library-installed-title">Installed packages</h2>
+          <ul class="dot-list" id="library-packages"></ul>
+          <details><summary>Live applications and resources</summary><pre id="platform-resources"></pre></details>
         </section>
         <section class="panel" aria-labelledby="library-share-title">
           <h2 id="library-share-title">Import a private bundle</h2>
@@ -612,6 +640,7 @@
         </section>
       </section>
       <section class="page page-columns" data-page="airport" hidden>
+        <div id="agent-journey-mount" class="agent-journey-mount" hidden></div>
         <section class="panel guided-setup" id="guided-setup" aria-labelledby="guided-setup-title">
           <h2 id="guided-setup-title">Guided Station setup</h2>
           <p class="muted">Pair a Station, grant narrow access, then choose how protected missions recover. The Station checks every step again.</p>
@@ -752,7 +781,8 @@
           <h2 id="runs-title">Mission history</h2>
           <div id="runs"></div>
           <article id="run" hidden>
-            <h3 id="run-heading"></h3>
+            <h3 id="run-heading" tabindex="-1"></h3>
+            <button type="button" id="run-journey-button" class="secondary" hidden>Show agent journey</button>
             <dl id="run-story" class="mission-story" aria-label="Mission status"></dl>
             <dl id="run-facts"></dl>
             <p id="run-error"></p>

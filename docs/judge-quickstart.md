@@ -1,5 +1,7 @@
 # Kiroween judge quickstart
 
+To judge the portable-agent experience through the Station console, use the [travel-first demo path](kiroween-travel-demo.md). It opens on Send a SuperAgent and follows the same Passport across Stations.
+
 Run the **notebook recovery** demo first. It saves a draft and a signed finding, stops the active Editor process, and finishes the same note on Standby. The sample uses synthetic data, separate local processes, and zero model calls.
 
 Download `superagent-station-2.0.4.tgz` and its `.sha256` file into a fresh test folder. Use Node.js 24 or later, npm, and a machine that permits local services on `127.0.0.1`.

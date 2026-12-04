@@ -165,14 +165,23 @@ async function settled(sample, id) {
   }, 'the original mission to complete');
 }
 
-export async function runPlatformDemo({ output = console.log, pause, directory, warm = false, outage = true, lighthouseProxy } = {}) {
+export async function runPlatformDemo({
+  output = console.log, pause, directory, warm = false, outage = true, lighthouseProxy, stationConsole = false, openConsole,
+} = {}) {
   const sample = await startPlatformSample({ warm, holdAfter: outage ? 2 : 0, output, lighthouseProxy });
   const start = performance.now();
   try {
     let run;
     if (pause) {
-      output('Open Home notebook. Send the goal “' + demoGoal + '” with protection enabled.');
-      run = await waitFor(() => stationHistory(openStationProfile(sample.home.root))[0], 'the notebook chat goal', 600);
+      if (stationConsole) {
+        const linkFile = path.join(sample.home.root, 'operator-link.txt');
+        output('Home Station private link file ' + linkFile);
+        output('Select Project notebook agent, prepare-recovery, the apollo project and ' + sample.editor.peer.label + '.');
+        output('Enter goal “' + demoGoal + '”, project apollo and starting phase 0.');
+        output('Enable Lighthouse standby, review the Visa request and send the agent.');
+        await openConsole?.(linkFile, demoGoal);
+      } else output('Open Home notebook. Send the goal “' + demoGoal + '” with protection enabled.');
+      run = await waitFor(() => stationHistory(openStationProfile(sample.home.root))[0], 'the agent launch', 600);
     } else run = await sample.launch();
     output(`Mission ${run.id} · Passport ${run.agentId}`);
     let checkpoint = null;
@@ -287,7 +296,8 @@ export async function runPlatformDemo({ output = console.log, pause, directory, 
 
 const commandPath = process.argv[1];
 if (commandPath && fs.existsSync(commandPath) && fs.realpathSync(commandPath) === fs.realpathSync(fileURLToPath(import.meta.url))) {
-  const { values } = parseArgs({ options: { automatic: { type: 'boolean' }, 'out-dir': { type: 'string' }, benchmark: { type: 'boolean' } } });
+  const { values } = parseArgs({ options: { automatic: { type: 'boolean' }, 'out-dir': { type: 'string' },
+    benchmark: { type: 'boolean' }, 'station-console': { type: 'boolean' } } });
   const input = values.automatic || values.benchmark ? null : terminal({ input: process.stdin, output: process.stdout });
   try {
     await requireDemoLoopback();
@@ -297,7 +307,8 @@ if (commandPath && fs.existsSync(commandPath) && fs.realpathSync(commandPath) ==
       const warm = await runPlatformDemo({ directory: path.join(directory, 'warm'), outage: false, warm: true });
       const comparison = { cold: cold.evidence, warm: warm.evidence };
       fs.writeFileSync(path.join(directory, 'package-cache-comparison.json'), JSON.stringify(comparison, null, 2) + '\n');
-    } else await runPlatformDemo({ directory, pause: input ? (prompt) => input.question(prompt) : undefined });
+    } else await runPlatformDemo({ directory, stationConsole: values['station-console'],
+      pause: input ? (prompt) => input.question(prompt) : undefined });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

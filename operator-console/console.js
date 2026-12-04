@@ -8,6 +8,7 @@ import { wireWorkspaceLayout } from './workspace-layout.js';
 import { wireAutomation } from './automation.js';
 import { wireConnections } from './connections.js';
 import { wireLibrary } from './library.js';
+import { renderAgentJourney } from './agent-journey.js';
 
 const element = (id) => document.getElementById(id);
 const tokenKey = 'superagent-operator-secret';
@@ -23,6 +24,9 @@ let lastState;
 let noticeTimer;
 let findingRun;
 let liveWorkKey;
+const journeyKey = 'superagent-agent-journey';
+let journeyRun = sessionStorage.getItem(journeyKey);
+let journeySignature;
 const inactiveStates = new Set(['verified', 'completed', 'cancelled', 'unverified', 'paused', 'standby-approved']);
 const activeRuns = (state) => (state?.runs ?? []).filter((run) => !inactiveStates.has(run.state));
 
@@ -143,6 +147,40 @@ function renderLiveWork(state) {
 
 function currentRun() {
   return snapshot?.runs.find(({ id }) => id === selected);
+}
+
+function showJourney(id) {
+  journeyRun = id;
+  sessionStorage.setItem(journeyKey, id);
+  if (journeySignature) element('agent-journey-mount').replaceChildren();
+  journeySignature = undefined;
+  shell.inspect(false);
+  shell.show('airport');
+  if (snapshot) updateJourney(snapshot);
+}
+
+function closeJourney() {
+  journeyRun = null;
+  sessionStorage.removeItem(journeyKey);
+  updateJourney(snapshot);
+  document.querySelector('[data-view="airport"][aria-current]')?.focus();
+}
+
+function updateJourney(state) {
+  const mount = element('agent-journey-mount');
+  const run = state?.runs.find(({ id }) => id === journeyRun);
+  const signature = journeyRun ? JSON.stringify([run, state?.identity.label, state?.profile.peers.map(({ pin, label }) => [pin, label])]) : null;
+  if (journeySignature === signature) return;
+  journeySignature = signature;
+  mount.hidden = !journeyRun;
+  if (!journeyRun) { mount.replaceChildren(); return; }
+  if (!run) { mount.replaceChildren(text('p', 'Waiting for the saved run to appear.', 'muted')); return; }
+  renderAgentJourney(mount, { state, run, close: closeJourney, openRun: (id) => {
+    selected = id;
+    shell.show('activity');
+    render(snapshot);
+    element('run-heading').focus();
+  } });
 }
 
 function signedDetails(id, values, render) {
@@ -306,6 +344,7 @@ function renderRun(run) {
   element('retry').hidden = run.damaged || run.state !== 'paused';
   element('cancel').hidden = run.damaged || ['verified', 'completed', 'unverified', 'cancelled'].includes(run.state);
   element('download-record').hidden = !run.downloadable;
+  element('run-journey-button').hidden = run.mission?.kind !== 'agent';
   element('save-finding').hidden = !run.downloadable || run.state !== 'completed' || run.mission?.kind !== 'agent' || !Object.keys(run.platform?.output ?? {}).length;
   renderPortable(run, label, text);
   setList('step-progress', run.steps ?? [], (step) => {
@@ -495,6 +534,7 @@ function renderState(state) {
   updateBuilder(state.plans, state.stepOutputs);
   batchConsole.update(state);
   updatePlatform(state);
+  updateJourney(state);
   element('station-name').textContent = state.identity.label;
   element('station-version').textContent = state.release;
   element('overview-station').textContent = state.identity.label + ' · ' + state.resources.platform + ' ' + state.resources.arch;
@@ -716,8 +756,12 @@ element('finding-preview').addEventListener('submit', async (event) => {
   review.hidden = false;
 });
 const updateBuilder = wireMissionBuilder({ api, action, button, report, refresh, text });
-const updatePlatform = wirePlatform({ action, report, text });
+const updatePlatform = wirePlatform({ action, report, text, onSend: showJourney });
 const shell = wireShell();
+element('run-journey-button').addEventListener('click', () => {
+  const run = currentRun();
+  if (run) showJourney(run.id);
+});
 const updateWorkspaceLayout = wireWorkspaceLayout({ action, shell, button, report, text });
 const updateCreator = wireCreator({ action, button, report, text, downloadRecord, onInstall: () => stationTools.refreshListing() });
 const automation = wireAutomation({ request: (name, data) => api('/api/action', { action: name, data }),

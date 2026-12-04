@@ -1,6 +1,6 @@
 const SETTLED = new Set(['verified', 'completed', 'unverified', 'cancelled']);
 const STATE_TEXT = {
-  queued: 'Queued on the source Station', routing: 'Running on the source Station', visiting: 'Travelling to a Station',
+  queued: 'Queued on the source Station', routing: 'In progress', visiting: 'Travelling to a Station',
   'waiting-station': 'Waiting for a destination Station', 'waiting-authority': 'Waiting for Lighthouse authority',
   paused: 'Paused', completed: 'Completed', verified: 'Verified', unverified: 'Finished without verification',
   cancelled: 'Cancelled', 'standby-approved': 'Standby approved',
@@ -52,14 +52,15 @@ function visaSummary(visa, name) {
   const expires = Date.parse(payload.expiresAt);
   const expired = Number.isFinite(expires) && expires <= Date.now();
   const rows = [
-    ['Granted to', name],
-    ['Policy', agent ? (input.operation ?? terms.id) : terms.id],
+    ['Granting Station', name],
+    ['Operation', agent ? (input.operation ?? terms.id) : terms.id],
     ['Expiry', Number.isFinite(expires) ? (expired ? 'Expired ' : 'Expires ') + when(payload.expiresAt) : undefined],
   ];
   if (agent) {
-    rows.push(['Project', input.project], ['Commands', list(input.commands)],
+    rows.push(['Project', input.project], ['Commands', list(input.commands)], ['Delegation', list(input.delegates)],
       ['Model', input.model ? input.model : input.model === undefined ? undefined : 'None'],
-      ['Output limits', Array.isArray(input.returns) ? (input.returns.length ? 'Returns only ' + input.returns.join(', ') : 'No fields returned') : undefined]);
+      ['Output limits', input.returns === null ? 'Declared operation output'
+        : Array.isArray(input.returns) ? (input.returns.length ? input.returns.join(', ') : 'No fields authorized') : undefined]);
   } else {
     rows.push(['Target', input.backupId], ['Report', input.report]);
   }
@@ -92,24 +93,32 @@ export function renderAgentJourney(container, { state, run, openRun, close } = {
   const atSource = Boolean(run.holder) && run.holder === sourcePin;
   const away = Boolean(run.holder) && !atSource;
   const recovered = hops.some(({ payload }) => payload?.type === 'custody-recovery');
-  const travelling = !settled && (run.state === 'visiting' || (away && run.state !== 'paused' && !run.state.startsWith('waiting')));
   const waiting = typeof run.state === 'string' && run.state.startsWith('waiting');
+  const travelling = run.state === 'visiting' && !run.holder;
+  // The source only exposes a visiting holder after a signed delivery receipt.
+  const admitted = run.state === 'visiting' && away;
   const pendingPin = run.pending?.pin;
   const intended = run.destination;
+  const routes = run.platform?.routes ?? [];
+  const lastMove = routes.findLast(({ payload }) => payload?.event === 'move')?.payload.detail?.target;
+  const agent = (state.packages ?? []).find(({ ref }) => ref.digest === run.mission?.input?.ref?.digest)?.manifest.title;
 
   // Header.
   const head = node('header', '', 'aj-head');
-  const title = node('h2', 'Where this agent works', 'aj-title');
+  const title = node('h2', agent ? agent + ' · Journey' : 'Agent journey', 'aj-title');
   title.id = 'aj-title';
   title.tabIndex = -1;
-  const status = node('p', STATE_TEXT[run.state] ?? String(run.state ?? '').replaceAll('-', ' '), 'aj-state');
+  const status = node('p', admitted ? 'Admitted at ' + nameOf(run.holder)
+    : STATE_TEXT[run.state] ?? String(run.state ?? '').replaceAll('-', ' '), 'aj-state');
   status.dataset.state = run.state;
   const actions = node('div', '', 'aj-actions');
   const open = node('button', 'Open run details');
   open.type = 'button';
+  open.dataset.focusKey = 'journey-run-' + run.id;
   open.addEventListener('click', () => openRun?.(run.id));
   const closer = node('button', 'Close journey', 'aj-secondary');
   closer.type = 'button';
+  closer.dataset.focusKey = 'journey-close-' + run.id;
   closer.addEventListener('click', () => close?.());
   actions.append(open, closer);
   head.append(node('div', '', 'aj-titles'), actions);
@@ -129,13 +138,15 @@ export function renderAgentJourney(container, { state, run, openRun, close } = {
 
   // Outcome summary that separates local completion, re-return, and travelling.
   let where;
-  if (travelling) where = away ? 'Currently with ' + nameOf(run.holder) + '. The source copy is suspended.' : 'Travelling. Awaiting signed custody from the destination.';
-  else if (settled && hops.length === 0 && (!run.holder || atSource)) where = 'Completed locally on ' + sourceName + '. It did not travel.';
-  else if (settled && hops.length > 0 && atSource) where = (hops.length > 1 ? 'Returned to ' : 'Returned to ') + sourceName + ' after ' + hops.length + ' confirmed ' + (hops.length === 1 ? 'hop' : 'hops') + '.';
+  if (travelling) where = 'Waiting for the destination’s signed Bridge receipt.';
+  else if (admitted) where = nameOf(run.holder) + ' confirmed arrival. The source copies remain suspended during the visit.';
+  else if (settled && !hops.length && atSource) where = 'Local run on ' + sourceName + '.';
+  else if (settled && hops.length > 0 && atSource) where = 'Returned to ' + sourceName + ' after ' + hops.length + ' confirmed ' + (hops.length === 1 ? 'hop' : 'hops') + '.';
   else if (settled && run.holder) where = 'Finished. Last recorded holder: ' + nameOf(run.holder) + '.';
   else if (settled) where = 'Finished. No holder is recorded.';
-  else if (atSource && hops.length > 0) where = 'Back on ' + sourceName + '. It is not travelling now.';
-  else if (atSource || (!run.holder && hops.length === 0)) where = 'Held by ' + sourceName + '. No custody handoff has been confirmed.';
+  else if (atSource && hops.length > 0) where = 'Back on ' + sourceName + '.';
+  else if (atSource) where = 'Held by ' + sourceName + ' while its next action is prepared.';
+  else if (run.state === 'queued') where = 'Waiting for the source Station to start the mission.';
   else where = 'No holder is recorded.';
   const summary = node('p', where, 'aj-summary');
   summary.dataset.mode = travelling ? 'travelling' : settled ? 'settled' : 'resting';
@@ -161,24 +172,24 @@ export function renderAgentJourney(container, { state, run, openRun, close } = {
   const line = node('li', '', 'aj-bridge');
   line.setAttribute('aria-label', 'Bridge');
   line.append(node('span', '', 'aj-bridge-line'));
-  const bridgeText = travelling ? 'Bridge · in transit' : hops.length ? 'Bridge · ' + hops.length + ' confirmed ' + (hops.length === 1 ? 'handoff' : 'handoffs')
+  const bridgeText = travelling ? 'Bridge · waiting for receipt' : admitted ? 'Bridge · arrival confirmed'
+    : hops.length ? 'Bridge · ' + hops.length + ' confirmed ' + (hops.length === 1 ? 'handoff' : 'handoffs')
     : intended || pendingPin ? 'Bridge · no confirmed handoff' : 'Bridge';
   line.append(node('span', bridgeText, 'aj-bridge-text'));
   route.append(line);
 
   const shown = new Set([sourcePin]);
   const others = [];
-  for (const pin of [intended, run.holder, pendingPin]) if (pin && !shown.has(pin)) { shown.add(pin); others.push(pin); }
+  for (const pin of [intended, run.holder, pendingPin, lastMove]) if (pin && !shown.has(pin)) { shown.add(pin); others.push(pin); }
   if (!others.length) {
-    const empty = node('li', intended === undefined ? 'No destination selected. Station placement is automatic.' : '', 'aj-station aj-empty');
-    if (!empty.textContent) empty.textContent = 'No destination recorded.';
+    const empty = node('li', atSource ? 'This Station' : 'Automatic placement is pending.', 'aj-station aj-empty');
     route.append(empty);
   }
   for (const pin of others) {
     const badges = [];
-    if (pin === intended) badges.push(run.holder && run.holder !== intended ? 'Selected, not holder' : 'Selected destination');
+    if (pin === intended) badges.push('Selected destination');
     if (pin === run.holder) badges.push('Current holder');
-    if (pin === pendingPin && pin !== run.holder) badges.push('Pending request, not custody');
+    if (pin === pendingPin && pin !== run.holder) badges.push('Awaiting admission');
     if (!peers.some((peer) => peer.pin === pin)) badges.push('Not in paired list');
     addStation(nameOf(pin), badges, pin === run.holder ? 'holder' : 'planned');
   }
@@ -189,7 +200,7 @@ export function renderAgentJourney(container, { state, run, openRun, close } = {
     ['Source', sourceName],
     ['Selected destination', intended ? nameOf(intended) : 'None selected'],
     ['Current holder', holderRow],
-    ['Pending request', pendingPin ? nameOf(pendingPin) + ' (awaiting acceptance, not custody)' : undefined],
+    ['Pending admission', pendingPin && pendingPin !== run.holder ? nameOf(pendingPin) : undefined],
   ]));
   const others2 = peers.filter((peer) => !shown.has(peer.pin));
   if (others2.length) {
@@ -204,6 +215,7 @@ export function renderAgentJourney(container, { state, run, openRun, close } = {
   const target = (wire) => {
     const pin = run.visaStations?.[wire];
     if (pin) return nameOf(pin);
+    if (wire && wire === run.passport?.payload?.issuerPublicKey) return sourceName;
     if (wire && wire === standbyKey) return 'the approved standby Station';
     return 'a Station named only by key';
   };
@@ -221,8 +233,8 @@ export function renderAgentJourney(container, { state, run, openRun, close } = {
     });
     custody.append(list);
   } else {
-    custody.append(node('p', pendingPin || intended
-      ? 'No custody confirmed yet. A selected destination or pending request is not custody.'
+    custody.append(node('p', admitted ? 'The Bridge recorded admission. The complete custody chain appears when the checkpoint returns.'
+      : pendingPin || intended ? 'The custody chain will appear as transfers are confirmed.'
       : 'No custody handoff recorded.', 'aj-muted'));
   }
   root.append(custody);
@@ -240,7 +252,7 @@ export function renderAgentJourney(container, { state, run, openRun, close } = {
     const pin = run.visaStations?.[visa?.payload?.receiverPublicKey];
     return focus ? pin === focus : Boolean(pin);
   });
-  const latest = applicable.at(-1);
+  const latest = applicable.at(-1) ?? visas.at(-1);
   const summaryVisa = latest && visaSummary(latest, nameOf(run.visaStations[latest.payload.receiverPublicKey]));
   if (summaryVisa) {
     visaSection.append(facts(summaryVisa.rows));
@@ -251,7 +263,7 @@ export function renderAgentJourney(container, { state, run, openRun, close } = {
   root.append(visaSection);
 
   // Recorded route evidence from the platform, when present.
-  const events = (run.platform?.routes ?? []).slice(-4);
+  const events = routes.slice(-4);
   if (events.length) {
     const evidence = section('Recent route events', 'aj-events-h');
     const list = node('ul', '', 'aj-events');
