@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openStation, DEFAULT_FOLDER } from '../src/station.js';
+import { openStation, DEFAULT_FOLDER, writeAtomic } from '../src/station.js';
 
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
@@ -43,6 +43,29 @@ function parseOut(stdout) {
       .map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)]),
   );
 }
+
+test('atomic writes retry a transient Windows sharing error without removing the old file', { skip: process.platform !== 'win32' }, (t) => {
+  const { root } = sandbox(t);
+  const file = path.join(root, 'operator-profile.json');
+  fs.writeFileSync(file, 'old profile');
+  const rename = fs.renameSync;
+  let attempts = 0;
+  t.mock.method(fs, 'renameSync', (source, destination) => {
+    if (destination === file) {
+      attempts += 1;
+      if (attempts <= 6) {
+        assert.equal(fs.readFileSync(file, 'utf8'), 'old profile');
+        throw Object.assign(new Error('File is in use'), { code: 'EPERM' });
+      }
+    }
+    return rename(source, destination);
+  });
+
+  writeAtomic(file, 'new profile', 0o600);
+
+  assert.equal(attempts, 7);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'new profile');
+});
 
 test('restore: separate CLI processes keep agent ID, digest, and prior work', (t) => {
   const { stateDir, folder } = sandbox(t);

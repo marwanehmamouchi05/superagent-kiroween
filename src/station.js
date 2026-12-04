@@ -110,6 +110,8 @@ function isInside(root, candidate) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+const WINDOWS_RENAME_BACKOFF_MS = [10, 20, 40, 80, 160, 250, 250, 250];
+
 export function writeAtomic(file, data, mode = 0o644, { exclusive = false } = {}) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   let fd;
@@ -128,10 +130,10 @@ export function writeAtomic(file, data, mode = 0o644, { exclusive = false } = {}
           fs.renameSync(tmp, file);
           break;
         } catch (error) {
-          if (process.platform !== 'win32' || attempt === 5 ||
+          if (process.platform !== 'win32' || attempt === WINDOWS_RENAME_BACKOFF_MS.length ||
               !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-          // A concurrent reader can briefly hold the destination open on Windows.
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
+          // A Windows reader or scanner can temporarily block an atomic replacement.
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WINDOWS_RENAME_BACKOFF_MS[attempt]);
         }
       }
     }

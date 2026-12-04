@@ -4,13 +4,15 @@ To judge the portable-agent experience through the Station console, use the [tra
 
 Run the **notebook recovery** demo first. It saves a draft and a signed finding, stops the active Editor process, and finishes the same note on Standby. The sample uses synthetic data, separate local processes, and zero model calls.
 
-Download `superagent-station-2.0.4.tgz` and its `.sha256` file into a fresh test folder. Use Node.js 24 or later, npm, and a machine that permits local services on `127.0.0.1`.
+Download the `superagent-station-*.tgz` archive and its matching `.sha256` file from the same release into an empty test folder. Run the commands below from that folder. Use Node.js 24 or later, npm, and a machine that permits local services on `127.0.0.1`.
 
 ### Windows PowerShell
 
 ```powershell
-$archive = (Resolve-Path -LiteralPath '.\superagent-station-2.0.4.tgz').Path
-$expected = ((Get-Content -Raw -LiteralPath ($archive + '.sha256')).Trim() -split '\s+')[0]
+$archives = @(Get-ChildItem -File -Filter 'superagent-station-*.tgz')
+if ($archives.Count -ne 1) { throw 'Use a test folder with one SuperAgent release archive' }
+$archive = $archives[0].FullName
+$expected = ((Get-Content -Raw -LiteralPath ($archive + '.sha256') -ErrorAction Stop).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $expected) { throw 'Archive checksum mismatch' }
 npm.cmd install --offline --ignore-scripts --no-audit --no-fund --prefix .\superagent-judge $archive
 if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
@@ -19,15 +21,21 @@ if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
 
 ### Ubuntu
 
-```sh
-sha256sum -c superagent-station-2.0.4.tgz.sha256 &&
-npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-judge ./superagent-station-2.0.4.tgz &&
-./superagent-judge/node_modules/.bin/superagent-platform-demo --automatic --out-dir ./notebook-evidence
+```bash
+archives=(./superagent-station-*.tgz)
+if [ "${#archives[@]}" -eq 1 ] && [ -f "${archives[0]}" ]; then
+  archive="${archives[0]}"
+  sha256sum --check -- "$archive.sha256" &&
+    npm install --offline --ignore-scripts --no-audit --no-fund --prefix ./superagent-judge "$archive" &&
+    ./superagent-judge/node_modules/.bin/superagent-platform-demo --automatic --out-dir ./notebook-evidence
+else
+  printf '%s\n' 'Use a test folder with one SuperAgent release archive.' >&2
+fi
 ```
 
 The terminal reports the original mission and Passport, the saved draft, the Editor process exit, and Standby's takeover. It checks that the former Editor is fenced and that the final notebook contains one ready note for `apollo-r17`. The terminal prints the offline verification command using your installed path and exact record and trust filenames. Run that command after the demo has exited.
 
-To follow in a browser, run the same command without `--automatic`. Open the URL from the printed Home notebook link file and send the suggested goal. The terminal pauses at the committed draft so you can inspect the Editor before stopping it. The next pause lets you open the completed note on Standby. If the host blocks localhost networking, use a machine that permits local sockets or verify a recorded receipt with its separately confirmed trust file. The offline verifier starts no Station.
+To follow the Station screens in a browser, replace `--automatic` with `--station-console`. Open the address from the Home Station private link file printed by the launcher and follow the [travel-first steps](kiroween-travel-demo.md). The terminal pauses at the saved draft so you can inspect Editor before stopping it. The next pause lets you open the completed note on Standby. If the host blocks localhost networking, use a machine that permits local sockets or verify a recorded receipt with its separately confirmed trust file. The offline verifier starts no Station.
 
 ## Second exercise — restore an older SQLite backup
 
